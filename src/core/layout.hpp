@@ -18,7 +18,8 @@ namespace detail {
 
 /// What kind of scalar a leaf is; two scalars of one size but another kind lay out differently.
 enum class LeafKind : u8 {
-    Integer,
+    SignedInteger,
+    UnsignedInteger,
     Float,
     Enum,
     Bool,
@@ -52,19 +53,23 @@ public:
 
     /// Mixes the layout of each of `values`, in order.
     template<typename... T>
-    void operator()(const T&... values) {
+    void operator()(const T&... values) const {
         (Put(values), ...);
     }
 
 private:
     template<typename T>
-    void Put(const T& value) {
+    void Put(const T& value) const {
         if constexpr (Scalar<T>) {
             (*m_hasher)(static_cast<u64>(sizeof(T)), KindOf<T>());
         }
         else if constexpr (Sequence<T>) {
             (*m_hasher)(SEQUENCE_MARKER);
             Put(typename T::value_type{});
+        }
+        else if constexpr (std::is_empty_v<T>) {
+            // A tag stores no value, so it must not look like a component with no fields.
+            (*m_hasher)(TAG_MARKER);
         }
         else {
             FieldCounter counter;
@@ -85,14 +90,18 @@ private:
         else if constexpr (std::is_floating_point_v<T>) {
             return LeafKind::Float;
         }
+        else if constexpr (std::is_signed_v<T>) {
+            return LeafKind::SignedInteger;
+        }
         else {
-            return LeafKind::Integer;
+            return LeafKind::UnsignedInteger;
         }
     }
 
-    // Distinct from every LeafKind, so a vector never hashes like a scalar.
+    // Distinct from every LeafKind and from each other, so a vector, a struct or a tag never hashes like a scalar.
     static constexpr u8 SEQUENCE_MARKER = 0x80;
     static constexpr u8 STRUCT_MARKER = 0x81;
+    static constexpr u8 TAG_MARKER = 0x82;
 
     Hasher* m_hasher;
 };
@@ -105,15 +114,8 @@ template<typename... Components>
 [[nodiscard]] u64 LayoutHash(ComponentList<Components...> /*components*/) {
     Hasher hasher;
     hasher(static_cast<u64>(sizeof...(Components)));
-    detail::LayoutArchive archive{ hasher };
-    const auto mix = [&archive, &hasher]<typename Component>() {
-        const Component component{};
-        detail::FieldCounter counter;
-        component.Fields(counter);
-        hasher(counter.Count());
-        component.Fields(archive);
-    };
-    (mix.template operator()<Components>(), ...);
+    const detail::LayoutArchive archive{ hasher };
+    (archive(Components{}), ...);
     return hasher.Value();
 }
 

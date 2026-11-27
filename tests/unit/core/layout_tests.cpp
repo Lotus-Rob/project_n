@@ -66,6 +66,26 @@ struct Defaulted {
     }
 };
 
+struct Tag {};
+
+struct Signed {
+    i32 first = 0;
+    f32 second = 0.0F;
+
+    template<typename Self, typename Archive>
+    void Fields(this Self& self, Archive& archive) {
+        archive(self.first, self.second);
+    }
+};
+
+struct NoFields {
+    template<typename Self, typename Archive>
+    void Fields(this Self& /*self*/, Archive& /*archive*/) {
+    }
+
+    u8 padding = 0;
+};
+
 struct Other {
     i64 only = 0;
 
@@ -132,6 +152,20 @@ TEST_CASE("a component list's layout hash changes when a field becomes a nested 
 
 TEST_CASE("a component list's layout hash does not change when a default value changes") {
     CHECK(core::LayoutHash(core::ComponentList<Base>{}) == core::LayoutHash(core::ComponentList<Defaulted>{}));
+}
+
+TEST_CASE("a component list's layout hash changes when a field's signedness changes") {
+    CHECK(core::LayoutHash(core::ComponentList<Base>{}) != core::LayoutHash(core::ComponentList<Signed>{}));
+}
+
+TEST_CASE("a component list's layout hash counts a tag, and a tag is not a component with no fields") {
+    CHECK(core::LayoutHash(core::ComponentList<Base, Tag>{}) != core::LayoutHash(core::ComponentList<Base>{}));
+    CHECK(core::LayoutHash(core::ComponentList<Base, Tag>{}) != core::LayoutHash(core::ComponentList<Base, NoFields>{}));
+}
+
+// Pinned: a save compares this hash across builds, so every preset must compute the same value.
+TEST_CASE("a component list's layout hash is the same on every toolchain") {
+    CHECK(core::LayoutHash(core::ComponentList<Base>{}) == 0x8a59'42e4'0eeb'8844ULL);
 }
 
 } // namespace
