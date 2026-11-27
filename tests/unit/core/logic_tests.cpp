@@ -2,6 +2,7 @@
 #include "core/logic.hpp"
 #include "core/save_file.hpp"
 #include "core/scene_reports.hpp"
+#include "support/log_file.hpp"
 
 #include <doctest/doctest.h>
 
@@ -58,15 +59,19 @@ public:
     void Save(core::Writer& archive) override {
         archive(u64{ ticks.size() }, key, scene);
     }
-    bool Load(core::Reader& archive, u64 /*simulationTick*/) override {
+    std::expected<void, core::LoadRefusal> Load(core::Reader& archive, u64 /*simulationTick*/) override {
         u64 count = 0;
         core::SceneFacts facts;
         archive(count, facts.key, facts.sprites);
-        if (archive.Failed() || archive.Remaining() != 0 || rejectLoads) {
-            return false;
+        if (archive.Failed() || archive.Remaining() != 0) {
+            return std::unexpected{ core::LoadRefusal{ .kind = core::LoadFailure::Malformed,
+                                                       .message = "not a recorder's state" } };
+        }
+        if (rejectLoads) {
+            return std::unexpected{ refusal };
         }
         loaded = { .ticks = count, .scene = facts };
-        return true;
+        return {};
     }
     [[nodiscard]] u64 StateHash() const override {
         return ticks.size() + hashSalt;
@@ -145,6 +150,8 @@ public:
     // After this many ticks a month is due (MonthDue()), until a calendar step runs; none is ever due by default.
     std::optional<std::size_t> dueAfter = std::nullopt;
     bool rejectLoads = false;
+    // What a rejected load says.
+    core::LoadRefusal refusal{ .kind = core::LoadFailure::Malformed, .message = "the recorder rejects loads" };
     u64 hashSalt = 0; // set to make its state hash differ from another's with the same ticks
     u64 dataHash = 0; // the hash of the game data it was given last
     core::SceneKey key{};
@@ -771,6 +778,24 @@ TEST_CASE("a load the simulation rejects changes nothing but the tick count") {
     CHECK(rig.logic.Epoch() == 0);
     CHECK(rig.logic.Counters().wall == TICKS + 2);
     CHECK(rig.simulation.ticks.size() == TICKS);
+}
+
+TEST_CASE("a refused load is logged once at WARNING with the simulation's reason") {
+    const SaveSlot slot{ "refused_reason" };
+    Rig rig(slot.File());
+    rig.handover.SendInput({ .kind = core::ActionKind::Save });
+    static_cast<void>(rig.Burst(1));
+    REQUIRE(rig.jobs.WaitForBackground());
+    rig.simulation.rejectLoads = true;
+    rig.simulation.refusal = { .kind = core::LoadFailure::Malformed, .message = "save refused: its scene's route doesn't fit" };
+    const std::size_t before = test::LogText("logic_tests").size();
+    rig.handover.SendInput({ .kind = core::ActionKind::Load });
+    static_cast<void>(rig.Burst(1));
+    const std::string logged = test::LogText("logic_tests").substr(before);
+    CAPTURE(logged);
+    CHECK(test::LinesAt(logged, "WARNING") == 1);
+    CHECK(test::LinesAt(logged, "ERROR") == 0);
+    CHECK(logged.contains("not loaded: save refused: its scene's route doesn't fit"));
 }
 
 TEST_CASE("with no save slot, Save and Load are refused") {

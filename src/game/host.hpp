@@ -23,6 +23,7 @@
 #include "core/manifest.hpp"
 #include "core/rect.hpp"
 #include "core/road_curve.hpp"
+#include "core/save_outcome.hpp"
 #include "core/state.hpp"
 #include "core/tick_clock.hpp"
 #include "core/types.hpp"
@@ -35,10 +36,12 @@
 #include "game/travel.hpp"
 #include "game/world_state.hpp"
 
+#include <expected>
 #include <memory>
 #include <optional>
 #include <span>
 #include <stop_token>
+#include <string>
 #include <vector>
 
 namespace game {
@@ -61,6 +64,80 @@ inline constexpr u64 LAST_MONTH = ~u64{ 0 } / TICKS_PER_MONTH;
 /// holds and releases, the crystal's progress on a 5 s loop that fills and then shows a result): pure and presentation only.
 /// Its previous value is the one at `tick - 1` in the same loop, 0 at a loop's first tick. Any other role gives no glow.
 [[nodiscard]] core::GlowInput DemoGlow(core::GlowRole role, u64 tick);
+
+/// The host's save format, the first thing a save holds: changed with the save's layout outside the domains' versions.
+/// 2: the player and the selection; 3: the respawns waiting, the volleys and the flashes; 4: the seals; 5: the world clock,
+/// the month steps run and the world pause in place of the months passed; 6: the player's route; 7: the scene's own stable-ID
+/// counter; 8: the game's world, a dev scene's scratch world and the scene in sections of their own, and the place on the
+/// world map the cultivator comes back to; 9: the game's world as its difference from the world its seed makes; 10: every
+/// storage in the order it ran in, never sorted for a save, and a dev scene's scratch world as its difference from its
+/// entry build.
+inline constexpr u32 ARENA_FORMAT = 10;
+/// The version of the active domain's part of a save, changed with what its components save.
+/// 2: creatures; 3: spin; 4: health, dying, arriving, caster, dashing, afflictions; 5: the NPCs' homes.
+inline constexpr u32 ACTIVE_VERSION = 5;
+/// The version of a world's part of a save (the game's world and a dev scene's scratch world), changed with what its
+/// components and travel save.
+/// 2: the NPCs' homes; 3: the travelling action, the journeys and the journals; 4: the game's world as its difference from
+/// its base, a dev scene's journeys as their difference from none; 5: the world domain's order beside its difference, and a
+/// dev scene's world as its difference from its entry build; 6: each relationship's last-met month; 7: the explored tiles and
+/// the sight radius; 8: each journey's plan names the profile it moves by.
+inline constexpr u32 WORLD_VERSION = 8;
+
+/// The section of a save a refusal is in, in the order a save holds them.
+enum class SaveSection : u8 {
+    Header,  ///< The format, the scene and the session's scene-ID counter.
+    World,   ///< The game's world.
+    Scratch, ///< A dev scene's scratch world.
+    Scene,   ///< The player, the selection, the active domain, the player's route and the fight.
+};
+
+/// The check a save failed, the first of those Host::Read() makes, in its section (SaveSection).
+enum class Refused : u8 {
+    Truncated,            ///< The section ends early, or a value in it can't be read, before any named check failed.
+    Format,               ///< The save's format isn't ARENA_FORMAT.
+    UnknownScene,         ///< It names a scene this game doesn't have.
+    NeedsWorldMap,        ///< Its scene shows the world map, and this game's data has none.
+    GeneratorVersion,     ///< Its world was made by another GENERATOR_VERSION.
+    WorldData,            ///< Its world was made from other world data (core::GameData::BaseHash()).
+    BaseWorld,            ///< Its world's base differs from the one this game makes.
+    Version,              ///< The section's version isn't this game's (WORLD_VERSION, ACTIVE_VERSION).
+    Layout,               ///< Its components are laid out otherwise than this game's.
+    Counters,             ///< Its ID counters leave their ranges (core::State::CountersFit()).
+    IdsBehind,            ///< Its world-ID counter is behind the one its base hands out.
+    Delta,                ///< Its world domain's difference from its base is malformed (core::LoadDomainDelta()).
+    Order,                ///< Its world domain's order is malformed (core::LoadDomainOrder()).
+    Relationships,        ///< Its relationships are malformed (Relationships::Load()).
+    Journeys,             ///< Its journeys are malformed or don't fit its world (Travel::LoadDelta()).
+    SceneDomain,          ///< Its active domain is malformed (core::LoadDomain()).
+    Route,                ///< The player's route is malformed.
+    Combat,               ///< The fight is malformed (Combat::Load()).
+    TrailingBytes,        ///< Bytes follow the end of the state.
+    Inconsistent,         ///< Its entities' components don't fit together.
+    OffMap,               ///< Its NPCs, clock, pause, place, explored tiles or sight radius don't fit its map.
+    RelationshipsOutside, ///< A relationship names an NPC in neither domain, or was last met after its calendar.
+    OnPortal,             ///< The place the cultivator comes back to on the world map lies in its portal's step area.
+    PlayerMissing,        ///< The player names no entity of the scene with a body.
+    RouteDoesntFit,       ///< The player's route isn't one the player could walk.
+    AimsAtMissing,        ///< A volley aims at a living target that is no creature there.
+    FlashesStartLate,     ///< A flash starts after the tick the save was made at.
+    SealsStartLate,       ///< A seal starts after the tick the save was made at.
+};
+
+/// Why Host::Read() refused a save: the section, the first check it failed there and what the check found, in words.
+struct HostRefusal {
+    SaveSection section = SaveSection::Header; ///< The section the check is in.
+    Refused reason = Refused::Truncated;       ///< The check failed.
+    std::string detail;                        ///< What the check found (the values it compared), or empty.
+};
+
+/// What the player is told of a refusal for `reason`: another version of the game for Format, GeneratorVersion, Version
+/// and Layout; another world for NeedsWorldMap, WorldData and BaseWorld; malformed for the rest.
+[[nodiscard]] core::LoadFailure FailureOf(Refused reason);
+
+/// The log's sentence for `refusal`: "save refused: ", its section ("its header", "its world", "its scratch world", "its
+/// scene"), what failed in words, then its detail after a colon when it has one.
+[[nodiscard]] std::string Describe(const HostRefusal& refusal);
 
 /// The host as a simulation: it runs the scene it is (listed in game/scenes.cpp), moves its creatures each tick and publishes
 /// every sprite.
@@ -143,10 +220,10 @@ public:
     /// The game's world is made again from the save's seed and the game data in use (the base, kept as it was made), and
     /// the save's difference applied to a copy of it, the world to run; a dev scene's scratch world likewise from the
     /// scene's entry build (BuildScratch()). Each storage comes back in the order it was saved in.
-    /// False, holding nothing new, when the bytes are malformed, of another version, from another GENERATOR_VERSION or
-    /// world data (core::GameData::BaseHash(); each logged, saying which), with a game's world or a scratch world that
+    /// Refused, holding nothing new and logging nothing, when the bytes are malformed, of another version, from another
+    /// GENERATOR_VERSION or world data (core::GameData::BaseHash()), with a game's world or a scratch world that
     /// differs from its base as no game could (core::LoadDomainDelta(), core::LoadDomainOrder() or Travel::LoadDelta()
-    /// refusing it, or a world-ID counter behind the base's, each logged), don't end where the state does, hold a
+    /// refusing it, or a world-ID counter behind the base's), don't end where the state does, hold a
     /// flash or a seal that starts after `simulationTick`, a world clock outside the month after the month steps run (its
     /// end included) or past the calendar's end (LAST_MONTH's first tick), relationships naming an NPC in neither domain or
     /// last met after their world's calendar, an NPC whose home or tile doesn't suit its world (a scratch world's are
@@ -156,8 +233,13 @@ public:
     /// distance where it can't have shown the map (a dev scene's scratch world, or any in a game without the map), travel
     /// that Travel::LoadDelta() refuses (any at all in a scratch world or a game without the map), or a player's route
     /// that isn't a journey of the player alone with one tile route leg by core::WALKING of a step at least that
-    /// LegSound() accepts, on the world map with its clock no further than journeys' ticks reach.
-    [[nodiscard]] bool Load(core::Reader& archive, u64 simulationTick) override;
+    /// LegSound() accepts, on the world map with its clock no further than journeys' ticks reach. The refusal is the first
+    /// check failed, as Read() names it: its kind FailureOf() the reason, its message Describe() the refusal.
+    [[nodiscard]] std::expected<void, core::LoadRefusal> Load(core::Reader& archive, u64 simulationTick) override;
+
+    /// Load(), refusing with the section and the first check of it the save failed (an archive that ends or holds a value
+    /// that can't be read is the section's Refused::Truncated, unless a named check of what it read failed first).
+    [[nodiscard]] std::expected<void, HostRefusal> Read(core::Reader& archive, u64 simulationTick);
 
     /// A hash of everything Save() writes but the game's world while a dev scene runs, set aside where nothing changes it:
     /// the running world and the scene, in the state's current order.

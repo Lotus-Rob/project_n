@@ -75,21 +75,6 @@ Body DrawnBodyOf(core::StableId entity, const Body& body, core::StableId player,
 // Halfway across a scene's view, where a still camera starts: what a publish culls round before the window's view arrives.
 constexpr f32 MIDDLE = 0.5F;
 
-// The host's part of a save: its format, then a version per domain, each changed with what its components save.
-// 2: the player and the selection; 3: the respawns waiting, the volleys and the flashes; 4: the seals; 5: the world clock,
-// the month steps run and the world pause in place of the months passed; 6: the player's route; 7: the scene's own stable-ID
-// counter; 8: the game's world, a dev scene's scratch world and the scene in sections of their own, and the place on the
-// world map the cultivator comes back to; 9: the game's world as its difference from the world its seed makes; 10: every
-// storage in the order it ran in, never sorted for a save, and a dev scene's scratch world as its difference from its
-// entry build
-constexpr u32 ARENA_FORMAT = 10;
-constexpr u32 ACTIVE_VERSION =
-    5; // 2: creatures; 3: spin; 4: health, dying, arriving, caster, dashing, afflictions; 5: the NPCs' homes
-// 2: the NPCs' homes; 3: the travelling action, the journeys and the journals; 4: the game's world as its difference from
-// its base, a dev scene's journeys as their difference from none; 5: the world domain's order beside its difference, and a
-// dev scene's world as its difference from its entry build; 6: each relationship's last-met month; 7: the explored tiles and
-// the sight radius; 8: each journey's plan names the profile it moves by
-constexpr u32 WORLD_VERSION = 8;
 using ActiveComponents = core::ComponentList<
     Body,
     Look,
@@ -255,83 +240,104 @@ WorldState CopyOf(const WorldState& made) {
     return copy;
 }
 
+/// A refusal of a save in `section` for `reason`, saying what the check found in `detail`.
+std::unexpected<HostRefusal> Refuse(SaveSection section, Refused reason, std::string detail = {}) {
+    return std::unexpected{ HostRefusal{ .section = section, .reason = reason, .detail = std::move(detail) } };
+}
+
+/// Reads into `world`, a copy of its section's base, the section's difference from it: its world domain's difference and
+/// order, then its relationships, by a calendar of `months` months. Refuses, in `section`, with the first of those
+/// `archive` fails on.
+std::expected<void, HostRefusal> ReadWorldDifference(
+    core::Reader& archive,
+    WorldState& world,
+    SaveSection section,
+    u64 months
+) {
+    core::LoadDomainDelta(archive, world.state, WORLD, WorldComponents{});
+    if (archive.Failed()) {
+        return Refuse(section, Refused::Delta);
+    }
+    // In the order the saved world ran in, so the loaded one iterates as it did.
+    core::LoadDomainOrder(archive, world.state[WORLD], WorldComponents{});
+    if (archive.Failed()) {
+        return Refuse(section, Refused::Order);
+    }
+    world.relationships.Load(archive, months); // checked against the state once the scene's domain is read too (Within())
+    if (archive.Failed()) {
+        return Refuse(section, Refused::Relationships);
+    }
+    return {};
+}
+
 /// The game's world as the section WriteGameWorld() wrote holds it, its state handing out scene IDs from `sceneIds`, and
 /// the base it was written against (in that order), the base made again (GenerateWorld()) from the section's seed and
-/// `data`, routed over `paths` (null without a map), and the world a copy of it. Fails `archive` on anything malformed, logging
-/// which of these refused it: another generator version, other world data (core::GameData::BaseHash()), a world-ID counter
-/// behind the base's, a world domain's difference core::LoadDomainDelta() or order core::LoadDomainOrder() refuses, or
-/// journeys Travel::LoadDelta() refuses.
-/// Nothing is made for a section refused before its difference is read; worlds read from a failed archive are to be thrown
-/// away.
-std::pair<WorldState, WorldState> ReadGameWorld(
+/// `data`, routed over `paths` (null without a map), and the world a copy of it. Refuses, in the world section, with the
+/// first check failed: another generator version, other world data (core::GameData::BaseHash()), another WORLD_VERSION,
+/// ID counters out of their ranges, a world-ID counter behind the base's, a world domain's difference
+/// core::LoadDomainDelta() or order core::LoadDomainOrder() refuses, relationships that can't be read, or journeys
+/// Travel::LoadDelta() refuses; or the section cut short. Nothing is made for a section refused before its difference is
+/// read.
+std::expected<std::pair<WorldState, WorldState>, HostRefusal> ReadGameWorld(
     core::Reader& archive,
     core::StableIdCounter sceneIds,
     const core::GameData& data,
     core::Paths* paths
 ) {
+    constexpr SaveSection SECTION = SaveSection::World;
     u64 seed = 0;
     u32 generator = 0;
     u64 baseHash = 0;
     u64 next = 0;
     archive(seed, generator, baseHash, next);
+    if (archive.Failed()) {
+        return Refuse(SECTION, Refused::Truncated);
+    }
+    if (generator != GENERATOR_VERSION) {
+        return Refuse(
+            SECTION,
+            Refused::GeneratorVersion,
+            std::format("world generator version {}, and this game's is {}", generator, GENERATOR_VERSION)
+        );
+    }
+    if (baseHash != data.BaseHash()) {
+        return Refuse(
+            SECTION,
+            Refused::WorldData,
+            std::format("its world map and names hash to {:016x}, this game's to {:016x}", baseHash, data.BaseHash())
+        );
+    }
     Clock clock = ReadClock(archive);
     u32 version = 0;
     archive(version);
-    if (!archive.Failed() && generator != GENERATOR_VERSION) {
-        PN_LOG_WARNING(
-            "save refused: its world was made by world generator version {}, and this game's is {}",
-            generator,
-            GENERATOR_VERSION
-        );
-        archive.Fail();
+    if (archive.Failed()) {
+        return Refuse(SECTION, Refused::Truncated);
     }
-    if (!archive.Failed() && baseHash != data.BaseHash()) {
-        PN_LOG_WARNING(
-            "save refused: its world was made from other world data (its world map and names hash to {:016x}, this game's "
-            "to {:016x})",
-            baseHash,
-            data.BaseHash()
-        );
-        archive.Fail();
+    if (version != WORLD_VERSION) {
+        return Refuse(SECTION, Refused::Version, std::format("version {}, and this game's is {}", version, WORLD_VERSION));
     }
     const core::StableIdCounter ids{ .next = next };
-    if (version != WORLD_VERSION || !core::State::CountersFit(ids, sceneIds)) {
-        archive.Fail();
+    if (!core::State::CountersFit(ids, sceneIds)) {
+        return Refuse(SECTION, Refused::Counters, std::format("next world ID {}, next scene ID {}", ids.next, sceneIds.next));
     }
     WorldState base{ core::State{ DOMAINS, seed } };
-    if (archive.Failed()) {
-        // Parentheses, as MSVC warns that it can't keep a braced list's order with temporaries (C4868).
-        std::pair<WorldState, WorldState> refused(WorldState(core::State(DOMAINS, seed)), std::move(base));
-        return refused;
-    }
     GenerateWorld(base, data, paths);
     std::pair<WorldState, WorldState> made(CopyOf(base), std::move(base));
     auto& [world, generated] = made;
     world.state.SetSceneIds(sceneIds);
     if (ids.next < world.state.Ids().next) {
-        PN_LOG_WARNING(
-            "save refused: its world's next ID, {}, is behind the {} its base hands out", ids.next, world.state.Ids().next
+        return Refuse(
+            SECTION,
+            Refused::IdsBehind,
+            std::format("its next ID, {}, is behind the {} its base hands out", ids.next, world.state.Ids().next)
         );
-        archive.Fail();
-        return made;
     }
     world.state.SetIds(ids);
-    core::LoadDomainDelta(archive, world.state, WORLD, WorldComponents{});
-    if (archive.Failed()) {
-        PN_LOG_WARNING("save refused: its world's difference from the world its seed makes is malformed");
-        return made;
+    if (std::expected<void, HostRefusal> read = ReadWorldDifference(archive, world, SECTION, clock.months); !read) {
+        return std::unexpected{ std::move(read.error()) };
     }
-    // In the order the saved world ran in, so the loaded one iterates as it did.
-    core::LoadDomainOrder(archive, world.state[WORLD], WorldComponents{});
-    if (archive.Failed()) {
-        PN_LOG_WARNING("save refused: its world's order is malformed");
-        return made;
-    }
-    world.relationships.Load(archive, clock.months); // checked against the state once the scene's domain is read too (Within())
-    if (!archive.Failed() && !world.travel.LoadDelta(archive, generated.travel, world.state, data.world.get(), paths)) {
-        PN_LOG_WARNING(
-            "save refused: its journeys' difference from those its seed makes is malformed or doesn't fit its world"
-        );
+    if (!world.travel.LoadDelta(archive, generated.travel, world.state, data.world.get(), paths)) {
+        return Refuse(SECTION, Refused::Journeys);
     }
     SetClock(world, std::move(clock));
     return made;
@@ -339,56 +345,51 @@ std::pair<WorldState, WorldState> ReadGameWorld(
 
 /// A dev scene's scratch world as the section WriteScratch() wrote holds it, its state handing out scene IDs from
 /// `sceneIds`, and the base it was written against (in that order), which `makeBase()` gives (the scene's entry build,
-/// BuildScratch()), and the world a copy of it. Fails `archive` on anything malformed, logging a world-ID counter behind
-/// the base's, or a world domain's difference or order that core::LoadDomainDelta() or core::LoadDomainOrder() refuses;
-/// and on any travel, as a dev scene never shows the world map. No base is asked for when the section is refused before
-/// its difference is read; worlds read from a failed archive are to be thrown away.
+/// BuildScratch()), and the world a copy of it. Refuses, in the scratch section, with the first check failed: another
+/// WORLD_VERSION, ID counters out of their ranges, a world-ID counter behind the base's, a world domain's difference or
+/// order that core::LoadDomainDelta() or core::LoadDomainOrder() refuses, relationships that can't be read, or any travel,
+/// as a dev scene never shows the world map; or the section cut short. No base is asked for when the section is refused
+/// before its difference is read.
 template<typename MakeBase>
-std::pair<WorldState, std::shared_ptr<const WorldState>> ReadScratch(
+std::expected<std::pair<WorldState, std::shared_ptr<const WorldState>>, HostRefusal> ReadScratch(
     core::Reader& archive,
     core::StableIdCounter sceneIds,
     const MakeBase& makeBase
 ) {
+    constexpr SaveSection SECTION = SaveSection::Scratch;
     u64 next = 0;
     archive(next);
     Clock clock = ReadClock(archive);
     u32 version = 0;
     archive(version);
-    const core::StableIdCounter ids{ .next = next };
-    if (version != WORLD_VERSION || !core::State::CountersFit(ids, sceneIds)) {
-        archive.Fail();
-    }
     if (archive.Failed()) {
-        // Parentheses, as MSVC warns that it can't keep a braced list's order with temporaries (C4868).
-        std::pair<WorldState, std::shared_ptr<const WorldState>> refused(WorldState(core::State(DOMAINS, SEED)), nullptr);
-        return refused;
+        return Refuse(SECTION, Refused::Truncated);
+    }
+    if (version != WORLD_VERSION) {
+        return Refuse(SECTION, Refused::Version, std::format("version {}, and this game's is {}", version, WORLD_VERSION));
+    }
+    const core::StableIdCounter ids{ .next = next };
+    if (!core::State::CountersFit(ids, sceneIds)) {
+        return Refuse(SECTION, Refused::Counters, std::format("next world ID {}, next scene ID {}", ids.next, sceneIds.next));
     }
     std::shared_ptr<const WorldState> base = makeBase();
     std::pair<WorldState, std::shared_ptr<const WorldState>> made(CopyOf(*base), std::move(base));
     WorldState& world = made.first;
     world.state.SetSceneIds(sceneIds);
     if (ids.next < world.state.Ids().next) {
-        PN_LOG_WARNING(
-            "save refused: its scratch world's next ID, {}, is behind the {} its scene's build hands out",
-            ids.next,
-            world.state.Ids().next
+        return Refuse(
+            SECTION,
+            Refused::IdsBehind,
+            std::format("its next ID, {}, is behind the {} its scene's build hands out", ids.next, world.state.Ids().next)
         );
-        archive.Fail();
-        return made;
     }
     world.state.SetIds(ids);
-    core::LoadDomainDelta(archive, world.state, WORLD, WorldComponents{});
-    if (archive.Failed()) {
-        PN_LOG_WARNING("save refused: its scratch world's difference from its scene's build is malformed");
-        return made;
+    if (std::expected<void, HostRefusal> read = ReadWorldDifference(archive, world, SECTION, clock.months); !read) {
+        return std::unexpected{ std::move(read.error()) };
     }
-    core::LoadDomainOrder(archive, world.state[WORLD], WorldComponents{});
-    if (archive.Failed()) {
-        PN_LOG_WARNING("save refused: its scratch world's order is malformed");
-        return made;
+    if (!world.travel.LoadDelta(archive, Travel{}, world.state, nullptr, nullptr)) {
+        return Refuse(SECTION, Refused::Journeys);
     }
-    world.relationships.Load(archive, clock.months); // checked against the state once the scene's domain is read too (Within())
-    static_cast<void>(world.travel.LoadDelta(archive, Travel{}, world.state, nullptr, nullptr)); // a refusal fails `archive`
     SetClock(world, std::move(clock));
     return made;
 }
@@ -679,6 +680,136 @@ Pose PoseOn(
         return { .sprite = standing, .widthScale = 1.0F };
     }
     return PoseOf(*clip, standing, core::WalkedAt(map, journey, tick, kept[index], walks));
+}
+
+/// A save's header: its scene and the session's scene-ID counter.
+struct SavedHeader {
+    u8 scene = 0;
+    core::StableIdCounter sceneIds{};
+};
+
+/// The header Host::Save() wrote, read from `archive` by a game with the world map when `hasMap`. Refuses, in the header,
+/// with the first check failed: another ARENA_FORMAT, a scene this game doesn't have, or one showing the world map in a
+/// game without it; or the header cut short.
+std::expected<SavedHeader, HostRefusal> ReadHeader(core::Reader& archive, bool hasMap) {
+    constexpr SaveSection SECTION = SaveSection::Header;
+    u32 format = 0;
+    SavedHeader header;
+    u64 sceneNext = 0;
+    archive(format, header.scene, sceneNext);
+    if (archive.Failed()) {
+        return Refuse(SECTION, Refused::Truncated);
+    }
+    if (format != ARENA_FORMAT) {
+        return Refuse(SECTION, Refused::Format, std::format("format {}, and this game's is {}", format, ARENA_FORMAT));
+    }
+    if (header.scene >= Scenes().size()) {
+        return Refuse(SECTION, Refused::UnknownScene, std::format("scene {}, of {} there are", header.scene, Scenes().size()));
+    }
+    // A scene that shows the world map can't run without it, so a save of one is refused by a game that lacks the map.
+    const SceneTraits& traits = SceneOf(core::SceneKey{ header.scene }).Traits();
+    if (traits.worldMap && !hasMap) {
+        return Refuse(SECTION, Refused::NeedsWorldMap, std::format("the {} scene", traits.name));
+    }
+    header.sceneIds = { .next = sceneNext };
+    return header;
+}
+
+/// A save's scene section: the player, the selection, the player's route and the fight.
+struct SavedScene {
+    core::StableId player{};
+    core::StableId selected{};
+    std::optional<core::Journey> route = std::nullopt;
+    Combat combat;
+};
+
+/// The scene section Host::Save() wrote, read from `archive` to its end, its active domain into `running`'s state.
+/// Refuses, in the scene section, with the first check failed: another ACTIVE_VERSION, an active domain, a route or a
+/// fight that can't be read, or bytes after it; or the section cut short. What it read is checked by CheckScene().
+std::expected<SavedScene, HostRefusal> ReadScene(core::Reader& archive, WorldState& running) {
+    constexpr SaveSection SECTION = SaveSection::Scene;
+    SavedScene scene;
+    u32 version = 0;
+    archive(scene.player, scene.selected, version);
+    if (archive.Failed()) {
+        return Refuse(SECTION, Refused::Truncated);
+    }
+    if (version != ACTIVE_VERSION) {
+        return Refuse(SECTION, Refused::Version, std::format("version {}, and this game's is {}", version, ACTIVE_VERSION));
+    }
+    core::LoadDomain(archive, running.state, ACTIVE, ActiveComponents{});
+    if (archive.Failed()) {
+        return Refuse(SECTION, Refused::SceneDomain);
+    }
+    bool walking = false;
+    archive(walking);
+    if (archive.Failed()) {
+        return Refuse(SECTION, Refused::Truncated);
+    }
+    if (walking) {
+        archive(scene.route.emplace());
+        if (archive.Failed()) {
+            return Refuse(SECTION, Refused::Route);
+        }
+    }
+    scene.combat.Load(archive);
+    if (archive.Failed()) {
+        return Refuse(SECTION, Refused::Combat);
+    }
+    if (archive.Remaining() != 0) {
+        return Refuse(SECTION, Refused::TrailingBytes, std::format("{} bytes", archive.Remaining()));
+    }
+    return scene;
+}
+
+/// Checks `world`, read whole as the save's section `section`, against `map` (none for a world that can't show it).
+/// Refuses with the first check failed: components that don't fit together, a world that doesn't fit the map
+/// (WorldFits()), or relationships naming an NPC outside it.
+std::expected<void, HostRefusal> CheckWorld(const WorldState& world, const core::WorldMap* map, SaveSection section) {
+    if (!Consistent(world.state)) {
+        return Refuse(section, Refused::Inconsistent);
+    }
+    if (!WorldFits(world, map)) {
+        return Refuse(section, Refused::OffMap);
+    }
+    if (!world.relationships.Within(world.state)) {
+        return Refuse(section, Refused::RelationshipsOutside);
+    }
+    return {};
+}
+
+/// Checks `scene`, read as the save's scene section, against `running`, the world it runs in, whose clock a route is timed
+/// by over `routeMap` (none in a scene without the world map), the save made at simulation tick `simulationTick`. Refuses,
+/// in the scene section, with the first check failed: a player with no body there, a route the player couldn't walk
+/// (RouteFits()), a volley aiming at a living target that is no creature there, or a flash or a seal that starts after
+/// `simulationTick`.
+std::expected<void, HostRefusal> CheckScene(
+    const SavedScene& scene,
+    const WorldState& running,
+    const core::WorldMap* routeMap,
+    u64 simulationTick
+) {
+    constexpr SaveSection SECTION = SaveSection::Scene;
+    const core::State& state = running.state;
+    const bool playerFound =
+        scene.player == core::StableId{} ||
+        (state.DomainOf(scene.player) == ACTIVE && state[ACTIVE].Entities().all_of<Body>(state[ACTIVE].Find(scene.player)));
+    if (!playerFound) {
+        return Refuse(SECTION, Refused::PlayerMissing, std::format("player {}", std::to_underlying(scene.player)));
+    }
+    if (!RouteFits(scene.route, scene.player, routeMap, running.worldTicks)) {
+        return Refuse(SECTION, Refused::RouteDoesntFit);
+    }
+    if (!scene.combat.AimsAtCreatures(state)) {
+        return Refuse(SECTION, Refused::AimsAtMissing);
+    }
+    if (!scene.combat.FlashesStartBy(simulationTick)) {
+        return Refuse(SECTION, Refused::FlashesStartLate, std::format("saved at tick {}", simulationTick));
+    }
+    if (!scene.combat.SealsStartBy(simulationTick)) {
+        return Refuse(SECTION, Refused::SealsStartLate, std::format("saved at tick {}", simulationTick));
+    }
+    return {};
 }
 
 /// The sprite a traveller on the world map stands in.
@@ -1634,58 +1765,58 @@ u64 Host::WorldHash() const {
     return hasher.Value();
 }
 
-bool Host::Load(core::Reader& archive, u64 simulationTick) {
-    PN_PROFILE_ZONE();
-    u32 format = 0;
-    u8 scene = 0;
-    u64 sceneNext = 0;
-    archive(format, scene, sceneNext);
-    const bool sceneKnown = scene < Scenes().size();
-    const SceneTraits* const traits = sceneKnown ? &SceneOf(core::SceneKey{ scene }).Traits() : nullptr;
-    // A scene that shows the world map can't run without it, so a save of one is refused by a game that lacks the map.
-    if (format != ARENA_FORMAT || traits == nullptr || (traits->worldMap && m_data.world == nullptr)) {
-        archive.Fail();
+std::expected<void, core::LoadRefusal> Host::Load(core::Reader& archive, u64 simulationTick) {
+    std::expected<void, HostRefusal> read = Read(archive, simulationTick);
+    if (!read) {
+        return std::unexpected{ core::LoadRefusal{ .kind = FailureOf(read.error().reason),
+                                                   .message = Describe(read.error()) } };
     }
-    const core::StableIdCounter sceneIds{ .next = sceneNext };
+    return {};
+}
+
+std::expected<void, HostRefusal> Host::Read(core::Reader& archive, u64 simulationTick) {
+    PN_PROFILE_ZONE();
     const core::WorldMap* const map = m_data.world.get();
-    auto [world, base] = ReadGameWorld(archive, sceneIds, m_data, m_paths ? &*m_paths : nullptr);
+    const std::expected<SavedHeader, HostRefusal> header = ReadHeader(archive, map != nullptr);
+    if (!header) {
+        return std::unexpected{ header.error() };
+    }
+    const core::SceneKey scene{ header->scene };
+    const SceneTraits& traits = SceneOf(scene).Traits();
+    std::expected<std::pair<WorldState, WorldState>, HostRefusal> game =
+        ReadGameWorld(archive, header->sceneIds, m_data, m_paths ? &*m_paths : nullptr);
+    if (!game) {
+        return std::unexpected{ std::move(game.error()) };
+    }
+    auto& [world, base] = *game;
     std::optional<WorldState> scratch = std::nullopt;
     std::shared_ptr<const WorldState> scratchBase;
-    if (traits != nullptr && traits->devScene) {
-        auto [read, built] = ReadScratch(archive, sceneIds, [this, scene] { return ScratchBase(core::SceneKey{ scene }); });
-        scratch.emplace(std::move(read));
-        scratchBase = std::move(built);
+    if (traits.devScene) {
+        auto read = ReadScratch(archive, header->sceneIds, [this, scene] { return ScratchBase(scene); });
+        if (!read) {
+            return std::unexpected{ std::move(read.error()) };
+        }
+        scratch.emplace(std::move(read->first));
+        scratchBase = std::move(read->second);
     }
     WorldState& running = scratch ? *scratch : world;
-    core::StableId player{};
-    core::StableId selected{};
-    u32 version = 0;
-    archive(player, selected, version);
-    if (version != ACTIVE_VERSION) {
-        archive.Fail();
+    std::expected<SavedScene, HostRefusal> saved = ReadScene(archive, running);
+    if (!saved) {
+        return std::unexpected{ std::move(saved.error()) };
     }
-    core::LoadDomain(archive, running.state, ACTIVE, ActiveComponents{});
-    bool walking = false;
-    archive(walking);
-    std::optional<core::Journey> route = std::nullopt;
-    if (walking) {
-        archive(route.emplace());
-    }
-    Combat combat;
-    combat.Load(archive);
-    const bool sceneHasMap = traits != nullptr && traits->worldMap;
     // Checked only now the scene's domain is read too, as a relationship may name a world NPC the scene brought in.
-    const bool worldsFit = Consistent(world.state) && WorldFits(world, map) && world.relationships.Within(world.state) &&
-                           (!world.mapPlace || !OnMapPortal(*world.mapPlace)) &&
-                           (!scratch || (Consistent(scratch->state) && WorldFits(*scratch, nullptr) &&
-                                         scratch->relationships.Within(scratch->state)));
-    const core::State& state = running.state;
-    const bool playerFound = player == core::StableId{} || (state.DomainOf(player) == ACTIVE &&
-                                                            state[ACTIVE].Entities().all_of<Body>(state[ACTIVE].Find(player)));
-    const bool routeFits = RouteFits(route, player, sceneHasMap ? map : nullptr, running.worldTicks);
-    if (archive.Failed() || archive.Remaining() != 0 || !worldsFit || !playerFound || !routeFits ||
-        !combat.AimsAtCreatures(state) || !combat.FlashesStartBy(simulationTick) || !combat.SealsStartBy(simulationTick)) {
-        return false;
+    std::expected<void, HostRefusal> fits = CheckWorld(world, map, SaveSection::World);
+    if (fits && world.mapPlace && OnMapPortal(*world.mapPlace)) {
+        fits = Refuse(SaveSection::World, Refused::OnPortal, std::format("({}, {})", world.mapPlace->x, world.mapPlace->y));
+    }
+    if (fits && scratch) {
+        fits = CheckWorld(*scratch, nullptr, SaveSection::Scratch);
+    }
+    if (fits) {
+        fits = CheckScene(*saved, running, traits.worldMap ? map : nullptr, simulationTick);
+    }
+    if (!fits) {
+        return std::unexpected{ std::move(fits.error()) };
     }
     m_loaded.emplace(
         std::move(world),
@@ -1693,13 +1824,73 @@ bool Host::Load(core::Reader& archive, u64 simulationTick) {
         m_data.BaseHash(),
         std::move(scratch),
         std::move(scratchBase),
-        std::move(combat),
-        core::SceneKey{ scene },
-        player,
-        selected,
-        std::move(route)
+        std::move(saved->combat),
+        scene,
+        saved->player,
+        saved->selected,
+        std::move(saved->route)
     );
-    return true;
+    return {};
+}
+
+core::LoadFailure FailureOf(Refused reason) {
+    if (reason == Refused::Format || reason == Refused::GeneratorVersion || reason == Refused::Version ||
+        reason == Refused::Layout) {
+        return core::LoadFailure::OtherVersion;
+    }
+    if (reason == Refused::NeedsWorldMap || reason == Refused::WorldData || reason == Refused::BaseWorld) {
+        return core::LoadFailure::OtherWorld;
+    }
+    return core::LoadFailure::Malformed;
+}
+
+std::string Describe(const HostRefusal& refusal) {
+    static constexpr std::array<std::string_view, 4> SECTIONS{ {
+        "its header",
+        "its world",
+        "its scratch world",
+        "its scene",
+    } };
+    static_assert(SECTIONS.size() == std::size_t{ std::to_underlying(SaveSection::Scene) } + 1, "a name per section");
+    // Each follows its section's name.
+    static constexpr std::array<std::string_view, 28> FAILED{ {
+        "is cut short or holds a value that can't be read",
+        "is in another format",
+        "names a scene this game doesn't have",
+        "shows the world map, and this game's data has none",
+        "was made by another world generator",
+        "was made from other world data",
+        "was made from another base world than this game makes",
+        "is of another version",
+        "lays its components out otherwise than this game",
+        "has ID counters outside their ranges",
+        "hands out world IDs behind those its base hands out",
+        "differs from its base as no game could",
+        "holds a malformed order",
+        "holds malformed relationships",
+        "holds journeys that are malformed or don't fit it",
+        "holds a malformed active domain",
+        "holds a malformed route for the player",
+        "holds a malformed fight",
+        "is followed by bytes after the state",
+        "holds entities whose components don't fit together",
+        "holds NPCs, a clock, a pause, a place, explored tiles or a sight radius that don't fit its map",
+        "holds relationships naming an NPC that isn't there or met after its calendar",
+        "keeps a place on the world map in its portal's step area",
+        "names a player with no body in the scene",
+        "holds a route the player couldn't walk",
+        "holds a volley aiming at a living target that is no creature there",
+        "holds a flash that starts after the save was made",
+        "holds a seal that starts after the save was made",
+    } };
+    static_assert(FAILED.size() == std::size_t{ std::to_underlying(Refused::SealsStartLate) } + 1, "words for every check");
+    std::string text = std::format(
+        "save refused: {} {}", SECTIONS.at(std::to_underlying(refusal.section)), FAILED.at(std::to_underlying(refusal.reason))
+    );
+    if (!refusal.detail.empty()) {
+        text += std::format(": {}", refusal.detail);
+    }
+    return text;
 }
 
 void Host::SetData(const core::GameData& data) {

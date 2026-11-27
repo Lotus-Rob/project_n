@@ -417,12 +417,25 @@ bool Loads(const std::vector<std::byte>& bytes, u64 savedTick = SAVED_TICK) {
     game::Host game(test::TestManifest(), game::ARENA_SCENE);
     const u64 before = game.StateHash();
     core::Reader reader{ bytes };
-    const bool loaded = game.Load(reader, savedTick);
+    const bool loaded = game.Load(reader, savedTick).has_value();
     const u64 after = game.StateHash();
     CHECK(after == before);
     const bool holds = game.Requested().has_value();
     CHECK(holds == loaded);
     return loaded;
+}
+
+// The section and the check a fresh host refuses `bytes`, saved at `savedTick`, by; CHECKs that its state hash is the same
+// afterwards and that it holds no state to enter, and fails the test when it loads them.
+std::pair<game::SaveSection, game::Refused> RefusedAs(const std::vector<std::byte>& bytes, u64 savedTick = SAVED_TICK) {
+    game::Host game(test::TestManifest(), game::ARENA_SCENE);
+    const u64 before = game.StateHash();
+    core::Reader reader{ bytes };
+    const std::expected<void, game::HostRefusal> read = game.Read(reader, savedTick);
+    CHECK(game.StateHash() == before);
+    CHECK_FALSE(game.Requested().has_value());
+    REQUIRE_FALSE(read.has_value());
+    return { read.error().section, read.error().reason };
 }
 
 // What `write` writes to a core::Writer, as bytes.
@@ -436,6 +449,65 @@ std::vector<std::byte> Written(const Write& write) {
 
 constexpr u64 STATE_SEED = 7;
 constexpr u32 NPC_CELL = 3;
+
+// `bytes` with `value`'s bytes written over those at `offset`.
+template<typename Value>
+std::vector<std::byte> Patched(std::vector<std::byte> bytes, std::size_t offset, Value value) {
+    const auto patch = std::bit_cast<std::array<std::byte, sizeof(Value)>>(value);
+    std::ranges::copy(patch, bytes.begin() + static_cast<std::ptrdiff_t>(offset));
+    return bytes;
+}
+
+// Where a save's header holds its scene: after its format.
+constexpr std::size_t SCENE_BYTE_AT = sizeof(u32);
+// Where a save's world section holds its generator version: after the header (the format, the scene, the scene counter)
+// and the seed.
+constexpr std::size_t GENERATOR_VERSION_AT = sizeof(u32) + sizeof(u8) + sizeof(u64) + sizeof(u64);
+
+TEST_CASE("a save of another host format is refused as its format") {
+    constexpr u32 OTHER_FORMAT = 99;
+    game::Host saved(test::TestManifest(), game::ARENA_SCENE);
+    CHECK(RefusedAs(Patched(Saved(saved), 0, OTHER_FORMAT)) == std::pair{ game::SaveSection::Header, game::Refused::Format });
+}
+
+TEST_CASE("a save with bytes after its scene is refused as trailing bytes") {
+    game::Host saved(test::TestManifest(), game::ARENA_SCENE);
+    std::vector<std::byte> longer = Saved(saved);
+    longer.push_back(std::byte{ 1 });
+    CHECK(RefusedAs(longer) == std::pair{ game::SaveSection::Scene, game::Refused::TrailingBytes });
+}
+
+TEST_CASE("a save made by another generator version is refused as its generator version") {
+    game::Host saved(test::TestManifest(), game::ARENA_SCENE);
+    const std::vector<std::byte> bytes = Patched(Saved(saved), GENERATOR_VERSION_AT, game::GENERATOR_VERSION + 1);
+    CHECK(RefusedAs(bytes) == std::pair{ game::SaveSection::World, game::Refused::GeneratorVersion });
+}
+
+TEST_CASE("a save of an unknown scene is refused as its scene") {
+    // One past the last scene there is.
+    const auto unknown = static_cast<u8>(game::Scenes().size());
+    game::Host saved(test::TestManifest(), game::ARENA_SCENE);
+    const std::vector<std::byte> bytes = Patched(Saved(saved), SCENE_BYTE_AT, unknown);
+    CHECK(RefusedAs(bytes) == std::pair{ game::SaveSection::Header, game::Refused::UnknownScene });
+}
+
+TEST_CASE("a refused load tells the player its kind and the log what was found") {
+    game::Host saved(test::TestManifest(), game::ARENA_SCENE);
+    const std::vector<std::byte> bytes = Patched(Saved(saved), GENERATOR_VERSION_AT, game::GENERATOR_VERSION + 1);
+    game::Host game(test::TestManifest(), game::ARENA_SCENE);
+    core::Reader reader{ bytes };
+    const std::expected<void, core::LoadRefusal> loaded = game.Load(reader, SAVED_TICK);
+    REQUIRE_FALSE(loaded.has_value());
+    CHECK(loaded.error().kind == core::LoadFailure::OtherVersion);
+    CHECK(
+        loaded.error().message == std::format(
+                                      "save refused: its world was made by another world generator: world generator version "
+                                      "{}, and this game's is {}",
+                                      game::GENERATOR_VERSION + 1,
+                                      game::GENERATOR_VERSION
+                                  )
+    );
+}
 
 TEST_CASE("a sound save built as the refusals below build theirs is loaded") {
     core::State state{ game::DOMAINS, STATE_SEED };
@@ -855,7 +927,7 @@ std::vector<std::byte> WorldSaveOf(u32 cell, u16 home, u32 worldVersion = WORLD_
 bool LoadsWithMap(const std::vector<std::byte>& bytes) {
     game::Host game(test::TestManifest(), game::ARENA_SCENE, test::SmallData());
     core::Reader reader{ bytes };
-    return game.Load(reader, SAVED_TICK);
+    return game.Load(reader, SAVED_TICK).has_value();
 }
 
 TEST_CASE("a world save round-trips the NPCs' homes") {
@@ -1345,7 +1417,7 @@ core::Journey RouteAlong(
 bool LoadsWith(const core::GameData& data, const std::vector<std::byte>& bytes) {
     game::Host game(test::TestManifest(), game::ARENA_SCENE, data);
     core::Reader reader{ bytes };
-    return game.Load(reader, SAVED_TICK);
+    return game.Load(reader, SAVED_TICK).has_value();
 }
 
 std::vector<std::byte> JourneyBytes(const core::Journey& journey) {
