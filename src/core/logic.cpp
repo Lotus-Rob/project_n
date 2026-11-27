@@ -375,12 +375,12 @@ bool Logic::Load() {
         FinishRecording(); // a load starts a new timeline
     }
     PN_ASSERT(!m_replay->Playing(), "a load during playback: live input is dropped, and replays hold no loads");
-    const std::expected<std::vector<std::byte>, Error> state = m_saves->Read();
+    const std::expected<SavedState, LoadRefusal> state = m_saves->Read();
     if (!state) {
         PN_LOG_ERROR("not loaded: {}", state.error().message);
         return false;
     }
-    if (!Restore(*state, false)) {
+    if (!Restore(state->bytes, false)) {
         PN_LOG_ERROR("not loaded: {} is malformed or from another version of the game", PathText(m_saves->Slot()));
         return false;
     }
@@ -418,13 +418,13 @@ bool Logic::TogglePlayback() {
     if (m_replay->Recording()) {
         FinishRecording(); // the replay just recorded is the one to play
     }
-    std::expected<std::vector<std::byte>, Error> replay = m_replays->Read();
+    std::expected<SavedState, LoadRefusal> replay = m_replays->Read();
     if (!replay) {
         PN_LOG_ERROR("no replay played: {}", replay.error().message);
         return false;
     }
     const std::expected<std::span<const std::byte>, Error> start =
-        m_replay->StartPlaying(std::move(*replay), m_simulation->DataHash());
+        m_replay->StartPlaying(std::move(replay->bytes), m_simulation->DataHash());
     if (!start) {
         PN_LOG_ERROR("no replay played: {}", start.error().message);
         return false;

@@ -3,16 +3,18 @@
 /// @file
 /// @ingroup core
 /// Save files on disk: a state's bytes, compressed with Zstandard behind a short
-/// header with their checksum, written so that a crash never leaves a broken save, and read back with every size
-/// checked, since a file on disk is untrusted.
+/// header with their checksum, written so that a crash or a power loss never leaves a broken save, and read back with every
+/// size checked, since a file on disk is untrusted.
 
-#include "core/error.hpp"
+#include "core/save_outcome.hpp"
 #include "core/types.hpp"
 
 #include <cstddef>
 #include <expected>
 #include <filesystem>
 #include <span>
+#include <string>
+#include <system_error>
 #include <vector>
 
 namespace core {
@@ -24,16 +26,32 @@ inline constexpr u32 SAVE_FILE_VERSION = 2;
 /// within what Zstandard compresses in one frame.
 inline constexpr std::size_t MAX_SAVE_BYTES = std::size_t{ 1 } << 30U;
 
-/// Writes `state` (at most MAX_SAVE_BYTES) compressed to `path`, creating its folder: into a
-/// temporary file beside it first, flushed and closed, then renamed over `path`, so a crash leaves
-/// either the old save or the new one, never part of one. On failure the old save is untouched.
-/// Safe against the game crashing, not against the machine losing power (no fsync);
-/// add a platform flush once saves matter to players.
-[[nodiscard]] std::expected<void, Error> WriteSaveFile(const std::filesystem::path& path, std::span<const std::byte> state);
+/// Why a save wasn't written: the kind the player is told and the log's full reason.
+struct SaveFileError {
+    SaveFailure kind = SaveFailure::Other; ///< What the player is told.
+    std::string message;                   ///< What failed and why, for the log.
+};
 
-/// Reads the state saved at `path`: fails on a missing or unreadable file, a wrong header or
-/// version, sizes that don't add up, or bytes that don't decompress to exactly the size and
-/// checksum recorded.
-[[nodiscard]] std::expected<std::vector<std::byte>, Error> ReadSaveFile(const std::filesystem::path& path);
+/// The slot's backup: its path with `.bak` appended, where the save before the last one is kept.
+[[nodiscard]] std::filesystem::path BackupOf(const std::filesystem::path& slot);
+
+/// The kind of write failure an error code stands for: a full disk, a folder or file the game
+/// may not write, or anything else. Compared by condition, so Win32 codes map as POSIX ones do.
+[[nodiscard]] SaveFailure SaveFailureOf(std::error_code error);
+
+/// Writes `state` (at most MAX_SAVE_BYTES) compressed to `path`, creating its folder. Once it
+/// returns, the save survives a crash and a power loss: the bytes go to a temporary file beside
+/// `path` and are flushed to the disk, the previous save at `path` is renamed to BackupOf(path),
+/// the temporary file is renamed to `path`, and the folder is flushed. A crash between the renames
+/// leaves the backup and no slot. On failure the previous save is kept and the temporary file removed.
+[[nodiscard]] std::expected<void, SaveFileError> WriteSaveFile(
+    const std::filesystem::path& path,
+    std::span<const std::byte> state
+);
+
+/// Reads the state saved at `path`. A missing file is refused as NoSave, a save of another
+/// SAVE_FILE_VERSION as OtherVersion, and everything else (an unreadable file, a wrong header, sizes
+/// that don't add up, bytes that don't decompress to exactly the size and checksum recorded) as Damaged.
+[[nodiscard]] std::expected<std::vector<std::byte>, LoadRefusal> ReadSaveFile(const std::filesystem::path& path);
 
 } // namespace core

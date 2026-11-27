@@ -43,7 +43,7 @@ TEST_CASE("a state written is read back, the read waiting for the write") {
     saves.Write(State(SIZE, FILL));
     const auto read = saves.Read();
     REQUIRE(read.has_value());
-    CHECK(*read == State(SIZE, FILL));
+    CHECK(read->bytes == State(SIZE, FILL));
 }
 
 TEST_CASE("the last state written is the one read") {
@@ -57,7 +57,7 @@ TEST_CASE("the last state written is the one read") {
     saves.Write(State(SIZE, SECOND));
     const auto read = saves.Read();
     REQUIRE(read.has_value());
-    CHECK(*read == State(SIZE, SECOND));
+    CHECK(read->bytes == State(SIZE, SECOND));
 }
 
 TEST_CASE("with no slot, writes are refused and reads fail") {
@@ -86,7 +86,7 @@ TEST_CASE("a state is written and read back in a folder named outside the ANSI c
     saves.Write(State(SIZE, FILL));
     const auto read = saves.Read();
     REQUIRE(read.has_value());
-    CHECK(*read == State(SIZE, FILL));
+    CHECK(read->bytes == State(SIZE, FILL));
     CHECK(std::filesystem::exists(folder.Slot()));
 }
 
@@ -105,7 +105,89 @@ TEST_CASE("a read after a save that failed in the background still reads the sav
     jobs.Background(&FailTheDisk);
     const auto read = saves.Read();
     REQUIRE(read.has_value());
-    CHECK(*read == State(SIZE, FILL));
+    CHECK(read->bytes == State(SIZE, FILL));
+}
+
+TEST_CASE("a damaged save is read from its backup") {
+    constexpr std::size_t SIZE = 1'000;
+    constexpr u8 FIRST = 1;
+    constexpr u8 SECOND = 2;
+    constexpr std::uintmax_t CUT = 10;
+    const Folder folder{ "damaged" };
+    core::Jobs jobs{ 2 };
+    core::Saves saves(folder.Slot(), jobs);
+    saves.Write(State(SIZE, FIRST));
+    saves.Write(State(SIZE, SECOND));
+    REQUIRE(jobs.WaitForBackground());
+    std::filesystem::resize_file(folder.Slot(), CUT);
+    const auto read = saves.Read();
+    REQUIRE(read.has_value());
+    CHECK(read->bytes == State(SIZE, FIRST));
+    CHECK(read->fromBackup);
+}
+
+TEST_CASE("a save lost between its renames is read from its backup") {
+    constexpr std::size_t SIZE = 1'000;
+    constexpr u8 FIRST = 1;
+    constexpr u8 SECOND = 2;
+    const Folder folder{ "lost" };
+    core::Jobs jobs{ 2 };
+    core::Saves saves(folder.Slot(), jobs);
+    saves.Write(State(SIZE, FIRST));
+    saves.Write(State(SIZE, SECOND));
+    REQUIRE(jobs.WaitForBackground());
+    std::filesystem::remove(folder.Slot());
+    const auto read = saves.Read();
+    REQUIRE(read.has_value());
+    CHECK(read->bytes == State(SIZE, FIRST));
+    CHECK(read->fromBackup);
+}
+
+TEST_CASE("a damaged save with no backup is refused as damaged") {
+    constexpr std::size_t SIZE = 1'000;
+    constexpr std::uintmax_t CUT = 10;
+    const Folder folder{ "damaged_alone" };
+    core::Jobs jobs{ 2 };
+    core::Saves saves(folder.Slot(), jobs);
+    saves.Write(State(SIZE, 1));
+    REQUIRE(jobs.WaitForBackground());
+    std::filesystem::resize_file(folder.Slot(), CUT);
+    const auto read = saves.Read();
+    REQUIRE_FALSE(read.has_value());
+    CHECK(read.error().kind == core::LoadFailure::Damaged);
+}
+
+TEST_CASE("a write's outcome is taken once, after it finishes") {
+    constexpr std::size_t SIZE = 1'000;
+    const Folder folder{ "outcome" };
+    core::Jobs jobs{ 2 };
+    core::Saves saves(folder.Slot(), jobs);
+    CHECK_FALSE(saves.TakeWritten().has_value());
+    saves.Write(State(SIZE, 1));
+    REQUIRE(saves.Read().has_value()); // waits for the write
+    const auto taken = saves.TakeWritten();
+    if (!taken.has_value()) {
+        FAIL("no outcome was kept");
+        return;
+    }
+    const std::expected<void, core::SaveFailure> outcome = *taken;
+    CHECK(outcome.has_value());
+    CHECK_FALSE(saves.TakeWritten().has_value());
+}
+
+TEST_CASE("with no slot, a write's outcome is no folder") {
+    constexpr std::size_t SIZE = 10;
+    core::Jobs jobs{ 1 };
+    core::Saves saves({}, jobs);
+    saves.Write(State(SIZE, 0));
+    const auto taken = saves.TakeWritten();
+    if (!taken.has_value()) {
+        FAIL("no outcome was kept");
+        return;
+    }
+    const std::expected<void, core::SaveFailure> outcome = *taken;
+    REQUIRE_FALSE(outcome.has_value());
+    CHECK(outcome.error() == core::SaveFailure::NoFolder);
 }
 
 } // namespace
