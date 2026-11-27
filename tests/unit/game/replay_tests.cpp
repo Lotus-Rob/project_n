@@ -126,7 +126,7 @@ struct Session {
     core::Jobs jobs{ WORKERS };
     core::Saves saves;
     core::Saves replays;
-    core::Replay replay{};
+    core::Replay replay;
     game::Host host;
     bool started = false; // whether the host loaded the start state it was given
     core::Logic logic{ handover, host, jobs, saves, replays, replay, NoClock };

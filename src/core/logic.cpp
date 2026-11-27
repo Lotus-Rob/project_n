@@ -283,6 +283,10 @@ Logic::ActionSet Logic::TakeInput() {
         Bit(ActionKind::ToggleRecording) | Bit(ActionKind::PlayReplay) | Bit(ActionKind::Load) | Bit(ActionKind::ReloadData);
     if (m_replay->Recording() && (asked & ENDS_TIMELINE) == 0) {
         m_replay->Record({ .actions = m_input, .held = m_held });
+        if (m_replay->Full()) {
+            PN_LOG_INFO("the replay reached its {} limit and was finished", m_replay->FullBy());
+            FinishRecording();
+        }
     }
     return asked;
 }

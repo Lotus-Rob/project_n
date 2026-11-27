@@ -11,10 +11,46 @@ namespace core {
 
 namespace {
 
-// 2: actions carry their target, ticks their held input; 3: the game data's hash; 4: casts; 5: walk-tos
-constexpr u32 REPLAY_FORMAT = 5;
-constexpr std::string_view VERSION = PN_GAME_VERSION; // from xmake.lua's set_version
-constexpr std::size_t MAX_ACTIONS_PER_TICK = 255;     // a tick's count is a byte
+// 2: actions carry their target, ticks their held input; 3: the game data's hash; 4: casts; 5: walk-tos;
+// 6: the commit and build beside the version
+constexpr u32 REPLAY_FORMAT = 6;
+constexpr std::size_t MAX_ACTIONS_PER_TICK = 255; // a tick's count is a byte
+constexpr std::size_t MAX_STRING = 255;           // a header string's length is a byte
+constexpr std::string_view DIRTY = "-dirty";
+
+/// Writes `text` as its length (a byte) and characters, cut at the most a length holds.
+void WriteString(Writer& archive, std::string_view text) {
+    text = text.substr(0, MAX_STRING);
+    archive(static_cast<u8>(text.size()));
+    for (const char letter : text) {
+        archive(letter);
+    }
+}
+
+/// Reads a string WriteString() wrote.
+std::string ReadString(Reader& archive) {
+    u8 length = 0;
+    archive(length);
+    std::string text(length, ' ');
+    for (char& letter : text) {
+        archive(letter);
+    }
+    return text;
+}
+
+/// What differs between the build that recorded a replay and this one, one clause for each part, or nothing.
+std::string Differences(const BuildId& recorded, const BuildId& now) {
+    std::string said;
+    const auto note = [&said](std::string_view part, const std::string& before, const std::string& after) {
+        if (before != after) {
+            said += std::format("{}recorded by {} {}, and this game is {}", said.empty() ? "" : "; ", part, before, after);
+        }
+    };
+    note("version", recorded.version, now.version);
+    note("commit", recorded.commit, now.commit);
+    note("build", recorded.build, now.build);
+    return said;
+}
 
 /// Actions that end or replace a recording's timeline, and the main thread's news, so none is ever recorded.
 bool NeverRecorded(ActionKind kind) {
@@ -72,8 +108,9 @@ void WriteFields(Writer& archive, const Action& action) {
 }
 
 /// Reads the recorded ticks into `actions`, one after another, each tick's first action's index into
-/// `tickStarts` and its held input into `held`; fails `archive` on a tick that doesn't fit, an action
-/// that can't be in a replay or held input that couldn't be sent.
+/// `tickStarts` and its held input into `held`; fails `archive` on a tick that doesn't fit, more ticks or actions
+/// than a replay may hold, an action that can't be in a replay or held input that couldn't be sent. Nothing is
+/// reserved from the count read: it is the file's claim, and only the bytes that are there add up.
 void ReadTicks(
     Reader& archive,
     std::vector<Action>& actions,
@@ -82,11 +119,10 @@ void ReadTicks(
 ) {
     u64 ticks = 0;
     archive(ticks);
-    if (ticks > archive.Remaining()) {
+    constexpr std::size_t MIN_TICK_BYTES = 2; // its action count and its held-change flag
+    if (ticks > archive.Remaining() / MIN_TICK_BYTES || ticks > MAX_REPLAY_TICKS) {
         archive.Fail();
     }
-    tickStarts.reserve(archive.Failed() ? 0 : static_cast<std::size_t>(ticks));
-    held.reserve(tickStarts.capacity());
     HeldInput last{};
     for (u64 tick = 0; tick < ticks && !archive.Failed(); ++tick) {
         tickStarts.push_back(actions.size());
@@ -96,6 +132,10 @@ void ReadTicks(
             u8 kind = 0;
             archive(kind);
             if (kind >= ACTION_KINDS || NeverRecorded(static_cast<ActionKind>(kind))) {
+                archive.Fail();
+                break;
+            }
+            if (actions.size() >= MAX_REPLAY_ACTIONS) {
                 archive.Fail();
                 break;
             }
@@ -116,6 +156,10 @@ void ReadTicks(
 }
 
 } // namespace
+
+BuildId ThisBuild() {
+    return { .version = PN_GAME_VERSION, .commit = PN_GAME_COMMIT, .build = PN_BUILD };
+}
 
 void Replay::StartRecording(std::vector<std::byte> start, u64 dataHash) {
     m_mode = Mode::Recording;
@@ -147,6 +191,17 @@ void Replay::Record(const TickInput& input) {
     m_held.push_back(input.held);
 }
 
+std::string_view Replay::FullBy() const {
+    if (m_tickStarts.size() >= m_limits.ticks) {
+        return "tick";
+    }
+    // A tick may add up to MAX_ACTIONS_PER_TICK, and the recording must still read back within the limit.
+    if (m_actions.size() + MAX_ACTIONS_PER_TICK > m_limits.actions) {
+        return "action";
+    }
+    return {};
+}
+
 void Replay::RecordHash(u64 wallTick, u64 hash) {
     PN_ASSERT(Recording(), "a hash recorded with no recording under way");
     PN_ASSERT(m_hashes.empty() || m_hashes.back().first < wallTick, "replay hashes recorded out of order");
@@ -157,10 +212,10 @@ std::vector<std::byte> Replay::FinishRecording() {
     PN_ASSERT(Recording(), "a recording finished with none under way");
     std::vector<std::byte> replay;
     Writer archive{ replay };
-    archive(REPLAY_FORMAT, static_cast<u8>(VERSION.size()));
-    for (const char letter : VERSION) {
-        archive(letter);
-    }
+    archive(REPLAY_FORMAT);
+    WriteString(archive, m_build.version);
+    WriteString(archive, m_build.commit);
+    WriteString(archive, m_build.build);
     archive(m_dataHash, u64{ m_bytes.size() });
     replay.insert(replay.end(), m_bytes.begin(), m_bytes.end());
     archive(u64{ m_tickStarts.size() });
@@ -191,18 +246,23 @@ std::vector<std::byte> Replay::FinishRecording() {
 std::expected<std::span<const std::byte>, Error> Replay::StartPlaying(std::vector<std::byte> replay, u64 dataHash) {
     Reader archive{ replay };
     u32 format = 0;
-    u8 versionLength = 0;
-    archive(format, versionLength);
+    archive(format);
     if (archive.Failed() || format != REPLAY_FORMAT) {
         return std::unexpected{ Error{ .message = std::format("not a replay of format {}", REPLAY_FORMAT) } };
     }
-    std::string version(versionLength, ' ');
-    for (char& letter : version) {
-        archive(letter);
+    BuildId recorded;
+    recorded.version = ReadString(archive);
+    recorded.commit = ReadString(archive);
+    recorded.build = ReadString(archive);
+    if (archive.Failed()) {
+        return std::unexpected{ Error{ .message = "a broken replay: its header is cut short" } };
     }
-    if (!archive.Failed() && version != VERSION) {
-        return std::unexpected{ Error{ .message =
-                                           std::format("recorded by version {} of the game, not {}", version, VERSION) } };
+    const BuildId now = ThisBuild();
+    if (const std::string differs = Differences(recorded, now); !differs.empty()) {
+        return std::unexpected{ Error{ .message = differs } };
+    }
+    if (recorded.commit.ends_with(DIRTY)) {
+        PN_LOG_WARNING("this replay was recorded with local changes, so it may diverge here even from the same commit");
     }
     u64 recordedDataHash = 0;
     archive(recordedDataHash);
