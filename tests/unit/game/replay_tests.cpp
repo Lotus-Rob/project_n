@@ -30,6 +30,9 @@
 
 namespace {
 
+// The build these replays are recorded and played by: clean, so a dirty tree logs nothing in these tests.
+const core::BuildId CLEAN_BUILD{ .version = "1.2.3", .commit = "0123456789ab", .build = "test-arch cc debug" };
+
 using test::ExploredCount;
 using test::ExploredOf;
 using test::FootOf;
@@ -126,7 +129,7 @@ struct Session {
     core::Jobs jobs{ WORKERS };
     core::Saves saves;
     core::Saves replays;
-    core::Replay replay;
+    core::Replay replay{ CLEAN_BUILD };
     game::Host host;
     bool started = false; // whether the host loaded the start state it was given
     core::Logic logic{ handover, host, jobs, saves, replays, replay, NoClock };

@@ -6,6 +6,9 @@
 
 namespace {
 
+// The build every replay here is recorded and played by: clean, so a dirty tree logs nothing in these tests.
+const core::BuildId CLEAN{ .version = "1.2.3", .commit = "0123456789ab", .build = "test-arch cc debug" };
+
 constexpr u64 FIRST_HASH = 0xabc;
 constexpr u64 SECOND_HASH = 0xdef;
 constexpr u64 SECOND_HASH_TICK = 2 * core::REPLAY_HASH_TICKS;
@@ -20,7 +23,7 @@ std::vector<std::byte> Start() {
 
 // A recording of three ticks (a pause, nothing, a resume and a save) with hashes at two ticks.
 std::vector<std::byte> Recorded() {
-    core::Replay replay;
+    core::Replay replay{ CLEAN };
     replay.StartRecording(Start());
     const std::array<core::Action, 1> pause{ { { .kind = core::ActionKind::Pause } } };
     const std::array<core::Action, 2> resumeAndSave{ { { .kind = core::ActionKind::Resume },
@@ -42,7 +45,7 @@ std::vector<core::ActionKind> Kinds(std::span<const core::Action> actions) {
 }
 
 TEST_CASE("a replay plays back its start state and each tick's actions in order") {
-    core::Replay replay;
+    core::Replay replay{ CLEAN };
     const auto start = replay.StartPlaying(Recorded());
     REQUIRE(start.has_value());
     CHECK(replay.Playing());
@@ -56,7 +59,7 @@ TEST_CASE("a replay plays back its start state and each tick's actions in order"
 }
 
 TEST_CASE("a replay's hashes match, mismatch, or aren't there") {
-    core::Replay replay;
+    core::Replay replay{ CLEAN };
     const auto started = replay.StartPlaying(Recorded());
     REQUIRE(started.has_value());
     CHECK(replay.HashCount() == 2);
@@ -70,7 +73,7 @@ TEST_CASE("a truncated replay is refused, and nothing plays") {
     constexpr std::size_t CUT = 3;
     std::vector<std::byte> replay = Recorded();
     replay.resize(replay.size() - CUT);
-    core::Replay player;
+    core::Replay player{ CLEAN };
     const auto started = player.StartPlaying(std::move(replay));
     CHECK_FALSE(started.has_value());
     CHECK_FALSE(player.Playing());
@@ -80,7 +83,7 @@ TEST_CASE("a replay from another version of the game is refused") {
     constexpr std::size_t VERSION_START = sizeof(u32) + sizeof(u8); // after the format and the version's length
     std::vector<std::byte> replay = Recorded();
     replay[VERSION_START] = std::byte{ '9' };
-    core::Replay player;
+    core::Replay player{ CLEAN };
     const auto started = player.StartPlaying(std::move(replay));
     REQUIRE_FALSE(started.has_value());
     CHECK(started.error().message.find("version") != std::string::npos);
@@ -103,24 +106,61 @@ std::size_t FirstKindAt(const std::vector<std::byte>& replay) {
 }
 
 TEST_CASE("a replay recorded by another commit is refused, naming the commit") {
-    const core::BuildId here = core::ThisBuild();
-    core::Replay recording{ core::BuildId{ .version = here.version, .commit = "aaaaaaaaaaaa", .build = here.build } };
+    core::Replay recording{ core::BuildId{ .version = CLEAN.version, .commit = "aaaaaaaaaaaa", .build = CLEAN.build } };
     recording.StartRecording(Start());
-    core::Replay player;
+    core::Replay player{ CLEAN };
     const auto started = player.StartPlaying(recording.FinishRecording());
     REQUIRE_FALSE(started.has_value());
-    CHECK(started.error().message == std::format("recorded by commit aaaaaaaaaaaa, and this game is {}", here.commit));
+    CHECK(started.error().message == "recorded by commit aaaaaaaaaaaa, and this game is 0123456789ab");
     CHECK_FALSE(player.Playing());
 }
 
 TEST_CASE("a replay recorded by another build string is refused, naming the build") {
-    const core::BuildId here = core::ThisBuild();
-    core::Replay recording{ core::BuildId{ .version = here.version, .commit = here.commit, .build = "other-arch gcc debug" } };
+    core::Replay recording{ core::BuildId{
+        .version = CLEAN.version, .commit = CLEAN.commit, .build = "other-arch gcc debug" } };
     recording.StartRecording(Start());
-    core::Replay player;
+    core::Replay player{ CLEAN };
     const auto started = player.StartPlaying(recording.FinishRecording());
     REQUIRE_FALSE(started.has_value());
-    CHECK(started.error().message == std::format("recorded by build other-arch gcc debug, and this game is {}", here.build));
+    CHECK(started.error().message == "recorded by build other-arch gcc debug, and this game is test-arch cc debug");
+}
+
+// Whether a replay recorded and played by `build` plays, and whether the player calls it unverified.
+struct PlaysAs {
+    bool plays = false;
+    bool unverified = false;
+};
+
+PlaysAs PlayOwnBuild(const core::BuildId& build) {
+    core::Replay recording{ build };
+    recording.StartRecording(Start());
+    core::Replay player{ build };
+    PlaysAs result;
+    result.plays = player.StartPlaying(recording.FinishRecording()).has_value();
+    result.unverified = player.Unverified();
+    return result;
+}
+
+TEST_CASE("a replay of a clean build plays, a dirty or unknown commit's too but unverified") {
+    const PlaysAs clean = PlayOwnBuild(CLEAN);
+    CHECK(clean.plays);
+    CHECK_FALSE(clean.unverified);
+    const PlaysAs dirty = PlayOwnBuild({ .version = CLEAN.version, .commit = "x-dirty", .build = CLEAN.build });
+    CHECK(dirty.plays);
+    CHECK(dirty.unverified);
+    const PlaysAs unknown = PlayOwnBuild({ .version = CLEAN.version, .commit = "unknown", .build = CLEAN.build });
+    CHECK(unknown.plays);
+    CHECK(unknown.unverified);
+}
+
+TEST_CASE("a refused replay of a dirty build is not called unverified") {
+    const core::BuildId dirty{ .version = CLEAN.version, .commit = "x-dirty", .build = CLEAN.build };
+    core::Replay recording{ dirty };
+    recording.StartRecording(Start(), 1);
+    core::Replay player{ dirty };
+    const auto started = player.StartPlaying(recording.FinishRecording(), 2); // other game data
+    CHECK_FALSE(started.has_value());
+    CHECK_FALSE(player.Unverified());
 }
 
 TEST_CASE("a replay naming an action that doesn't exist is refused") {
@@ -128,7 +168,7 @@ TEST_CASE("a replay naming an action that doesn't exist is refused") {
     const std::size_t firstKindAt = FirstKindAt(replay);
     REQUIRE(replay.at(firstKindAt) == std::byte{ std::to_underlying(core::ActionKind::Pause) });
     replay.at(firstKindAt) = std::byte{ core::ACTION_KINDS };
-    core::Replay player;
+    core::Replay player{ CLEAN };
     const auto started = player.StartPlaying(std::move(replay));
     CHECK_FALSE(started.has_value());
 }
@@ -136,11 +176,11 @@ TEST_CASE("a replay naming an action that doesn't exist is refused") {
 TEST_CASE("a replay records at most 255 actions a tick") {
     constexpr std::size_t SENT = 300;
     constexpr std::size_t KEPT = 255;
-    core::Replay recording;
+    core::Replay recording{ CLEAN };
     recording.StartRecording(Start());
     const std::vector<core::Action> many(SENT, core::Action{ .kind = core::ActionKind::Pause });
     recording.Record({ .actions = many });
-    core::Replay player;
+    core::Replay player{ CLEAN };
     const auto started = player.StartPlaying(recording.FinishRecording());
     REQUIRE(started.has_value());
     CHECK(player.Next().actions.size() == KEPT);
@@ -152,7 +192,7 @@ constexpr core::HeldInput HELD_UP{ .move = { .x = 0.0F, .y = -0.5F } };
 // A recording of held input over four ticks (right, right, up, nothing) and a select in the second.
 std::vector<std::byte> RecordedHeld() {
     constexpr core::StableId TARGET{ 7 };
-    core::Replay replay;
+    core::Replay replay{ CLEAN };
     replay.StartRecording(Start());
     const std::array<core::Action, 1> select{ { { .kind = core::ActionKind::Select, .target = TARGET } } };
     replay.Record({ .actions = {}, .held = HELD_RIGHT });
@@ -164,7 +204,7 @@ std::vector<std::byte> RecordedHeld() {
 
 TEST_CASE("a replay plays back each tick's held input and a select's target") {
     constexpr core::StableId TARGET{ 7 };
-    core::Replay replay;
+    core::Replay replay{ CLEAN };
     const bool started = replay.StartPlaying(RecordedHeld()).has_value();
     REQUIRE(started);
     CHECK(replay.Next().held == HELD_RIGHT);
@@ -179,7 +219,7 @@ TEST_CASE("a replay plays back each tick's held input and a select's target") {
 TEST_CASE("a replay writes held input only on the ticks it changes") {
     constexpr std::size_t CHANGES = 3; // right, up, nothing
     constexpr std::size_t HELD_BYTES = sizeof(core::HeldInput);
-    core::Replay unchanged;
+    core::Replay unchanged{ CLEAN };
     unchanged.StartRecording(Start());
     for (u32 tick = 0; tick < 4; ++tick) {
         unchanged.Record({});
@@ -203,7 +243,7 @@ TEST_CASE("a replay holding a load, new game data, a resident scene or a scene r
                                          core::ActionKind::SceneResident,
                                          core::ActionKind::SceneLeft,
                                          core::ActionKind::SceneEntered }) {
-        core::Replay player;
+        core::Replay player{ CLEAN };
         const auto started = player.StartPlaying(RecordedWithFirstKind(kind));
         CHECK_FALSE(started.has_value());
     }
@@ -211,15 +251,15 @@ TEST_CASE("a replay holding a load, new game data, a resident scene or a scene r
 
 TEST_CASE("a replay plays only under the game data it was recorded with") {
     constexpr u64 DATA_HASH = 0x1234;
-    core::Replay recording;
+    core::Replay recording{ CLEAN };
     recording.StartRecording(Start(), DATA_HASH);
     recording.Record({});
     const std::vector<std::byte> replay = recording.FinishRecording();
-    core::Replay other;
+    core::Replay other{ CLEAN };
     const auto underOtherData = other.StartPlaying(replay, DATA_HASH + 1);
     REQUIRE_FALSE(underOtherData.has_value());
     CHECK(underOtherData.error().message.contains("other game data"));
-    core::Replay same;
+    core::Replay same{ CLEAN };
     const auto underSameData = same.StartPlaying(replay, DATA_HASH);
     CHECK(underSameData.has_value());
 }
@@ -250,7 +290,7 @@ void Put(std::vector<std::byte>& bytes, std::size_t offset, u64 value) {
 
 // Whether a replay player refuses `replay` and stays stopped.
 bool Refused(std::vector<std::byte> replay) {
-    core::Replay player;
+    core::Replay player{ CLEAN };
     const auto started = player.StartPlaying(std::move(replay));
     return !started.has_value() && !player.Playing();
 }
@@ -271,51 +311,70 @@ TEST_CASE("a replay claiming more ticks than it holds is refused") {
     CHECK(refused);
 }
 
-TEST_CASE("a replay claiming more ticks than its bytes hold is refused before reading them") {
+TEST_CASE("a replay claiming more ticks than its bytes hold is refused") {
     constexpr u64 TICKS = 1'000'000'000;
     std::vector<std::byte> replay = Recorded();
     Put(replay, Locate(replay).tickCount, TICKS);
-    // Padded so that the bytes after the count are far fewer than the ticks claimed, but not zero.
+    // Padded so that there are bytes after the count, but far fewer than the ticks claimed.
     replay.resize(replay.size() + 4096);
     const bool refused = Refused(std::move(replay));
     CHECK(refused);
 }
 
-TEST_CASE("a replay with more actions than the limit is refused") {
-    constexpr std::size_t PER_TICK = 255;
-    const std::size_t ticks = (core::MAX_REPLAY_ACTIONS / PER_TICK) + 1; // one tick past the limit's last whole tick
-    std::vector<std::byte> replay;
+// A well-formed replay of `ticks` ticks holding `actions` Pause actions between them, 255 to a tick as far as they go,
+// with no hashes: what a recording that long would write.
+std::vector<std::byte> Forged(u64 ticks, u64 actions) {
+    constexpr u64 PER_TICK = 255;
+    core::Replay empty{ CLEAN };
+    empty.StartRecording(Start());
+    const std::vector<std::byte> bare = empty.FinishRecording();
+    std::vector<std::byte> replay(bare.begin(), bare.begin() + static_cast<std::ptrdiff_t>(Locate(bare).tickCount));
     core::Writer writer{ replay };
-    {
-        // The header of a recording of nothing, up to where its tick count is.
-        core::Replay empty;
-        empty.StartRecording(Start());
-        const std::vector<std::byte> bare = empty.FinishRecording();
-        replay.assign(bare.begin(), bare.begin() + static_cast<std::ptrdiff_t>(Locate(bare).tickCount));
-    }
-    writer(u64{ ticks });
-    for (std::size_t tick = 0; tick < ticks; ++tick) {
-        writer(static_cast<u8>(PER_TICK));
-        for (std::size_t action = 0; action < PER_TICK; ++action) {
+    writer(ticks);
+    for (u64 tick = 0; tick < ticks; ++tick) {
+        const u64 count = std::min(PER_TICK, actions);
+        actions -= count;
+        writer(static_cast<u8>(count));
+        for (u64 action = 0; action < count; ++action) {
             writer(core::ActionKind::Pause);
         }
         writer(u8{ 0 }); // the held input is unchanged
     }
     writer(u64{ 0 });
-    REQUIRE(ticks * PER_TICK > core::MAX_REPLAY_ACTIONS);
-    const bool refused = Refused(std::move(replay));
-    CHECK(refused);
+    return replay;
+}
+
+// Whether a player plays `replay`.
+bool Plays(std::vector<std::byte> replay) {
+    core::Replay player{ CLEAN };
+    return player.StartPlaying(std::move(replay)).has_value();
+}
+
+TEST_CASE("a replay of the most ticks plays, and one tick more is refused") {
+    const bool atLimit = Plays(Forged(core::MAX_REPLAY_TICKS, 0));
+    CHECK(atLimit);
+    const bool pastLimit = Plays(Forged(core::MAX_REPLAY_TICKS + 1, 0));
+    CHECK_FALSE(pastLimit);
+}
+
+TEST_CASE("a replay of the most actions plays, and one action more is refused") {
+    constexpr u64 PER_TICK = 255;
+    constexpr u64 TICKS = (core::MAX_REPLAY_ACTIONS / PER_TICK) + 1; // the last tick holds the rest
+    const bool atLimit = Plays(Forged(TICKS, core::MAX_REPLAY_ACTIONS));
+    CHECK(atLimit);
+    const bool pastLimit = Plays(Forged(TICKS, core::MAX_REPLAY_ACTIONS + 1));
+    CHECK_FALSE(pastLimit);
 }
 
 TEST_CASE("a recording is full at its tick limit, or when a tick could pass its action limit") {
-    core::Replay byTicks{ core::ThisBuild(), { .ticks = 2 } };
+    core::Replay byTicks{ CLEAN, { .ticks = 2 } };
     byTicks.StartRecording(Start());
     byTicks.Record({});
     CHECK_FALSE(byTicks.Full());
     byTicks.Record({});
     CHECK(byTicks.Full());
     CHECK(byTicks.FullBy() == "tick");
-    core::Replay byActions{ core::ThisBuild(), { .actions = 400 } };
+    core::Replay byActions{ CLEAN, { .actions = 400 } };
     byActions.StartRecording(Start());
     const std::vector<core::Action> many(100, core::Action{ .kind = core::ActionKind::Pause });
     byActions.Record({ .actions = many });
@@ -362,7 +421,7 @@ TEST_CASE("a replay holding held input out of range is refused") {
 
 TEST_CASE("a replay holding a move longer than 1 is refused") {
     constexpr core::HeldInput DIAGONAL{ .move = { .x = 1.0F, .y = 1.0F } }; // each component in range, 1.41 long
-    core::Replay recorder;
+    core::Replay recorder{ CLEAN };
     recorder.StartRecording(Start());
     recorder.Record({ .actions = {}, .held = DIAGONAL });
     const bool refused = Refused(recorder.FinishRecording());
@@ -380,7 +439,7 @@ TEST_CASE("the layout these tests edit is Recorded()'s") {
 
 // A recording of one tick holding a cast of `slot` at `point`.
 std::vector<std::byte> RecordedCast(core::Slot slot, core::Vec2 point) {
-    core::Replay replay;
+    core::Replay replay{ CLEAN };
     replay.StartRecording(Start());
     const std::array<core::Action, 1> cast{ { { .kind = core::ActionKind::Cast, .slot = slot, .point = point } } };
     replay.Record({ .actions = cast });
@@ -389,7 +448,7 @@ std::vector<std::byte> RecordedCast(core::Slot slot, core::Vec2 point) {
 
 TEST_CASE("a cast's slot and point play back bit for bit") {
     constexpr core::Vec2 POINT{ .x = -123.456F, .y = 0.1F };
-    core::Replay player;
+    core::Replay player{ CLEAN };
     const auto started = player.StartPlaying(RecordedCast(core::Slot::Special3, POINT));
     REQUIRE(started.has_value());
     const core::TickInput tick = player.Next();
@@ -406,26 +465,26 @@ TEST_CASE("a replay with a cast in a slot past the last, or at a non-finite poin
     const std::size_t kindAt = FirstKindAt(past);
     REQUIRE(past.at(kindAt) == std::byte{ std::to_underlying(core::ActionKind::Cast) });
     past.at(kindAt + 1) = std::byte{ core::SLOTS };
-    core::Replay pastPlayer;
+    core::Replay pastPlayer{ CLEAN };
     const bool pastPlays = pastPlayer.StartPlaying(std::move(past)).has_value(); // named: MSVC's C4866
     CHECK_FALSE(pastPlays);
-    core::Replay nanPlayer;
+    core::Replay nanPlayer{ CLEAN };
     const f32 nan = std::numeric_limits<f32>::quiet_NaN();
     const bool nanPlays = nanPlayer.StartPlaying(RecordedCast(core::Slot::Generator, { .x = nan, .y = 0.0F })).has_value();
     CHECK_FALSE(nanPlays);
-    core::Replay infinitePlayer;
+    core::Replay infinitePlayer{ CLEAN };
     const f32 infinity = std::numeric_limits<f32>::infinity();
     const bool infinitePlays =
         infinitePlayer.StartPlaying(RecordedCast(core::Slot::Generator, { .x = 0.0F, .y = infinity })).has_value();
     CHECK_FALSE(infinitePlays);
-    core::Replay lastPlayer;
+    core::Replay lastPlayer{ CLEAN };
     const bool lastPlays = lastPlayer.StartPlaying(RecordedCast(core::Slot::Ultimate, POINT)).has_value();
     CHECK(lastPlays);
 }
 
 // A recording of one tick holding a walk-to towards `point`.
 std::vector<std::byte> RecordedWalkTo(core::Vec2 point) {
-    core::Replay replay;
+    core::Replay replay{ CLEAN };
     replay.StartRecording(Start());
     const std::array<core::Action, 1> walk{ { { .kind = core::ActionKind::WalkTo, .point = point } } };
     replay.Record({ .actions = walk });
@@ -434,18 +493,18 @@ std::vector<std::byte> RecordedWalkTo(core::Vec2 point) {
 
 TEST_CASE("a walk-to's point plays back bit for bit, and one at a non-finite point is refused") {
     constexpr core::Vec2 POINT{ .x = 12'345.678F, .y = -0.25F };
-    core::Replay player;
+    core::Replay player{ CLEAN };
     const auto started = player.StartPlaying(RecordedWalkTo(POINT));
     REQUIRE(started.has_value());
     const core::TickInput tick = player.Next();
     REQUIRE(tick.actions.size() == 1);
     CHECK(tick.actions[0].kind == core::ActionKind::WalkTo);
     CHECK(std::bit_cast<u64>(tick.actions[0].point) == std::bit_cast<u64>(POINT));
-    core::Replay nanPlayer;
+    core::Replay nanPlayer{ CLEAN };
     const f32 nan = std::numeric_limits<f32>::quiet_NaN();
     const bool nanPlays = nanPlayer.StartPlaying(RecordedWalkTo({ .x = 0.0F, .y = nan })).has_value(); // named: MSVC's C4866
     CHECK_FALSE(nanPlays);
-    core::Replay infinitePlayer;
+    core::Replay infinitePlayer{ CLEAN };
     const f32 infinity = std::numeric_limits<f32>::infinity();
     const bool infinitePlays = infinitePlayer.StartPlaying(RecordedWalkTo({ .x = -infinity, .y = 0.0F })).has_value();
     CHECK_FALSE(infinitePlays);

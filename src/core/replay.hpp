@@ -57,11 +57,9 @@ enum class HashCheck : u8 {
 /// One replay, being recorded, being played, or neither.
 class Replay {
 public:
-    /// A replay that stamps recordings with `build` and counts a recording full at `limits`.
-    explicit Replay(BuildId build = ThisBuild(), ReplayLimits limits = {})
-      : m_build(std::move(build))
-      , m_limits(limits) {
-    }
+    /// A replay that stamps recordings with `build` (each of its parts at most 255 characters, the most a header
+    /// holds) and plays only replays of that same build, and counts a recording full at `limits`.
+    explicit Replay(BuildId build = ThisBuild(), ReplayLimits limits = {});
 
     /// Whether a recording is under way.
     [[nodiscard]] bool Recording() const {
@@ -133,6 +131,12 @@ public:
         return m_matched;
     }
 
+    /// Whether the replay being played came from a build that names its code only loosely (local changes, or no
+    /// commit known), so it may diverge though the stamps match.
+    [[nodiscard]] bool Unverified() const {
+        return m_unverified;
+    }
+
     /// Stops playback.
     void StopPlaying();
 
@@ -156,6 +160,7 @@ private:
     std::size_t m_next = 0;                    // playing: the next tick to feed
     std::size_t m_nextHash = 0;                // playing: the next hash to check
     u64 m_matched = 0;
+    bool m_unverified = false; // playing: the build stamp matched but can't vouch for the code
 };
 
 } // namespace core
