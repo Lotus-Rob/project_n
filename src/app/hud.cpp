@@ -59,6 +59,8 @@ constexpr std::array<core::StringId, 4> SAVE_REASONS{ { core::StringId::ReasonNo
                                                         core::StringId::ReasonNotAllowed,
                                                         core::StringId::ReasonSaveOther } };
 
+static_assert(SAVE_REASONS.size() == core::SAVE_FAILURES, "a reason string for each way a save fails");
+
 /// The string telling why a load was refused, in LoadFailure's order.
 constexpr std::array<core::StringId, 6> LOAD_REASONS{ { core::StringId::ReasonNoFolder,
                                                         core::StringId::ReasonNoSave,
@@ -67,8 +69,25 @@ constexpr std::array<core::StringId, 6> LOAD_REASONS{ { core::StringId::ReasonNo
                                                         core::StringId::ReasonOtherWorld,
                                                         core::StringId::ReasonMalformed } };
 
+static_assert(LOAD_REASONS.size() == core::LOAD_FAILURES, "a reason string for each way a load is refused");
+
+/// Whether a line of `text` may break at `pos` (0 < pos < size): after a space, and at every edge of a non-ASCII character,
+/// since Chinese is written without spaces.
+bool MayBreakAt(std::string_view text, std::size_t pos) {
+    const auto byte = [&text](std::size_t index) { return static_cast<u8>(text[index]); };
+    constexpr u8 ASCII_END = 0x80;
+    constexpr u8 CONTINUATION_MASK = 0xC0;
+    constexpr u8 CONTINUATION = 0x80;
+    if (text[pos - 1] == ' ') {
+        return true;
+    }
+    const bool startsCharacter = (byte(pos) & CONTINUATION_MASK) != CONTINUATION;
+    return startsCharacter && (byte(pos) >= ASCII_END || byte(pos - 1) >= ASCII_END);
+}
+
 constexpr f64 NS_PER_SECOND = 1e9;
 constexpr f32 HALF = 0.5F;
+constexpr f32 BOTH_SIDES = 2.0F;
 
 } // namespace
 
@@ -276,11 +295,59 @@ void Hud::BuildNotice(
     const u32 text = m_colours.Of(core::UiColour::HudText);
     const bool inked = !m_text.outline && !m_text.shadow;
     const u32 plain = inked ? core::ScaledColour(m_colours.Of(core::UiColour::TextInk), core::OpacityOf(text)) : text;
-    lines.push_back(
-        { .text = m_noticeText,
-          .topLeft = { .x = (static_cast<f32>(width) - textWidth(m_noticeText)) * HALF, .y = m_layout.dateInset },
-          .colour = failure ? m_colours.Of(core::UiColour::HudWarning) : plain }
-    );
+    const NoticeKey key{
+        .serial = notice.serial, .width = width, .scaleBits = std::bit_cast<u32>(m_text.scale), .language = m_text.language
+    };
+    if (m_noticeKey != key) {
+        LayNotice(static_cast<f32>(width), textWidth);
+        m_noticeKey = key;
+    }
+    // On the row below the date line's, so the two never meet.
+    const f32 rowHeight = m_layout.lineHeight * m_text.scale;
+    f32 top = m_layout.dateInset + rowHeight;
+    for (const NoticeRow& row : m_noticeRows) {
+        lines.push_back(
+            { .text = std::string_view{ m_noticeText }.substr(row.begin, row.length),
+              .topLeft = { .x = row.left, .y = top },
+              .colour = failure ? m_colours.Of(core::UiColour::HudWarning) : plain }
+        );
+        top += rowHeight;
+    }
+}
+
+void Hud::LayNotice(f32 width, const TextWidth& textWidth) {
+    m_noticeRows.clear();
+    const std::string_view all = m_noticeText;
+    const f32 room = std::max(width - (BOTH_SIDES * m_layout.dateInset), 1.0F);
+    const auto trimmed = [&all](std::size_t start, std::size_t end) {
+        while (end > start && all[end - 1] == ' ') {
+            --end;
+        }
+        return all.substr(start, end - start);
+    };
+    std::size_t start = 0;
+    while (start < all.size()) {
+        std::size_t end = all.size();
+        if (textWidth(all.substr(start)) > room) {
+            // The furthest break that still fits; the first one when none does, as a word can't be cut.
+            std::size_t first = end;
+            std::size_t fits = end;
+            for (std::size_t pos = start + 1; pos < all.size(); ++pos) {
+                if (!MayBreakAt(all, pos)) {
+                    continue;
+                }
+                first = std::min(first, pos);
+                if (textWidth(trimmed(start, pos)) > room) {
+                    break;
+                }
+                fits = pos;
+            }
+            end = fits < all.size() ? fits : first;
+        }
+        const std::string_view row = trimmed(start, end);
+        m_noticeRows.push_back({ .begin = start, .length = row.size(), .left = (width - textWidth(row)) * HALF });
+        start = end;
+    }
 }
 
 } // namespace app
