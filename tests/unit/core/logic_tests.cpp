@@ -15,7 +15,9 @@ u64 PublishedClock() {
 }
 
 // The build replays are recorded and played by: clean, so a dirty tree logs nothing in these tests.
-const core::BuildId TEST_BUILD{ .version = "1.2.3", .commit = "0123456789ab", .build = "test-arch cc debug" };
+core::BuildId CleanBuild() {
+    return { .version = "1.2.3", .commit = "0123456789ab", .build = "test-arch cc debug" };
+}
 
 constexpr std::size_t FOG_WORDS = 4;
 
@@ -182,7 +184,7 @@ struct Unstarted {
     explicit Unstarted(std::filesystem::path slot = {}, std::filesystem::path replaySlot = {}, core::ReplayLimits limits = {})
       : saves(std::move(slot), jobs)
       , replays(std::move(replaySlot), jobs)
-      , replay(TEST_BUILD, limits) {
+      , replay(CleanBuild(), limits) {
     }
 
     // Runs a burst of `ticks` and returns what RunBurst said and published.
@@ -1458,7 +1460,7 @@ TEST_CASE("a replay whose start state the logic rejects doesn't play, and nothin
     std::vector<std::byte> start;
     core::Writer writer{ start };
     writer(false, NO_SUCH_CALENDAR_PHASE);
-    core::Replay recording{ TEST_BUILD };
+    core::Replay recording{ CleanBuild() };
     recording.StartRecording(std::move(start));
     const auto written = core::WriteSaveFile(replayFile, recording.FinishRecording());
     REQUIRE(written.has_value());
