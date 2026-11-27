@@ -19,9 +19,8 @@ constexpr std::size_t MAX_STRING = 255;           // a header string's length is
 constexpr std::string_view DIRTY = "-dirty";
 constexpr std::string_view UNKNOWN_COMMIT = "unknown"; // what a build without git stamps: any two such builds match
 
-/// Writes `text` as its length (a byte) and characters, cut at the most a length holds.
+/// Writes `text`, at most MAX_STRING characters (Replay's constructor sees to that), as its length (a byte) and characters.
 void WriteString(Writer& archive, std::string_view text) {
-    text = text.substr(0, MAX_STRING);
     archive(static_cast<u8>(text.size()));
     for (const char letter : text) {
         archive(letter);
