@@ -1836,8 +1836,8 @@ std::expected<void, HostRefusal> Host::Read(core::Reader& archive, u64 simulatio
 
 core::LoadFailure FailureOf(Refused reason) {
     using enum core::LoadFailure;
-    // A table rather than a switch, which Clang's warnings reject either way: its size check fails the build when a reason
-    // is added without its kind.
+    // A table rather than a switch, which Clang's warnings reject either way: its size check against REFUSED_REASONS fails
+    // the build when a reason is added without its kind.
     static constexpr std::array<core::LoadFailure, 28> KINDS{ {
         Malformed,    // Truncated
         OtherVersion, // Format
@@ -1868,7 +1868,7 @@ core::LoadFailure FailureOf(Refused reason) {
         Malformed,    // FlashesStartLate
         Malformed,    // SealsStartLate
     } };
-    static_assert(KINDS.size() == std::size_t{ std::to_underlying(Refused::SealsStartLate) } + 1, "a kind for every check");
+    static_assert(KINDS.size() == REFUSED_REASONS, "a kind for every check");
     return KINDS.at(std::to_underlying(reason));
 }
 
@@ -1911,7 +1911,7 @@ std::string Describe(const HostRefusal& refusal) {
         "holds a flash that starts after the save was made",
         "holds a seal that starts after the save was made",
     } };
-    static_assert(FAILED.size() == std::size_t{ std::to_underlying(Refused::SealsStartLate) } + 1, "words for every check");
+    static_assert(FAILED.size() == REFUSED_REASONS, "words for every check");
     std::string text =
         std::format("{} {}", SECTIONS.at(std::to_underlying(refusal.section)), FAILED.at(std::to_underlying(refusal.reason)));
     if (!refusal.detail.empty()) {

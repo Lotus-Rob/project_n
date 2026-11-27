@@ -42,6 +42,7 @@
 #include <span>
 #include <stop_token>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace game {
@@ -123,6 +124,9 @@ enum class Refused : u8 {
     FlashesStartLate,     ///< A flash starts after the tick the save was made at.
     SealsStartLate,       ///< A seal starts after the tick the save was made at.
 };
+/// How many reasons Refused names (SealsStartLate is the last): FailureOf() and Describe() hold an entry for each, so a
+/// reason appended moves the last named here.
+inline constexpr u8 REFUSED_REASONS = static_cast<u8>(std::to_underlying(Refused::SealsStartLate) + 1U);
 
 /// Why Host::Read() refused a save: the section, the first check it failed there and what the check found, in words.
 struct HostRefusal {
