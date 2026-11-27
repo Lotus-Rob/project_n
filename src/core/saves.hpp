@@ -55,7 +55,8 @@ public:
     [[nodiscard]] std::optional<std::expected<void, SaveFailure>> TakeWritten();
 
     /// Waits for a write in progress, then reads the slot (core::ReadSaveFile); a slot that is
-    /// missing or damaged is read from its backup (core::BackupOf) unless the slot keeps none, which is logged as a warning.
+    /// missing or damaged is read from its backup (core::BackupOf), logged as a warning; a slot
+    /// kept with Backup::None has none.
     /// With no slot: LoadFailure::NoFolder. On the thread that created the job system.
     [[nodiscard]] std::expected<SavedState, LoadRefusal> Read();
 
