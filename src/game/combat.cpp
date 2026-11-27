@@ -342,7 +342,8 @@ void Combat::Launch(
         shape.flightTicks = FlightTicks(origin, tagged.empty() ? cast.point : tagged.front().chest, ability.speed);
     }
     // The tagging order is stable ID order, so the same enemies are kept on every run.
-    if (tagged.size() > core::MAX_VOLLEY_COUNT) {
+    const std::size_t taggedCount = tagged.size();
+    if (taggedCount > core::MAX_VOLLEY_COUNT) {
         tagged.erase(tagged.begin() + core::MAX_VOLLEY_COUNT, tagged.end());
     }
     Flight flight{
@@ -399,11 +400,12 @@ void Combat::Launch(
         );
     }
     PN_LOG_DEBUG(
-        "tick {}: {} cast at ({}, {}): {} enemies tagged, {} launched, the last arriving at tick {}",
+        "tick {}: {} cast at ({}, {}): {} enemies tagged, {} aimed at, {} launched, the last arriving at tick {}",
         tick,
         core::ABILITY_NAMES.at(std::to_underlying(kind)),
         cast.point.x,
         cast.point.y,
+        taggedCount,
         tagged.size(),
         shape.count,
         flight.lastArrival
