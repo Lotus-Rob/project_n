@@ -396,7 +396,7 @@ bool Loads(const std::vector<std::byte>& bytes, u64 savedTick = SAVED_TICK) {
     return loaded;
 }
 
-// The section and the check a fresh host refuses `bytes`, saved at `savedTick`, by; CHECKs that its state hash is the same
+// The section and the check `game` refuses `bytes`, saved at `savedTick`, by; CHECKs that its state hash is the same
 // afterwards and that it holds no state to enter, and fails the test when it loads them.
 std::pair<game::SaveSection, game::Refused> RefusedAsBy(game::Host& game, const std::vector<std::byte>& bytes, u64 savedTick) {
     const u64 before = game.StateHash();
@@ -544,7 +544,7 @@ TEST_CASE("a save cut inside its scene is refused as truncated") {
     const std::size_t sceneAt = AgreeFor(bytes, ArenaSave(state, NOBODY));
     CHECK(RefusedAs(CutTo(bytes, sceneAt + sizeof(u64))) == std::pair{ game::SaveSection::Scene, game::Refused::Truncated });
 
-    // Where the flag for the player's route is.
+    // A save with a route first differs from one without at the route's flag.
     const std::size_t flagAt = AgreeFor(
         bytes,
         ArenaSave(
@@ -584,6 +584,9 @@ TEST_CASE("a save cut inside the player's route is refused as a malformed route"
     core::Journey route;
     route.members = { core::StableId{ 1 } };
     const std::vector<std::byte> bytes = saved(route);
+    CHECK(Loads(saved(std::nullopt)));
+    // Whole, the journey parses and only the arena has no route to fit it to: the cut alone makes it malformed.
+    CHECK(RefusedAs(bytes) == std::pair{ game::SaveSection::Scene, game::Refused::RouteDoesntFit });
     const std::size_t routeAt = AgreeFor(bytes, saved(std::nullopt)) + sizeof(bool);
     CHECK(RefusedAs(CutTo(bytes, routeAt + sizeof(u32))) == std::pair{ game::SaveSection::Scene, game::Refused::Route });
 }
