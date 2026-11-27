@@ -1650,4 +1650,33 @@ TEST_CASE("the data's combat rules set the lance's burst and its poison's period
     CHECK(ticked >= 1);
 }
 
+// A combat save holding one volley in flight with `targets` well-formed targets, and nothing else.
+std::vector<std::byte> OneVolleySave(u64 targets) {
+    core::Volley volley;
+    volley.shape.count = 1;
+    volley.shape.commitTicks = core::MIN_COMMIT_TICKS;
+    std::vector<std::byte> bytes;
+    core::Writer writer{ bytes };
+    writer(u64{ 0 }, u64{ 1 }); // no respawns, one volley
+    writer(volley, core::AbilityKind::FlyingSwords, core::HitKind::Damage, i64{ 1 }, core::Affliction{}, u32{ 0 });
+    writer(targets);
+    for (u64 target = 0; target < targets; ++target) {
+        writer(core::VolleyTarget{ .diedTick = 1 });
+    }
+    writer(u64{ 0 }, u64{ 0 }); // no flashes, no seals
+    return bytes;
+}
+
+TEST_CASE("a volley claiming more targets than a volley can have is refused") {
+    const auto loads = [](u64 targets) {
+        const std::vector<std::byte> bytes = OneVolleySave(targets);
+        game::Combat combat;
+        core::Reader reader{ bytes };
+        combat.Load(reader);
+        return !reader.Failed();
+    };
+    CHECK(loads(core::MAX_VOLLEY_COUNT));
+    CHECK_FALSE(loads(core::MAX_VOLLEY_COUNT + 1));
+}
+
 } // namespace

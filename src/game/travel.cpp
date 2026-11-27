@@ -541,6 +541,34 @@ void Travel::SaveDelta(core::Writer& archive, const Travel& base, const core::Wo
     archive(gone, plans, whole, m_journals);
 }
 
+bool PlansFit(std::span<const core::VisitPlan> plans, std::span<const core::Journey> whole, const core::State& state) {
+    const auto npcs = state[WORLD].Entities().view<const Npc>();
+    if (plans.size() + whole.size() > npcs.size()) {
+        return false;
+    }
+    std::vector<core::StableId> members;
+    const auto gather = [&members, &npcs](const std::vector<core::StableId>& people) {
+        members.insert(members.end(), people.begin(), people.end());
+        return members.size() <= npcs.size();
+    };
+    for (const core::VisitPlan& plan : plans) {
+        if (!gather(plan.members)) {
+            return false;
+        }
+    }
+    for (const core::Journey& journey : whole) {
+        if (!gather(journey.members)) {
+            return false;
+        }
+    }
+    const auto travelling = [&state](core::StableId npc) {
+        return IsWorldNpc(state, npc) &&
+               state[WORLD].Entities().get<const Npc>(state[WORLD].Find(npc)).action == Action::Travel;
+    };
+    std::ranges::sort(members);
+    return std::ranges::all_of(members, travelling) && std::ranges::adjacent_find(members) == members.end();
+}
+
 bool Travel::LoadDelta(
     core::Reader& archive,
     const Travel& base,
@@ -564,7 +592,8 @@ bool Travel::LoadDelta(
     };
     bool sound = !archive.Failed() && std::ranges::adjacent_find(gone, std::greater_equal{}) == gone.end() &&
                  (gone.empty() || gone.back() < base.m_journeys.size()) &&
-                 (plans.empty() || (map != nullptr && paths != nullptr && std::ranges::all_of(plans, plannable)));
+                 (plans.empty() || (map != nullptr && paths != nullptr && std::ranges::all_of(plans, plannable))) &&
+                 PlansFit(plans, whole, state);
     std::vector<core::Journey> journeys;
     if (sound) {
         journeys.reserve(base.m_journeys.size() - gone.size() + plans.size() + whole.size());
