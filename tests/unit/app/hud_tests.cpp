@@ -569,6 +569,32 @@ TEST_CASE("on a narrow window a notice wraps at spaces, below the date line, and
     CheckWrapped(notice, NARROW_WINDOW, "Couldn't load: the save is from another version of the game", true);
 }
 
+TEST_CASE("new effects re-lay a notice that is showing, with their insets and line height") {
+    constexpr f32 TALLER_LINES = 2.0F;
+    constexpr f32 WIDER_INSETS = 6.0F;
+    app::Hud hud = English();
+    const core::Notice refused{ .serial = 1,
+                                .kind = core::NoticeKind::LoadRefused,
+                                .loadFailure = core::LoadFailure::OtherVersion };
+    std::vector<gfx::HudLine> before;
+    hud.BuildNotice(refused, 0, NARROW_WINDOW, PerCharacter, before);
+    REQUIRE(before.size() > 1);
+    core::Effects tuned;
+    tuned.hud.lineHeight = HUD.lineHeight * TALLER_LINES;
+    tuned.hud.dateInset = HUD.dateInset * WIDER_INSETS;
+    hud.SetEffects(tuned);
+    std::vector<gfx::HudLine> after;
+    hud.BuildNotice(refused, SECOND_NS, NARROW_WINDOW, PerCharacter, after);
+    REQUIRE(after.size() >= 2);
+    CHECK(after.at(0).topLeft.y == tuned.hud.dateInset + tuned.hud.lineHeight);
+    CHECK(after.at(1).topLeft.y == after.at(0).topLeft.y + tuned.hud.lineHeight);
+    for (const gfx::HudLine& line : after) {
+        CHECK(
+            PerCharacter(line.text) <= static_cast<f32>(NARROW_WINDOW) - (2.0F * tuned.hud.dateInset)
+        ); // the new, wider insets
+    }
+}
+
 TEST_CASE("a Chinese notice, with no spaces, wraps between characters and keeps them all") {
     app::Hud chinese(HudStrings(), { .language = core::Language::Chinese }, core::UiColours{});
     std::vector<gfx::HudLine> notice;
