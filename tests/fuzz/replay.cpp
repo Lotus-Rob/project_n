@@ -23,10 +23,8 @@ std::vector<std::byte> Bytes(const u8* data, std::size_t size) {
 
 /// The bytes of a replay up to its data hash, as this build writes them.
 const std::vector<std::byte>& Header() {
-#pragma clang diagnostic push
-// Built once for the process, whose end frees it anyway.
-#pragma clang diagnostic ignored "-Wexit-time-destructors"
-    static const std::vector<std::byte> header = [] {
+    // Built once and kept to the process's end.
+    [[clang::no_destroy]] static const std::vector<std::byte> header = [] {
         constexpr std::size_t AFTER_HEADER = 4 * sizeof(u64); // the data hash, start size, tick count and hash count
         core::Replay recording;
         recording.StartRecording({});
@@ -34,7 +32,6 @@ const std::vector<std::byte>& Header() {
         bytes.resize(bytes.size() - AFTER_HEADER);
         return bytes;
     }();
-#pragma clang diagnostic pop
     return header;
 }
 
