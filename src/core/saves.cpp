@@ -12,29 +12,54 @@ void Saves::Write(std::vector<std::byte> state) {
     PN_PROFILE_ZONE();
     if (m_slot.empty()) {
         PN_LOG_WARNING("not saved: there is no folder for saves");
+        const std::scoped_lock lock{ m_outcome->mutex };
+        m_outcome->written = std::unexpected{ SaveFailure::NoFolder };
         return;
     }
-    m_jobs->Background([slot = m_slot, bytes = std::move(state)] {
-        const std::expected<void, Error> written = WriteSaveFile(slot, bytes);
+    m_jobs->Background([slot = m_slot, bytes = std::move(state), outcome = m_outcome] {
+        const std::expected<void, SaveFileError> written = WriteSaveFile(slot, bytes);
         if (written) {
             PN_LOG_INFO("saved the game to {}", PathText(slot));
         }
         else {
             PN_LOG_ERROR("{}", written.error().message);
         }
+        const std::scoped_lock lock{ outcome->mutex };
+        outcome->written = written ? std::expected<void, SaveFailure>{} : std::unexpected{ written.error().kind };
     });
 }
 
-std::expected<std::vector<std::byte>, Error> Saves::Read() {
+std::optional<std::expected<void, SaveFailure>> Saves::TakeWritten() {
+    const std::scoped_lock lock{ m_outcome->mutex };
+    return std::exchange(m_outcome->written, std::nullopt);
+}
+
+std::expected<SavedState, LoadRefusal> Saves::Read() {
     PN_PROFILE_ZONE();
     if (m_slot.empty()) {
-        return std::unexpected{ Error{ .message = "there is no folder for saves" } };
+        return std::unexpected{ LoadRefusal{ .kind = LoadFailure::NoFolder, .message = "there is no folder for saves" } };
     }
     // A save still being written is the newest.
     if (const std::expected<void, Error> waited = m_jobs->WaitForBackground(); !waited) {
         PN_LOG_WARNING("the last save failed, so the one before it is read");
     }
-    return ReadSaveFile(m_slot);
+    std::expected<std::vector<std::byte>, LoadRefusal> slot = ReadSaveFile(m_slot);
+    if (slot) {
+        return SavedState{ .bytes = std::move(*slot) };
+    }
+    if (slot.error().kind != LoadFailure::Damaged && slot.error().kind != LoadFailure::NoSave) {
+        return std::unexpected{ std::move(slot.error()) };
+    }
+    std::expected<std::vector<std::byte>, LoadRefusal> backup = ReadSaveFile(BackupOf(m_slot));
+    if (!backup) {
+        return std::unexpected{ std::move(slot.error()) };
+    }
+    PN_LOG_WARNING(
+        "the save at {} is {}; reading its backup",
+        PathText(m_slot),
+        slot.error().kind == LoadFailure::NoSave ? "missing" : "damaged"
+    );
+    return SavedState{ .bytes = std::move(*backup), .fromBackup = true };
 }
 
 } // namespace core

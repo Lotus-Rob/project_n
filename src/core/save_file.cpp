@@ -7,6 +7,19 @@
 
 #include <zstd.h>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <fcntl.h>
+#include <unistd.h>
+#endif
+
 namespace core {
 
 namespace {
@@ -19,20 +32,117 @@ constexpr i32 COMPRESSION_LEVEL = 1;
 constexpr u64 MAX_RATIO = 32'768;
 constexpr std::size_t HEADER_BYTES = sizeof(u64) + sizeof(u32) + (3 * sizeof(u64));
 
-/// The streams take chars: the one place bytes become chars.
-const char* Chars(std::span<const std::byte> bytes) {
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): char APIs read bytes; chars may alias any object
-    return reinterpret_cast<const char*>(bytes.data());
-}
-
+/// The stream takes chars: the one place bytes become chars.
 char* WritableChars(std::span<std::byte> bytes) {
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): char APIs write bytes; chars may alias any object
     return reinterpret_cast<char*>(bytes.data());
 }
 
-Error FileError(std::string_view what, const std::filesystem::path& path, std::string_view why) {
-    return { .message = std::format("{} {}: {}", what, PathText(path), why) };
+std::string FileMessage(std::string_view what, const std::filesystem::path& path, std::string_view why) {
+    return std::format("{} {}: {}", what, PathText(path), why);
 }
+
+SaveFileError WriteFailure(std::string_view what, const std::filesystem::path& path, std::error_code error) {
+    return { .kind = SaveFailureOf(error), .message = FileMessage(what, path, error.message()) };
+}
+
+LoadRefusal Refusal(LoadFailure kind, std::string_view what, const std::filesystem::path& path, std::string_view why) {
+    return { .kind = kind, .message = FileMessage(what, path, why) };
+}
+
+#ifdef _WIN32
+std::error_code LastError() {
+    return { static_cast<i32>(GetLastError()), std::system_category() };
+}
+
+/// Writes `bytes` to a new file at `path` and flushes it to the disk before returning.
+std::expected<void, SaveFileError> WriteDurably(const std::filesystem::path& path, std::span<const std::byte> bytes) {
+    const HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return std::unexpected{ WriteFailure("couldn't create", path, LastError()) };
+    }
+    std::error_code failure;
+    std::string_view step;
+    while (!bytes.empty()) {
+        const auto chunk = static_cast<DWORD>(std::min<std::size_t>(bytes.size(), std::size_t{ 1 } << 30U));
+        DWORD written = 0;
+        if (WriteFile(file, bytes.data(), chunk, &written, nullptr) == 0) {
+            failure = LastError();
+            step = "couldn't write";
+            break;
+        }
+        bytes = bytes.subspan(written);
+    }
+    if (!failure && FlushFileBuffers(file) == 0) {
+        failure = LastError();
+        step = "couldn't flush";
+    }
+    if (CloseHandle(file) == 0 && !failure) {
+        failure = LastError();
+        step = "couldn't close";
+    }
+    if (failure) {
+        return std::unexpected{ WriteFailure(step, path, failure) };
+    }
+    return {};
+}
+#else
+std::error_code LastError() {
+    return { errno, std::generic_category() };
+}
+
+/// Writes `bytes` to a new file at `path` and flushes it to the disk before returning.
+std::expected<void, SaveFileError> WriteDurably(const std::filesystem::path& path, std::span<const std::byte> bytes) {
+    constexpr mode_t FILE_MODE = 0644;
+    const i32 file = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, FILE_MODE);
+    if (file < 0) {
+        return std::unexpected{ WriteFailure("couldn't create", path, LastError()) };
+    }
+    std::error_code failure;
+    std::string_view step;
+    while (!bytes.empty()) {
+        const ssize_t written = write(file, bytes.data(), bytes.size());
+        if (written < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            failure = LastError();
+            step = "couldn't write";
+            break;
+        }
+        bytes = bytes.subspan(static_cast<std::size_t>(written));
+    }
+    if (!failure && fsync(file) != 0) {
+        failure = LastError();
+        step = "couldn't flush";
+    }
+    if (close(file) != 0 && !failure) {
+        failure = LastError();
+        step = "couldn't close";
+    }
+    if (failure) {
+        return std::unexpected{ WriteFailure(step, path, failure) };
+    }
+    return {};
+}
+
+/// Flushes a folder's entries (a rename in it) to the disk.
+std::expected<void, SaveFileError> FlushFolder(const std::filesystem::path& folder) {
+    const i32 handle = open(folder.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (handle < 0) {
+        return std::unexpected{ WriteFailure("couldn't open the folder", folder, LastError()) };
+    }
+    std::error_code failure;
+    if (fsync(handle) != 0) {
+        failure = LastError();
+    }
+    close(handle);
+    if (failure) {
+        return std::unexpected{ WriteFailure("couldn't flush the folder", folder, failure) };
+    }
+    return {};
+}
+#endif
 
 /// Zstandard's frames are written without a checksum, and a flipped bit inside a literal would decompress all the same.
 u64 Checksum(std::span<const std::byte> bytes) {
@@ -51,18 +161,36 @@ u64 Checksum(std::span<const std::byte> bytes) {
 
 } // namespace
 
-std::expected<void, Error> WriteSaveFile(const std::filesystem::path& path, std::span<const std::byte> state) {
+std::filesystem::path BackupOf(const std::filesystem::path& slot) {
+    std::filesystem::path backup = slot;
+    backup += ".bak";
+    return backup;
+}
+
+SaveFailure SaveFailureOf(std::error_code error) {
+    const std::error_condition condition = error.default_error_condition();
+    if (condition == std::errc::no_space_on_device) {
+        return SaveFailure::DiskFull;
+    }
+    if (condition == std::errc::permission_denied || condition == std::errc::operation_not_permitted ||
+        condition == std::errc::read_only_file_system) {
+        return SaveFailure::NotAllowed;
+    }
+    return SaveFailure::Other;
+}
+
+std::expected<void, SaveFileError> WriteSaveFile(const std::filesystem::path& path, std::span<const std::byte> state) {
     PN_PROFILE_ZONE();
     if (state.size() > MAX_SAVE_BYTES) {
-        return std::unexpected{ FileError("couldn't save", path, std::format("{} bytes is over the limit", state.size())) };
+        return std::unexpected{ SaveFileError{
+            .message = FileMessage("couldn't save", path, std::format("{} bytes is over the limit", state.size())) } };
     }
     std::vector<std::byte> compressed(ZSTD_compressBound(state.size()));
     const std::size_t count =
         ZSTD_compress(compressed.data(), compressed.size(), state.data(), state.size(), COMPRESSION_LEVEL);
     if (ZSTD_isError(count) != 0U) {
-        return std::unexpected{
-            FileError("couldn't save", path, std::format("Zstandard failed: {}", ZSTD_getErrorName(count)))
-        };
+        return std::unexpected{ SaveFileError{
+            .message = FileMessage("couldn't save", path, std::format("Zstandard failed: {}", ZSTD_getErrorName(count))) } };
     }
     compressed.resize(count);
     std::vector<std::byte> file;
@@ -72,48 +200,58 @@ std::expected<void, Error> WriteSaveFile(const std::filesystem::path& path, std:
     file.insert(file.end(), compressed.begin(), compressed.end());
 
     std::error_code error;
-    std::filesystem::create_directories(path.parent_path(), error);
+    const std::filesystem::path folder = path.parent_path();
+    std::filesystem::create_directories(folder, error);
     if (error) {
-        return std::unexpected{ FileError("couldn't create the folder for", path, error.message()) };
+        return std::unexpected{ WriteFailure("couldn't create the folder for", path, error) };
     }
     std::filesystem::path temporary = path;
     temporary += ".tmp";
-    {
-        std::ofstream output{ temporary, std::ios::binary | std::ios::trunc };
-        output.write(Chars(file), static_cast<std::streamsize>(file.size()));
-        output.flush();
-        if (!output) {
-            output.close();
-            std::filesystem::remove(temporary, error);
-            return std::unexpected{ FileError("couldn't write", temporary, "the write or flush failed") };
+    const auto fail = [&temporary](SaveFileError failure) {
+        std::error_code ignored;
+        std::filesystem::remove(temporary, ignored);
+        return std::unexpected{ std::move(failure) };
+    };
+    if (const auto written = WriteDurably(temporary, file); !written) {
+        return fail(written.error());
+    }
+    // Only a file is a save: whatever else sits at the slot is left for the final rename to refuse.
+    if (std::filesystem::is_regular_file(path, error)) {
+        std::filesystem::rename(path, BackupOf(path), error);
+        if (error) {
+            return fail(WriteFailure("couldn't keep the backup of", path, error));
         }
     }
     std::filesystem::rename(temporary, path, error);
     if (error) {
-        std::error_code ignored;
-        std::filesystem::remove(temporary, ignored);
-        return std::unexpected{ FileError("couldn't replace", path, error.message()) };
+        return fail(WriteFailure("couldn't replace", path, error));
     }
+#ifndef _WIN32
+    if (const auto flushed = FlushFolder(folder.empty() ? std::filesystem::path{ "." } : folder); !flushed) {
+        return std::unexpected{ flushed.error() };
+    }
+#endif
     return {};
 }
 
-std::expected<std::vector<std::byte>, Error> ReadSaveFile(const std::filesystem::path& path) {
+std::expected<std::vector<std::byte>, LoadRefusal> ReadSaveFile(const std::filesystem::path& path) {
     PN_PROFILE_ZONE();
     std::error_code error;
     const auto size = std::filesystem::file_size(path, error);
     if (error) {
-        return std::unexpected{ FileError("couldn't read", path, error.message()) };
+        const LoadFailure kind = error == std::errc::no_such_file_or_directory ? LoadFailure::NoSave : LoadFailure::Damaged;
+        return std::unexpected{ Refusal(kind, "couldn't read", path, error.message()) };
     }
     const u64 bound = ZSTD_compressBound(MAX_SAVE_BYTES);
     if (size < HEADER_BYTES || size > HEADER_BYTES + bound) {
-        return std::unexpected{ FileError("not a save file:", path, std::format("{} bytes", size)) };
+        return std::unexpected{ Refusal(LoadFailure::Damaged, "not a save file:", path, std::format("{} bytes", size)) };
     }
     std::vector<std::byte> file(static_cast<std::size_t>(size));
     {
         std::ifstream input{ path, std::ios::binary };
         input.read(WritableChars(file), static_cast<std::streamsize>(file.size()));
         if (!input) {
-            return std::unexpected{ FileError("couldn't read", path, "the read failed") };
+            return std::unexpected{ Refusal(LoadFailure::Damaged, "couldn't read", path, "the read failed") };
         }
     }
 
@@ -125,31 +263,34 @@ std::expected<std::vector<std::byte>, Error> ReadSaveFile(const std::filesystem:
     u64 checksum = 0;
     header(magic, version, stateBytes, compressedBytes, checksum);
     if (magic != MAGIC) {
-        return std::unexpected{ FileError("not a save file:", path, "its header is wrong") };
+        return std::unexpected{ Refusal(LoadFailure::Damaged, "not a save file:", path, "its header is wrong") };
     }
     if (version != SAVE_FILE_VERSION) {
-        return std::unexpected{
-            FileError("can't read", path, std::format("its format is version {}, not {}", version, SAVE_FILE_VERSION))
-        };
+        return std::unexpected{ Refusal(
+            LoadFailure::OtherVersion,
+            "can't read",
+            path,
+            std::format("its format is version {}, not {}", version, SAVE_FILE_VERSION)
+        ) };
     }
     // Zstandard expands at most MAX_RATIO to 1, so a larger claim can't be real: refused before allocating it.
     if (stateBytes > MAX_SAVE_BYTES || compressedBytes != size - HEADER_BYTES || compressedBytes == 0 ||
         stateBytes > compressedBytes * MAX_RATIO) {
-        return std::unexpected{ FileError("a broken save file:", path, "its sizes don't add up") };
+        return std::unexpected{ Refusal(LoadFailure::Damaged, "a broken save file:", path, "its sizes don't add up") };
     }
     const std::span<const std::byte> body = std::span<const std::byte>{ file }.subspan(HEADER_BYTES);
     // The frame states its own content size: a body that isn't a frame, or one holding another size than the header
     // claims, is refused before a state that large is allocated for it (the ratio alone allows a small file 1 GiB).
     if (ZSTD_getFrameContentSize(body.data(), body.size()) != stateBytes) {
-        return std::unexpected{ FileError("a broken save file:", path, "its contents don't decompress") };
+        return std::unexpected{ Refusal(LoadFailure::Damaged, "a broken save file:", path, "its contents don't decompress") };
     }
     std::vector<std::byte> state(static_cast<std::size_t>(stateBytes));
     const std::size_t decompressed = ZSTD_decompress(state.data(), state.size(), body.data(), body.size());
     if (ZSTD_isError(decompressed) != 0U || decompressed != stateBytes) {
-        return std::unexpected{ FileError("a broken save file:", path, "its contents don't decompress") };
+        return std::unexpected{ Refusal(LoadFailure::Damaged, "a broken save file:", path, "its contents don't decompress") };
     }
     if (Checksum(state) != checksum) {
-        return std::unexpected{ FileError("a broken save file:", path, "its checksum doesn't match") };
+        return std::unexpected{ Refusal(LoadFailure::Damaged, "a broken save file:", path, "its checksum doesn't match") };
     }
     return state;
 }

@@ -234,4 +234,71 @@ TEST_CASE("a save whose final rename fails leaves no temporary file beside it") 
     CHECK_FALSE(temporaryLeft);
 }
 
+TEST_CASE("a save whose checksum doesn't match its contents is refused as its checksum") {
+    constexpr std::size_t SIZE = 5'000;
+    constexpr std::size_t CHECKSUM_AT = sizeof(u64) + sizeof(u32) + (2 * sizeof(u64)); // after the magic, version and sizes
+    const Scratch scratch{ "checksum" };
+    const std::filesystem::path path = scratch.Folder() / "slot.pns";
+    REQUIRE(core::WriteSaveFile(path, Pattern(SIZE)).has_value());
+    std::vector<std::byte> file = ReadRaw(path);
+    file[CHECKSUM_AT] ^= std::byte{ 1 };
+    WriteRaw(path, file);
+
+    const auto read = core::ReadSaveFile(path);
+    REQUIRE_FALSE(read.has_value());
+    CHECK(read.error().kind == core::LoadFailure::Damaged);
+    CHECK(read.error().message.contains("checksum"));
+}
+
+TEST_CASE("a second save keeps the first as the backup") {
+    constexpr std::size_t FIRST = 1'000;
+    constexpr std::size_t SECOND = 2'000;
+    const Scratch scratch{ "backup" };
+    const std::filesystem::path path = scratch.Folder() / "slot.pns";
+    REQUIRE(core::WriteSaveFile(path, Pattern(FIRST)).has_value());
+    REQUIRE(core::WriteSaveFile(path, Pattern(SECOND)).has_value());
+
+    const auto backup = core::ReadSaveFile(core::BackupOf(path));
+    REQUIRE(backup.has_value());
+    CHECK(*backup == Pattern(FIRST));
+    const auto slot = core::ReadSaveFile(path);
+    REQUIRE(slot.has_value());
+    CHECK(*slot == Pattern(SECOND));
+    CHECK(core::BackupOf(path).filename() == "slot.pns.bak");
+}
+
+TEST_CASE("a missing save is refused as no save, another file version as another version") {
+    constexpr u64 MAGIC = 0x0045'5641'535f'4e50ULL; // "PN_SAVE\0", as save_file.cpp writes it
+    constexpr u32 NEXT_VERSION = core::SAVE_FILE_VERSION + 1;
+    constexpr std::array<std::byte, 8> PAYLOAD{};
+    const Scratch scratch{ "kinds" };
+    std::filesystem::create_directories(scratch.Folder());
+    const std::filesystem::path path = scratch.Folder() / "slot.pns";
+    const auto missing = core::ReadSaveFile(path);
+    REQUIRE_FALSE(missing.has_value());
+    CHECK(missing.error().kind == core::LoadFailure::NoSave);
+
+    std::vector<std::byte> file;
+    core::Writer header{ file };
+    header(MAGIC, NEXT_VERSION, u64{ 16 }, u64{ PAYLOAD.size() }, u64{ 0 });
+    file.insert(file.end(), PAYLOAD.begin(), PAYLOAD.end());
+    WriteRaw(path, file);
+    const auto other = core::ReadSaveFile(path);
+    REQUIRE_FALSE(other.has_value());
+    CHECK(other.error().kind == core::LoadFailure::OtherVersion);
+
+    WriteRaw(path, Pattern(3));
+    const auto damaged = core::ReadSaveFile(path);
+    REQUIRE_FALSE(damaged.has_value());
+    CHECK(damaged.error().kind == core::LoadFailure::Damaged);
+}
+
+TEST_CASE("write failures are told apart by kind") {
+    CHECK(core::SaveFailureOf(std::make_error_code(std::errc::no_space_on_device)) == core::SaveFailure::DiskFull);
+    CHECK(core::SaveFailureOf(std::make_error_code(std::errc::permission_denied)) == core::SaveFailure::NotAllowed);
+    CHECK(core::SaveFailureOf(std::make_error_code(std::errc::read_only_file_system)) == core::SaveFailure::NotAllowed);
+    CHECK(core::SaveFailureOf(std::make_error_code(std::errc::operation_not_permitted)) == core::SaveFailure::NotAllowed);
+    CHECK(core::SaveFailureOf(std::make_error_code(std::errc::io_error)) == core::SaveFailure::Other);
+}
+
 } // namespace

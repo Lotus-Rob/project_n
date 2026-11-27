@@ -1076,7 +1076,7 @@ std::vector<std::byte> RecordAcrossChange(const SaveSlot& slot, u32 late) {
     rig.handover.SendInput({ .kind = core::ActionKind::ToggleRecording });
     static_cast<void>(rig.Burst(1));
     CHECK(rig.jobs.WaitForBackground());
-    std::expected<std::vector<std::byte>, core::Error> replay = core::ReadSaveFile(replayFile);
+    std::expected<std::vector<std::byte>, core::LoadRefusal> replay = core::ReadSaveFile(replayFile);
     REQUIRE(replay.has_value());
     return std::move(replay).value_or(std::vector<std::byte>{});
 }
@@ -1238,7 +1238,7 @@ Recording RecordSendingViews(const SaveSlot& slot, bool views) {
     rig.handover.SendInput({ .kind = core::ActionKind::ToggleRecording });
     static_cast<void>(rig.Burst(1));
     CHECK(rig.jobs.WaitForBackground());
-    std::expected<std::vector<std::byte>, core::Error> replay = core::ReadSaveFile(replayFile);
+    std::expected<std::vector<std::byte>, core::LoadRefusal> replay = core::ReadSaveFile(replayFile);
     REQUIRE(replay.has_value());
     return { .replay = std::move(replay).value_or(std::vector<std::byte>{}), .hash = hash };
 }
@@ -1296,13 +1296,13 @@ TEST_CASE("a load while recording finishes the recording on its tick") {
     REQUIRE(asked.snapshot.sceneChange.stage == core::SceneStage::Leaving);
     CHECK(rig.jobs.WaitForBackground());
     CHECK_FALSE(rig.replay.Recording());
-    std::expected<std::vector<std::byte>, core::Error> onItsTick = core::ReadSaveFile(replayFile);
+    std::expected<std::vector<std::byte>, core::LoadRefusal> onItsTick = core::ReadSaveFile(replayFile);
     REQUIRE(onItsTick.has_value());
 
     static_cast<void>(Settle(rig, asked));
     CHECK(rig.jobs.WaitForBackground());
     CHECK_FALSE(rig.replay.Recording());
-    std::expected<std::vector<std::byte>, core::Error> afterTheSwap = core::ReadSaveFile(replayFile);
+    std::expected<std::vector<std::byte>, core::LoadRefusal> afterTheSwap = core::ReadSaveFile(replayFile);
     REQUIRE(afterTheSwap.has_value());
     const bool unchanged = *afterTheSwap == *onItsTick;
     CHECK(unchanged);
