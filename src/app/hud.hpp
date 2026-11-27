@@ -102,6 +102,19 @@ public:
         std::vector<gfx::HudLine>& lines
     );
 
+    /// Appends to `lines` the notice of a save or a load for `notice`, drawn at `nowNs` (wall time, whatever the game's
+    /// pause does) on a target `width` pixels wide: a `serial` not seen before starts it, and for the layout's
+    /// `noticeSeconds` from then it is one line centred (by `textWidth`) `dateInset` below the top, in HudWarning for a
+    /// failure and HudText (the ink, as the date line's, with neither outline nor shadow) otherwise. A serial seen
+    /// before starts nothing; none yet (0) draws nothing. The text lives in the HUD, valid until the next BuildNotice().
+    void BuildNotice(
+        const core::Notice& notice,
+        u64 nowNs,
+        u32 width,
+        const TextWidth& textWidth,
+        std::vector<gfx::HudLine>& lines
+    );
+
     /// The date line's box from the last BuildDate(), in target pixels: what a click pauses by (DateLineClick()). None
     /// while no date line shows.
     [[nodiscard]] std::optional<core::Rect> DateLineArea() const;
@@ -120,6 +133,9 @@ private:
     std::optional<core::Rect> m_dateArea = std::nullopt;
     std::string m_date; // the date line's text, kept likewise
     std::string m_seconds;
+    std::string m_noticeText; // the notice's text, kept likewise
+    u64 m_noticeSerial = 0;   // the last notice's serial: a new one starts the notice
+    u64 m_noticeStartNs = 0;  // when that notice started, on the frame's clock
 };
 
 } // namespace app

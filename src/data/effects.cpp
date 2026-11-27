@@ -166,7 +166,8 @@ std::expected<void, core::Error> ReadHud(const YAML::Node& node, std::vector<std
           "not_enough_qi",
           "cooling_ink_opacity",
           "date_inset",
-          "date_width" },
+          "date_width",
+          "notice" },
         warnings
     );
     EffectFields fields(node, "hud");
@@ -181,6 +182,7 @@ std::expected<void, core::Error> ReadHud(const YAML::Node& node, std::vector<std
     fields.Read("cooling_ink_opacity", layout.coolingInkOpacity, internal::FRACTION);
     fields.Read("date_inset", layout.dateInset, NOT_NEGATIVE);
     fields.Read("date_width", layout.dateWidth, POSITIVE);
+    fields.Read("notice", layout.noticeSeconds, POSITIVE);
     if (fields.Error()) {
         return std::unexpected{ *fields.Error() };
     }

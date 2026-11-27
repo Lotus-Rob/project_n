@@ -15,6 +15,7 @@
 #include "core/names.hpp"
 #include "core/profile.hpp"
 #include "core/rect.hpp"
+#include "core/save_outcome.hpp"
 #include "core/seal.hpp"
 #include "core/stable_id.hpp"
 #include "core/strings.hpp"
@@ -366,6 +367,28 @@ struct FogView {
     bool debugSight = false;
 };
 
+/// What a notice tells the player.
+enum class NoticeKind : u8 {
+    None,         ///< Nothing has happened yet.
+    Saved,        ///< A save was written.
+    SaveFailed,   ///< A save wasn't written: `saveFailure` says why.
+    LoadRefused,  ///< A load was refused: `loadFailure` says why.
+    LoadedBackup, ///< A load read the backup save, the save itself being missing or damaged.
+};
+
+/// The latest save or load outcome the player is told about: UI only, never saved, hashed, recorded or read by the
+/// simulation. A snapshot carries the latest, so one dropped loses nothing a later one doesn't hold.
+struct Notice {
+    /// Counts the notices: one more for each new one, 0 before the first.
+    u64 serial = 0;
+    /// What it says.
+    NoticeKind kind = NoticeKind::None;
+    /// Why a save failed, for SaveFailed.
+    SaveFailure saveFailure = SaveFailure::Other;
+    /// Why a load was refused, for LoadRefused.
+    LoadFailure loadFailure = LoadFailure::Malformed;
+};
+
 /// One published snapshot of the game state: what the main thread draws until the next is due.
 struct Snapshot {
     /// The wall tick of the last tick in the burst that published it.
@@ -430,6 +453,8 @@ struct Snapshot {
     std::optional<CasterView> caster = std::nullopt;
     /// The world's calendar in a scene that shows the world map (`worldMap`); none elsewhere.
     std::optional<CalendarView> calendar = std::nullopt;
+    /// The latest save or load notice, set on every publish.
+    Notice notice{};
     /// The fog of war on the world map; `on` is false until the simulation turns it on, each publish.
     FogView fog{};
     /// The player's remaining route on the world map: its foot where it is drawn (on the road it walks), then the tiles

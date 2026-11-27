@@ -70,6 +70,8 @@ inline constexpr f32 HUD_COOLING_INK_OPACITY = 0.55F;
 inline constexpr f32 HUD_DATE_INSET = 16.0F;
 /// The shipped `dateWidth` of HudLayout.
 inline constexpr f32 HUD_DATE_WIDTH = 260.0F;
+/// The shipped `noticeSeconds` of HudLayout.
+inline constexpr f64 HUD_NOTICE_SECONDS = 4.0;
 
 } // namespace shipped
 
@@ -182,16 +184,18 @@ struct HudLayout {
     /// The least width of the date line's box, above 0; the box widens to the text when it is wider. Its text is
     /// right-aligned in it, and a click anywhere in it hits the line. Its height is `lineHeight`.
     f32 dateWidth = shipped::HUD_DATE_WIDTH;
+    /// How long a notice of a save or a load stays on the HUD, in seconds of wall time, above 0.
+    f64 noticeSeconds = shipped::HUD_NOTICE_SECONDS;
 
     /// Whether every distance is finite and not negative (the sizes, the line height and the date's width above 0), the
-    /// warning's time is finite and above 0 and the opacity is from 0 to 1.
+    /// warning's and the notice's times are finite and above 0 and the opacity is from 0 to 1.
     [[nodiscard]] bool Valid() const {
         const auto positive = [](f32 value) { return std::isfinite(value) && value > 0.0F; };
         const auto distance = [](f32 value) { return std::isfinite(value) && value >= 0.0F; };
         return distance(margin) && positive(barWidth) && positive(barHeight) && positive(lineHeight) && distance(barGap) &&
                distance(barTextInset) && distance(barTextRise) && std::isfinite(notEnoughQiSeconds) &&
                notEnoughQiSeconds > 0.0 && distance(coolingInkOpacity) && coolingInkOpacity <= 1.0F && distance(dateInset) &&
-               positive(dateWidth);
+               positive(dateWidth) && std::isfinite(noticeSeconds) && noticeSeconds > 0.0;
     }
 
     /// Lists its fields for an archive (core/archive.hpp), which hashes them (Effects::Hash()).
@@ -208,7 +212,8 @@ struct HudLayout {
             self.notEnoughQiSeconds,
             self.coolingInkOpacity,
             self.dateInset,
-            self.dateWidth
+            self.dateWidth,
+            self.noticeSeconds
         );
     }
 };
