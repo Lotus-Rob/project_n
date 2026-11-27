@@ -17,6 +17,7 @@ constexpr u32 REPLAY_FORMAT = 6;
 constexpr std::size_t MAX_ACTIONS_PER_TICK = 255; // a tick's count is a byte
 constexpr std::size_t MAX_STRING = 255;           // a header string's length is a byte
 constexpr std::string_view DIRTY = "-dirty";
+constexpr std::string_view UNKNOWN_COMMIT = "unknown"; // what a build without git stamps: any two such builds match
 
 /// Writes `text` as its length (a byte) and characters, cut at the most a length holds.
 void WriteString(Writer& archive, std::string_view text) {
@@ -157,6 +158,16 @@ void ReadTicks(
 
 } // namespace
 
+Replay::Replay(BuildId build, ReplayLimits limits)
+  : m_build(std::move(build))
+  , m_limits(limits) {
+    // A longer part would be cut when written, and then never equal itself when read: the build would refuse its own replays.
+    PN_ASSERT(
+        m_build.version.size() <= MAX_STRING && m_build.commit.size() <= MAX_STRING && m_build.build.size() <= MAX_STRING,
+        "a build stamp part too long for a replay's header"
+    );
+}
+
 BuildId ThisBuild() {
     return { .version = PN_GAME_VERSION, .commit = PN_GAME_COMMIT, .build = PN_BUILD };
 }
@@ -257,12 +268,8 @@ std::expected<std::span<const std::byte>, Error> Replay::StartPlaying(std::vecto
     if (archive.Failed()) {
         return std::unexpected{ Error{ .message = "a broken replay: its header is cut short" } };
     }
-    const BuildId now = ThisBuild();
-    if (const std::string differs = Differences(recorded, now); !differs.empty()) {
+    if (const std::string differs = Differences(recorded, m_build); !differs.empty()) {
         return std::unexpected{ Error{ .message = differs } };
-    }
-    if (recorded.commit.ends_with(DIRTY)) {
-        PN_LOG_WARNING("this replay was recorded with local changes, so it may diverge here even from the same commit");
     }
     u64 recordedDataHash = 0;
     archive(recordedDataHash);
@@ -300,6 +307,12 @@ std::expected<std::span<const std::byte>, Error> Replay::StartPlaying(std::vecto
         return std::unexpected{ Error{ .message = "a broken replay: its ticks or hashes don't add up" } };
     }
 
+    m_unverified = recorded.commit.ends_with(DIRTY) || recorded.commit == UNKNOWN_COMMIT;
+    if (m_unverified) {
+        PN_LOG_WARNING(
+            "this replay's build ({}) doesn't name its code exactly, so it may diverge though it matches", recorded.commit
+        );
+    }
     m_mode = Mode::Playing;
     m_bytes = std::move(replay);
     m_start = std::span<const std::byte>{ m_bytes }.subspan(startOffset, static_cast<std::size_t>(startBytes));
@@ -336,6 +349,7 @@ HashCheck Replay::CheckHash(u64 wallTick, u64 hash) {
 
 void Replay::StopPlaying() {
     m_mode = Mode::Off;
+    m_unverified = false;
     m_start = {};
 }
 

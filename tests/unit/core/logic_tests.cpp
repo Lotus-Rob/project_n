@@ -14,6 +14,9 @@ u64 PublishedClock() {
     return PUBLISHED_NS;
 }
 
+// The build replays are recorded and played by: clean, so a dirty tree logs nothing in these tests.
+const core::BuildId TEST_BUILD{ .version = "1.2.3", .commit = "0123456789ab", .build = "test-arch cc debug" };
+
 constexpr std::size_t FOG_WORDS = 4;
 
 constexpr core::SceneId OTHER_SCENE{ 1 };
@@ -179,7 +182,7 @@ struct Unstarted {
     explicit Unstarted(std::filesystem::path slot = {}, std::filesystem::path replaySlot = {}, core::ReplayLimits limits = {})
       : saves(std::move(slot), jobs)
       , replays(std::move(replaySlot), jobs)
-      , replay(core::ThisBuild(), limits) {
+      , replay(TEST_BUILD, limits) {
     }
 
     // Runs a burst of `ticks` and returns what RunBurst said and published.
@@ -1294,6 +1297,9 @@ TEST_CASE("a recording that reaches the tick limit is finished and written") {
     CHECK_FALSE(rig.replay.Recording());
     CHECK(rig.jobs.WaitForBackground());
     CHECK(std::filesystem::exists(replayFile));
+    rig.handover.SendInput({ .kind = core::ActionKind::PlayReplay });
+    static_cast<void>(rig.Burst(1));
+    CHECK(rig.replay.Playing());
 }
 
 TEST_CASE("a load while recording finishes the recording on its tick") {
@@ -1452,7 +1458,7 @@ TEST_CASE("a replay whose start state the logic rejects doesn't play, and nothin
     std::vector<std::byte> start;
     core::Writer writer{ start };
     writer(false, NO_SUCH_CALENDAR_PHASE);
-    core::Replay recording;
+    core::Replay recording{ TEST_BUILD };
     recording.StartRecording(std::move(start));
     const auto written = core::WriteSaveFile(replayFile, recording.FinishRecording());
     REQUIRE(written.has_value());
