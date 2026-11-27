@@ -11,7 +11,7 @@ Game::Game(core::GameHandover& handover, core::Jobs& jobs, GameSetup setup)
   : m_now{ setup.now }
   , m_jobs{ &jobs }
   , m_saves(std::move(setup.saveSlot), jobs)
-  , m_replays(std::move(setup.replaySlot), jobs)
+  , m_replays(std::move(setup.replaySlot), jobs, core::Backup::None)
   , m_host(std::move(setup.manifest), setup.scene, setup.data)
   , m_logic(handover, m_host, jobs, m_saves, m_replays, m_replay, setup.now)
   , m_clock{ setup.startNs } {

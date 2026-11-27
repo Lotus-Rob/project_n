@@ -26,6 +26,12 @@ inline constexpr u32 SAVE_FILE_VERSION = 2;
 /// within what Zstandard compresses in one frame.
 inline constexpr std::size_t MAX_SAVE_BYTES = std::size_t{ 1 } << 30U;
 
+/// Whether a write keeps the save it replaces.
+enum class Backup : u8 {
+    Keep, ///< The previous save stays beside the slot as BackupOf(slot).
+    None, ///< The previous save is replaced and not kept: for a file that is one specific recording.
+};
+
 /// Why a save wasn't written: the kind the player is told and the log's full reason.
 struct SaveFileError {
     SaveFailure kind = SaveFailure::Other; ///< What the player is told.
@@ -43,10 +49,15 @@ struct SaveFileError {
 /// returns, the save survives a crash and a power loss: the bytes go to a temporary file beside
 /// `path` and are flushed to the disk, the previous save at `path` is renamed to BackupOf(path),
 /// the temporary file is renamed to `path`, and the folder is flushed. A crash between the renames
-/// leaves the backup and no slot. On failure the previous save is kept and the temporary file removed.
+/// leaves the backup and no slot. With Backup::None the first rename is skipped: the temporary file
+/// replaces `path` and no backup is made. The temporary file is removed on every failure, and the
+/// previous save is kept except in two cases: the final rename failing after the backup rename (no
+/// slot, the previous save only at BackupOf(path), which Saves::Read recovers), and the folder's flush
+/// failing after the new save is in place (reported as a failure although the slot holds the new save).
 [[nodiscard]] std::expected<void, SaveFileError> WriteSaveFile(
     const std::filesystem::path& path,
-    std::span<const std::byte> state
+    std::span<const std::byte> state,
+    Backup backup = Backup::Keep
 );
 
 /// Reads the state saved at `path`. A missing file is refused as NoSave, a save of another

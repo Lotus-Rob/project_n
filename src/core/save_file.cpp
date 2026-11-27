@@ -71,6 +71,11 @@ std::expected<void, SaveFileError> WriteDurably(const std::filesystem::path& pat
             step = "couldn't write";
             break;
         }
+        if (written == 0) {
+            failure = std::make_error_code(std::errc::io_error);
+            step = "couldn't write";
+            break;
+        }
         bytes = bytes.subspan(written);
     }
     if (!failure && FlushFileBuffers(file) == 0) {
@@ -107,6 +112,11 @@ std::expected<void, SaveFileError> WriteDurably(const std::filesystem::path& pat
                 continue;
             }
             failure = LastError();
+            step = "couldn't write";
+            break;
+        }
+        if (written == 0) {
+            failure = std::make_error_code(std::errc::io_error);
             step = "couldn't write";
             break;
         }
@@ -179,7 +189,11 @@ SaveFailure SaveFailureOf(std::error_code error) {
     return SaveFailure::Other;
 }
 
-std::expected<void, SaveFileError> WriteSaveFile(const std::filesystem::path& path, std::span<const std::byte> state) {
+std::expected<void, SaveFileError> WriteSaveFile(
+    const std::filesystem::path& path,
+    std::span<const std::byte> state,
+    Backup backup
+) {
     PN_PROFILE_ZONE();
     if (state.size() > MAX_SAVE_BYTES) {
         return std::unexpected{ SaveFileError{
@@ -216,7 +230,7 @@ std::expected<void, SaveFileError> WriteSaveFile(const std::filesystem::path& pa
         return fail(written.error());
     }
     // Only a file is a save: whatever else sits at the slot is left for the final rename to refuse.
-    if (std::filesystem::is_regular_file(path, error)) {
+    if (backup == Backup::Keep && std::filesystem::is_regular_file(path, error)) {
         std::filesystem::rename(path, BackupOf(path), error);
         if (error) {
             return fail(WriteFailure("couldn't keep the backup of", path, error));
