@@ -219,6 +219,11 @@ void Combat::Cast(
     if (kind == core::AbilityKind::None || tick < caster->readyTick.at(slot)) {
         return;
     }
+    const bool launches = kind == core::AbilityKind::FireBolt || kind == core::AbilityKind::FlyingSwords;
+    if (launches && m_flights.size() >= core::MAX_FLIGHTS) {
+        PN_LOG_DEBUG("tick {}: a cast in slot {} is ignored: {} volleys are already in flight", tick, slot, m_flights.size());
+        return;
+    }
     const core::AbilityData& ability = abilities.Of(kind);
     if (caster->qi < ability.qiCost) {
         events.push_back({ .kind = core::EventKind::NotEnoughQi, .value = static_cast<i64>(slot) });
@@ -336,6 +341,10 @@ void Combat::Launch(
         shape.sweepJitter = 0.0F;
         shape.flightTicks = FlightTicks(origin, tagged.empty() ? cast.point : tagged.front().chest, ability.speed);
     }
+    // The tagging order is stable ID order, so the same enemies are kept on every run.
+    if (tagged.size() > core::MAX_VOLLEY_COUNT) {
+        tagged.erase(tagged.begin() + core::MAX_VOLLEY_COUNT, tagged.end());
+    }
     Flight flight{
         .volley = { .use = CastUse(tick, cast.slot),
                     .startTick = tick,
@@ -363,6 +372,7 @@ void Combat::Launch(
             { .entity = {}, .previous = cast.point, .current = cast.point, .diedTick = std::max<u64>(tick, 1) }
         );
     }
+    PN_ASSERT(flight.targets.size() <= core::MAX_VOLLEY_COUNT, "a cast kept more targets than a volley can save");
     PN_ASSERT(flight.volley.Valid(), "a cast resolved an invalid volley");
     flight.Prepare();
     if (ability.seal) {
@@ -802,15 +812,26 @@ std::vector<core::Seal> ReadSeals(core::Reader& archive) {
     return seals;
 }
 
+/// The bytes the least flight Combat::Save() writes takes: the cast, ability, element, damage, affliction and swords
+/// arrived, then the count of targets and one target.
+std::size_t LeastFlightBytes() {
+    std::vector<std::byte> bytes;
+    core::Writer writer{ bytes };
+    const core::VolleyTarget target;
+    writer(core::Volley{}, core::AbilityKind::None, core::HitKind::Damage, i64{ 0 }, core::Affliction{}, u32{ 0 });
+    writer(u64{ 1 }, target);
+    return bytes.size();
+}
+
 } // namespace
 
 void Combat::Load(core::Reader& archive) {
-    // A target's fields, and a flight's least: its fixed fields and one target, which it always has.
+    // A target's fields on disk.
     constexpr std::size_t TARGET_BYTES = sizeof(core::StableId) + (2 * sizeof(core::Vec2)) + sizeof(u64);
     std::vector<u64> respawns = ReadRespawns(archive);
     u64 count = 0;
     archive(count);
-    if (count > archive.Remaining() / (TARGET_BYTES + sizeof(u64))) {
+    if (count > core::MAX_FLIGHTS || count > archive.Remaining() / LeastFlightBytes()) {
         archive.Fail();
     }
     std::vector<Flight> flights;

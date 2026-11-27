@@ -21,6 +21,10 @@ namespace core {
 /// The most swords a volley has: the overlay buffer holds one instance a sword (its blade, wearing its glow).
 inline constexpr u32 MAX_VOLLEY_COUNT = 2'000;
 
+/// The most volleys in flight at once. Play never has more than a handful (the arena's casts and the tests peak at 5);
+/// the limit keeps what a save can make the game hold, each volley's swords' arrival tables, to a few megabytes.
+inline constexpr u32 MAX_FLIGHTS = 64;
+
 /// The most VolleyShape::arrivalSpeed can be: a cubic Hermite ease from rest stays monotonic up to three times its average
 /// speed at its end.
 inline constexpr f32 MAX_ARRIVAL_SPEED = 3.0F;
