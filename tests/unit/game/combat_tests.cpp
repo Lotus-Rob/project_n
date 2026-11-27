@@ -1650,33 +1650,70 @@ TEST_CASE("the data's combat rules set the lance's burst and its poison's period
     CHECK(ticked >= 1);
 }
 
-// A combat save holding one volley in flight with `targets` well-formed targets, and nothing else.
-std::vector<std::byte> OneVolleySave(u64 targets) {
+// Whether a fresh Combat takes the save `bytes` whole.
+bool CombatLoads(const std::vector<std::byte>& bytes) {
+    game::Combat combat;
+    core::Reader reader{ bytes };
+    combat.Load(reader);
+    return !reader.Failed();
+}
+
+// A combat save holding `flights` volleys in flight, each with `targets` well-formed targets, and nothing else.
+std::vector<std::byte> VolleysSave(u64 flights, u64 targets) {
     core::Volley volley;
     volley.shape.count = 1;
     volley.shape.commitTicks = core::MIN_COMMIT_TICKS;
     std::vector<std::byte> bytes;
     core::Writer writer{ bytes };
-    writer(u64{ 0 }, u64{ 1 }); // no respawns, one volley
-    writer(volley, core::AbilityKind::FlyingSwords, core::HitKind::Damage, i64{ 1 }, core::Affliction{}, u32{ 0 });
-    writer(targets);
-    for (u64 target = 0; target < targets; ++target) {
-        writer(core::VolleyTarget{ .diedTick = 1 });
+    writer(u64{ 0 }, flights); // no respawns
+    for (u64 flight = 0; flight < flights; ++flight) {
+        writer(volley, core::AbilityKind::FlyingSwords, core::HitKind::Damage, i64{ 1 }, core::Affliction{}, u32{ 0 });
+        writer(targets);
+        for (u64 target = 0; target < targets; ++target) {
+            writer(core::VolleyTarget{ .diedTick = 1 });
+        }
     }
     writer(u64{ 0 }, u64{ 0 }); // no flashes, no seals
     return bytes;
 }
 
 TEST_CASE("a volley claiming more targets than a volley can have is refused") {
-    const auto loads = [](u64 targets) {
-        const std::vector<std::byte> bytes = OneVolleySave(targets);
-        game::Combat combat;
-        core::Reader reader{ bytes };
-        combat.Load(reader);
-        return !reader.Failed();
-    };
+    const auto loads = [](u64 targets) { return CombatLoads(VolleysSave(1, targets)); };
     CHECK(loads(core::MAX_VOLLEY_COUNT));
     CHECK_FALSE(loads(core::MAX_VOLLEY_COUNT + 1));
+}
+
+TEST_CASE("a save with more volleys in flight than the game allows is refused") {
+    const auto loads = [](u64 flights) { return CombatLoads(VolleysSave(flights, 1)); };
+    CHECK(loads(core::MAX_FLIGHTS));
+    CHECK_FALSE(loads(core::MAX_FLIGHTS + 1));
+}
+
+TEST_CASE("a cast with the most volleys already in flight launches nothing and spends nothing") {
+    game::Host host(test::TestManifest(), game::ARENA_SCENE, Gathered(AMPLE));
+    core::GameData data = Gathered(AMPLE);
+    core::AbilityData& swords = data.abilities.table.at(FLYING_SWORDS);
+    constexpr u32 LONG_FLIGHT = 100'000;
+    constexpr i64 COST = 1;
+    swords.cooldownTicks = 0;
+    swords.qiCost = COST;
+    swords.qiGain = 0;
+    swords.volley.count = 1;
+    swords.volley.waves = 1;
+    swords.volley.flightTicks = LONG_FLIGHT;
+    host.SetData(data);
+    Run(host, 1, CAST - 1);
+    for (u64 launched = 0; launched < core::MAX_FLIGHTS; ++launched) {
+        StampedCast(host, CAST + launched, core::Slot::Special1, {});
+    }
+    const u64 last = CAST + core::MAX_FLIGHTS;
+    CHECK(PublishedAt(host, last - 1).volleys.size() == core::MAX_FLIGHTS);
+    const i64 qiBefore = CasterOf(host).qi;
+    const auto ready = CasterOf(host).readyTick;
+    StampedCast(host, last, core::Slot::Special1, {});
+    CHECK(PublishedAt(host, last).volleys.size() == core::MAX_FLIGHTS);
+    CHECK(CasterOf(host).qi == qiBefore);
+    CHECK(CasterOf(host).readyTick == ready);
 }
 
 } // namespace

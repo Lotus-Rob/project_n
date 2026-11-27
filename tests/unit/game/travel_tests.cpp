@@ -1343,6 +1343,39 @@ TEST_CASE("more journeys than NPCs are refused") {
     const bool fits = game::PlansFit(twice, {}, world.state);
     CHECK_FALSE(fits);
     CHECK_FALSE(world.Loads(twice, *map, paths));
+    // Nobody named at all, so only the count can refuse them.
+    const std::vector<core::VisitPlan> nobody(2);
+    const bool nobodyFits = game::PlansFit(nobody, {}, world.state);
+    CHECK_FALSE(nobodyFits);
+    const std::vector<core::Journey> nobodyWhole(2);
+    const bool wholeFits = game::PlansFit({}, nobodyWhole, world.state);
+    CHECK_FALSE(wholeFits);
+}
+
+TEST_CASE("whole journeys are held to the same fit as plans") {
+    Travellers world(2);
+    const core::StableId first = world.npcs.front();
+    const core::StableId second = world.npcs.back();
+    core::Journey journey;
+    journey.members = { second };
+    const std::vector<core::Journey> whole{ journey };
+    const std::vector<core::VisitPlan> plans{ Travellers::PlanFor(first) };
+    const bool fits = game::PlansFit(plans, whole, world.state);
+    CHECK(fits);
+
+    // A member who is no longer there.
+    core::Journey absent;
+    absent.members = { core::StableId{ 999'999 } };
+    const std::vector<core::Journey> absentWhole{ absent };
+    const bool absentFits = game::PlansFit({}, absentWhole, world.state);
+    CHECK_FALSE(absentFits);
+
+    // A member a plan already has.
+    core::Journey sharing;
+    sharing.members = { first };
+    const std::vector<core::Journey> sharingWhole{ sharing };
+    const bool sharedFits = game::PlansFit(plans, sharingWhole, world.state);
+    CHECK_FALSE(sharedFits);
 }
 
 TEST_CASE("an NPC in two journeys is refused") {

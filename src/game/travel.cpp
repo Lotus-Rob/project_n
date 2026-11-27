@@ -84,6 +84,12 @@ bool JourneySound(const core::Journey& journey, const core::State& state, const 
            std::ranges::adjacent_find(journey.parts, gap) == journey.parts.end();
 }
 
+/// Whether `members`, sorted in place, name nobody twice.
+bool AllDistinct(std::vector<core::StableId>& members) {
+    std::ranges::sort(members);
+    return std::ranges::adjacent_find(members) == members.end();
+}
+
 core::StableId Leader(const core::Journey& journey) {
     return journey.members.front();
 }
@@ -565,8 +571,7 @@ bool PlansFit(std::span<const core::VisitPlan> plans, std::span<const core::Jour
         return IsWorldNpc(state, npc) &&
                state[WORLD].Entities().get<const Npc>(state[WORLD].Find(npc)).action == Action::Travel;
     };
-    std::ranges::sort(members);
-    return std::ranges::all_of(members, travelling) && std::ranges::adjacent_find(members) == members.end();
+    return AllDistinct(members) && std::ranges::all_of(members, travelling);
 }
 
 bool Travel::LoadDelta(
@@ -657,8 +662,7 @@ bool Travel::Adopt(
         for (const core::Journey& journey : journeys) {
             members.insert(members.end(), journey.members.begin(), journey.members.end());
         }
-        std::ranges::sort(members);
-        sound = std::ranges::adjacent_find(members) == members.end(); // nobody in two journeys, or twice in one
+        sound = AllDistinct(members); // nobody in two journeys, or twice in one
     }
     if (sound) {
         // A month's action is Travel exactly while its NPC is away, or the month step would let a member act at home, or
