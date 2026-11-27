@@ -20,6 +20,7 @@
 #include "platform/window.hpp"
 
 #include <array>
+#include <cstddef>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -104,7 +105,9 @@ public:
 
     /// Appends to `lines` the notice of a save or a load for `notice`, drawn at `nowNs` (wall time, whatever the game's
     /// pause does) on a target `width` pixels wide: a `serial` not seen before starts it, and for the layout's
-    /// `noticeSeconds` from then it is one line centred (by `textWidth`) `dateInset` below the top, in HudWarning for a
+    /// `noticeSeconds` from then it is centred (by `textWidth`) on the row under the date line's, `dateInset` plus a
+    /// `lineHeight` down, wrapped at spaces (between characters in Chinese) onto further rows to fit `width` less the
+    /// insets, so no word is cut off and it never meets the date line; in HudWarning for a
     /// failure and HudText (the ink, as the date line's, with neither outline nor shadow) otherwise. A serial seen
     /// before starts nothing; none yet (0) draws nothing. The text lives in the HUD, valid until the next BuildNotice().
     void BuildNotice(
@@ -133,9 +136,29 @@ private:
     std::optional<core::Rect> m_dateArea = std::nullopt;
     std::string m_date; // the date line's text, kept likewise
     std::string m_seconds;
+    // One row of the notice's text: its bytes of m_noticeText and where it starts, centred.
+    struct NoticeRow {
+        std::size_t begin;
+        std::size_t length;
+        f32 left;
+    };
+    // What the rows were laid out for: they change only with these, so a frame measures nothing once they are laid.
+    struct NoticeKey {
+        u64 serial = 0;
+        u32 width = 0;
+        u32 scaleBits = 0; // the text scale's bits: compared exactly, as a change is what matters
+        core::Language language = core::Language::English;
+        [[nodiscard]] bool operator==(const NoticeKey&) const = default;
+    };
+    // Lays m_noticeText out in rows no wider than the target's `width` less the insets, breaking at spaces (and between
+    // Chinese characters), so no word of a reason is cut off.
+    void LayNotice(f32 width, const TextWidth& textWidth);
+
     std::string m_noticeText; // the notice's text, kept likewise
-    u64 m_noticeSerial = 0;   // the last notice's serial: a new one starts the notice
-    u64 m_noticeStartNs = 0;  // when that notice started, on the frame's clock
+    std::vector<NoticeRow> m_noticeRows;
+    std::optional<NoticeKey> m_noticeKey = std::nullopt;
+    u64 m_noticeSerial = 0;  // the last notice's serial: a new one starts the notice
+    u64 m_noticeStartNs = 0; // when that notice started, on the frame's clock
 };
 
 } // namespace app

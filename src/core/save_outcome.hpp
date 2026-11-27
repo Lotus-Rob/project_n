@@ -8,6 +8,7 @@
 #include "core/types.hpp"
 
 #include <string>
+#include <utility>
 
 namespace core {
 
@@ -19,6 +20,10 @@ enum class SaveFailure : u8 {
     Other,      ///< Anything else; the log says what.
 };
 
+/// How many failures SaveFailure names (Other is the last): a table with an entry for each fails to build when one is
+/// appended.
+inline constexpr u8 SAVE_FAILURES = static_cast<u8>(std::to_underlying(SaveFailure::Other) + 1U);
+
 /// Why a load was refused, as the player is told.
 enum class LoadFailure : u8 {
     NoFolder,     ///< There is no folder for saves.
@@ -28,6 +33,10 @@ enum class LoadFailure : u8 {
     OtherWorld,   ///< The save's world doesn't match the world this game builds.
     Malformed,    ///< The save reads but doesn't hold a state the game can apply.
 };
+
+/// How many failures LoadFailure names (Malformed is the last): a table with an entry for each fails to build when one is
+/// appended.
+inline constexpr u8 LOAD_FAILURES = static_cast<u8>(std::to_underlying(LoadFailure::Malformed) + 1U);
 
 /// A refused load: the kind the player is told and the log's full reason.
 struct LoadRefusal {

@@ -493,7 +493,7 @@ TEST_CASE("a notice shows for its seconds of wall time, then goes") {
     const std::vector<gfx::HudLine> first = NoticeAt(hud, SAVED, START);
     REQUIRE(first.size() == 1);
     CHECK(first.front().text == "Saved");
-    CHECK(first.front().topLeft.y == HUD.dateInset);
+    CHECK(first.front().topLeft.y == HUD.dateInset + HUD.lineHeight); // the row under the date line's
     CHECK(NoticeAt(hud, SAVED, BEFORE_END).size() == 1);
     CHECK(NoticeAt(hud, SAVED, AFTER_END).empty());
 }
@@ -508,16 +508,88 @@ TEST_CASE("a notice is centred on the target, whatever its width") {
     CHECK_FALSE(lines.front().alignRight);
 }
 
-TEST_CASE("a notice keeps showing while the game is paused") {
-    // The game's pause holds the render tick; the notice runs on wall time alone.
+TEST_CASE("a notice runs on the wall time it is given alone, never on the game's clock") {
+    // BuildNotice takes no render tick, which is what a pause holds: the notice fades on its wall time whatever the
+    // world does, and the app hands it the wall clock every drawn frame.
     app::Hud hud = English();
     static_cast<void>(NoticeAt(hud, SAVED, 0));
     for (const u64 nowNs : { SECOND_NS, 2 * SECOND_NS, 3 * SECOND_NS }) {
-        const Built built = Build(hud, CASTER, NOW);
-        CHECK(built.lines.size() == FIRST_SLOT_LINE + core::SLOTS);
         CHECK(NoticeAt(hud, SAVED, nowNs).size() == 1);
     }
     CHECK(NoticeAt(hud, SAVED, 5 * SECOND_NS).empty());
+}
+
+// A width of 12 pixels a character, by characters rather than bytes.
+f32 PerCharacter(std::string_view text) {
+    constexpr f32 CHARACTER = 12.0F;
+    constexpr u8 CONTINUATION_MASK = 0xC0;
+    constexpr u8 CONTINUATION = 0x80;
+    const auto characters =
+        std::ranges::count_if(text, [](char byte) { return (static_cast<u8>(byte) & CONTINUATION_MASK) != CONTINUATION; });
+    return CHARACTER * static_cast<f32>(characters);
+}
+
+constexpr u32 NARROW_WINDOW = 400;
+constexpr u32 TINY_WINDOW = 200;
+
+// Every row of `lines` fits the window less the insets, and the rows say `whole` read in order.
+void CheckWrapped(const std::vector<gfx::HudLine>& lines, u32 window, std::string_view whole, bool joinedBySpaces) {
+    std::string said;
+    for (const gfx::HudLine& line : lines) {
+        CHECK(PerCharacter(line.text) <= static_cast<f32>(window) - (2.0F * HUD.dateInset));
+        CHECK(line.topLeft.x >= 0.0F);
+        CHECK(line.topLeft.x + PerCharacter(line.text) <= static_cast<f32>(window));
+        if (!said.empty() && joinedBySpaces) {
+            said += ' ';
+        }
+        said += line.text;
+    }
+    CHECK(said == whole);
+}
+
+TEST_CASE("on a narrow window a notice wraps at spaces, below the date line, and keeps every word") {
+    app::Hud hud = English();
+    std::vector<gfx::HudLine> lines;
+    hud.BuildDate(MARCH_TWELFTH, NARROW_WINDOW, PerCharacter, lines);
+    REQUIRE(hud.DateLineArea().has_value());
+    const core::Rect date = hud.DateLineArea().value_or(core::Rect{});
+    std::vector<gfx::HudLine> notice;
+    hud.BuildNotice(
+        { .serial = 1, .kind = core::NoticeKind::LoadRefused, .loadFailure = core::LoadFailure::OtherVersion },
+        0,
+        NARROW_WINDOW,
+        PerCharacter,
+        notice
+    );
+    REQUIRE(notice.size() > 1);
+    for (const gfx::HudLine& line : notice) {
+        CHECK(line.topLeft.y >= date.max.y);
+    }
+    CHECK(notice.at(1).topLeft.y == notice.at(0).topLeft.y + HUD.lineHeight);
+    CheckWrapped(notice, NARROW_WINDOW, "Couldn't load: the save is from another version of the game", true);
+}
+
+TEST_CASE("a Chinese notice, with no spaces, wraps between characters and keeps them all") {
+    app::Hud chinese(HudStrings(), { .language = core::Language::Chinese }, core::UiColours{});
+    std::vector<gfx::HudLine> notice;
+    chinese.BuildNotice(
+        { .serial = 1, .kind = core::NoticeKind::LoadRefused, .loadFailure = core::LoadFailure::OtherVersion },
+        0,
+        TINY_WINDOW,
+        PerCharacter,
+        notice
+    );
+    REQUIRE(notice.size() > 1);
+    CheckWrapped(notice, TINY_WINDOW, "无法读取：存档来自另一版本的游戏", false);
+}
+
+TEST_CASE("a notice that fits is one row, and a word wider than the window stays whole") {
+    app::Hud hud = English();
+    CHECK(NoticeAt(hud, SAVED, 0).size() == 1); // Narrow: nothing is wide
+    std::vector<gfx::HudLine> lines;
+    hud.BuildNotice({ .serial = 2, .kind = core::NoticeKind::Saved }, 0, 40, PerCharacter, lines);
+    REQUIRE(lines.size() == 1);
+    CHECK(lines.front().text == "Saved"); // 60 px in a 40 px window: no break to make
 }
 
 TEST_CASE("a failure's notice is drawn in the warning colour with its reason filled in") {

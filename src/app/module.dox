@@ -61,7 +61,7 @@
 /// @par Debug keys
 /// F2 switches to the next scene (arena, stress, painted, cells, world; the portals skip the still ones). F3 puts every
 /// tile of the world map in sight (unexplored land stays under cloud) or stops. M lets a month pass at once (the world
-/// clock jumps to the next month's first tick). F5 saves, F9 loads, F6 starts or finishes recording a replay, F10 plays or
+/// clock jumps to the next month's first tick). F5 saves, F9 loads (a notice on the HUD says how each went), F6 starts or finishes recording a replay, F10 plays or
 /// stops it; saves and the replay go to the per-user data folder's `saves/`. F7 hits every fox thousands of times (the
 /// damage numbers' stress). F8 hides and shows the arena's showcase seals.
 ///
