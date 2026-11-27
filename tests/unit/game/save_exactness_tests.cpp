@@ -176,7 +176,7 @@ void WriteSeed(std::string_view name, std::span<const std::byte> bytes) {
 bool FuzzGameLoads(std::span<const std::byte> bytes) {
     game::Host game(test::TestManifest(), game::ARENA_SCENE, test::TravellingSmallData());
     core::Reader reader{ bytes };
-    return game.Load(reader, SAVED_TICK);
+    return game.Load(reader, SAVED_TICK).has_value();
 }
 
 // The arena data of the mid-fight save: Qi full, enough for the swords and the lance, on the small test map, as the save

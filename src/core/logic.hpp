@@ -12,11 +12,13 @@
 #include "core/jobs.hpp"
 #include "core/manifest.hpp"
 #include "core/replay.hpp"
+#include "core/save_outcome.hpp"
 #include "core/saves.hpp"
 #include "core/tick_clock.hpp"
 #include "core/types.hpp"
 
 #include <cstddef>
+#include <expected>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -59,9 +61,10 @@ public:
 
     /// Reads and checks the state Save() wrote, read from `archive` to its end, saved at simulation tick
     /// `simulationTick` (the save's counters, which the logic reads before it), and holds it, changing nothing else:
-    /// Requested() names its scene until EnterScene() makes it current. Returns false, changing nothing and holding
-    /// nothing new, when the bytes are malformed or of another version, or don't fit that tick.
-    [[nodiscard]] virtual bool Load(Reader& archive, u64 simulationTick) = 0;
+    /// Requested() names its scene until EnterScene() makes it current. Refuses, changing nothing, holding nothing new and
+    /// logging nothing, when the bytes are malformed or of another version, or don't fit that tick: the refusal says why,
+    /// and the logic logs it.
+    [[nodiscard]] virtual std::expected<void, LoadRefusal> Load(Reader& archive, u64 simulationTick) = 0;
 
     /// A hash of the whole state as it is, order included: two runs that agree hash alike.
     [[nodiscard]] virtual u64 StateHash() const = 0;
@@ -165,7 +168,8 @@ public:
     /// - Save (frozen): the state is serialised and handed to the save system (before a
     ///   ToggleRecording in the same tick takes effect);
     /// - Load (wins over Save): the save is read and checked, and, when sound, starts a scene change into it (above),
-    ///   which ends none of the old scene's uses; a broken one is refused on its tick, which is frozen;
+    ///   which ends none of the old scene's uses; a broken one is refused on its tick, which is frozen, and the refusal's
+    ///   reason (the save file's or the simulation's) logged once, as a warning;
     /// - ReloadData (frozen, first): the simulation takes the new game data; a recording finishes
     ///   and a replay playing stops, as the timeline's rules changed;
     /// - ToggleRecording, PlayReplay: a replay starts or finishes recording, or starts or stops
@@ -227,7 +231,7 @@ private:
     ActionSet TakeInput();
     void CheckReplay();
     [[nodiscard]] std::vector<std::byte> Serialise(bool withLogicState);
-    [[nodiscard]] bool Restore(std::span<const std::byte> state, bool withLogicState);
+    [[nodiscard]] std::expected<void, LoadRefusal> Restore(std::span<const std::byte> state, bool withLogicState);
     void Save();
     bool Load();
     void ToggleRecording();

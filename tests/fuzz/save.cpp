@@ -51,7 +51,7 @@ public:
     // Loads and enters the first save again.
     void Restart() {
         core::Reader reader{ m_start };
-        if (!m_host.Load(reader, SAVED_AT)) {
+        if (!m_host.Load(reader, SAVED_AT).has_value()) {
             std::abort(); // every input after it would start from another state
         }
         m_host.EnterScene();
@@ -78,7 +78,7 @@ extern "C" i32 LLVMFuzzerTestOneInput(const u8* data, std::size_t size) {
     Game& fuzzGame = TheGame();
     game::Host& host = fuzzGame.Host();
     core::Reader reader{ bytes };
-    if (host.Load(reader, SAVED_AT)) {
+    if (host.Load(reader, SAVED_AT).has_value()) {
         host.EnterScene(); // as the logic does at the swap
         constexpr u64 NEXT = SAVED_AT + 1;
         std::vector<core::Event> events;

@@ -3,7 +3,7 @@
 /// @file
 /// Host saves built by hand for tests, laid out as game::Host::Save writes one, so a test can load a state no run reaches
 /// cheaply (a world clock at a month's end, a refused mix of components). The format and versions must follow
-/// game/host.cpp's, or every load of them is refused for the version alone. The game's world is written as its
+/// game/host.hpp's, or every load of them is refused for the version alone. The game's world is written as its
 /// difference from the world the loading game generates, so each save made for a game with the world map generates
 /// that world once: by default the small test map's (SmallData()), made in a moment; a dev scene's scratch world as its
 /// difference from the world the scene's entry build makes, so each such save builds that once.
@@ -42,7 +42,7 @@
 
 namespace test {
 
-/// The host's save format (game/host.cpp's ARENA_FORMAT).
+/// The host's save format (game::ARENA_FORMAT).
 inline constexpr u32 HOST_FORMAT = 10;
 /// The active domain's version in a host save (5: the NPCs' homes).
 inline constexpr u32 ACTIVE_VERSION = 5;

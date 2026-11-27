@@ -323,21 +323,30 @@ std::vector<std::byte> Logic::Serialise(bool withLogicState) {
     return state;
 }
 
-bool Logic::Restore(std::span<const std::byte> state, bool withLogicState) {
+std::expected<void, LoadRefusal> Logic::Restore(std::span<const std::byte> state, bool withLogicState) {
     Reader archive{ state };
     bool paused = m_paused;
     Calendar calendar = Calendar::None;
     if (withLogicState) {
         archive(paused, calendar);
-        if (calendar > Calendar::Published) {
-            archive.Fail();
+        if (archive.Failed() || calendar > Calendar::Published) {
+            return std::unexpected{ LoadRefusal{ .kind = LoadFailure::Malformed,
+                                                 .message = "its pausing or calendar phase is cut short or malformed" } };
         }
     }
     u32 format = 0;
     TickCounters counters;
     archive(format, counters.wall, counters.simulation, counters.state);
-    if (archive.Failed() || format != SAVE_FORMAT || !m_simulation->Load(archive, counters.simulation)) {
-        return false;
+    if (archive.Failed()) {
+        return std::unexpected{ LoadRefusal{ .kind = LoadFailure::Malformed, .message = "its tick counters are cut short" } };
+    }
+    if (format != SAVE_FORMAT) {
+        return std::unexpected{ LoadRefusal{ .kind = LoadFailure::OtherVersion,
+                                             .message =
+                                                 std::format("its format is version {}, not {}", format, SAVE_FORMAT) } };
+    }
+    if (std::expected<void, LoadRefusal> loaded = m_simulation->Load(archive, counters.simulation); !loaded) {
+        return loaded;
     }
     m_restored = Restored{
         .counters = counters,
@@ -348,7 +357,7 @@ bool Logic::Restore(std::span<const std::byte> state, bool withLogicState) {
     const std::optional<SceneFacts> next = m_simulation->Requested();
     PN_ASSERT(next.has_value(), "a state loaded that names no scene to enter");
     StartChange(next.value_or(m_simulation->Current()));
-    return true;
+    return {};
 }
 
 void Logic::TakeRestored(const Restored& restored) {
@@ -381,11 +390,11 @@ bool Logic::Load() {
     PN_ASSERT(!m_replay->Playing(), "a load during playback: live input is dropped, and replays hold no loads");
     const std::expected<SavedState, LoadRefusal> state = m_saves->Read();
     if (!state) {
-        PN_LOG_ERROR("not loaded: {}", state.error().message);
+        PN_LOG_WARNING("not loaded: {}", state.error().message);
         return false;
     }
-    if (!Restore(state->bytes, false)) {
-        PN_LOG_ERROR("not loaded: {} is malformed or from another version of the game", PathText(m_saves->Slot()));
+    if (const std::expected<void, LoadRefusal> restored = Restore(state->bytes, false); !restored) {
+        PN_LOG_WARNING("not loaded: {}", restored.error().message);
         return false;
     }
     PN_LOG_INFO(
@@ -433,9 +442,9 @@ bool Logic::TogglePlayback() {
         PN_LOG_ERROR("no replay played: {}", start.error().message);
         return false;
     }
-    if (!Restore(*start, true)) {
+    if (const std::expected<void, LoadRefusal> restored = Restore(*start, true); !restored) {
         m_replay->StopPlaying();
-        PN_LOG_ERROR("no replay played: its start state is malformed");
+        PN_LOG_ERROR("no replay played: its start state was refused: {}", restored.error().message);
         return false;
     }
     PN_LOG_INFO("playing the replay at tick {}; timeline {} begins once the scene shown is left", m_counters.wall, m_epoch + 1);
