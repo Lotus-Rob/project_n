@@ -8,6 +8,8 @@
 
 **Tech Stack:** C++23, Zstandard, POSIX `open`/`write`/`fsync`, Win32 `CreateFileW`/`WriteFile`/`FlushFileBuffers`, XMake configvars (`build_info.hpp.in`), doctest.
 
+**Status:** approved by the user 2026-11-27, with the calls below as written.
+
 **Spec:** `docs/superpowers/specs/2026-11-25-review-mediums-design.md`, area **R4. Saves you can trust** (full; plan only), and its row in "Backlog items folded into the areas" (audit 2). Findings, all in `docs/reviews/2026-11-25-full-codebase-review/`: X-DETERMINISM-01 (+ DESIGN-DOCS-04, GD-WORLD-SIM-02), X-RESILIENCE-05 (+ DESIGN-DOCS-05), X-RESILIENCE-06, GAP1-LOGGING-AND-COMMENT-RULE-CONFORMANCE-01, CORE-PERSIST-01, TESTS-GAME-03, TESTS-GAME-04; low: CORE-PERSIST-03, CORE-PERSIST-04, X-DETERMINISM-02, X-UNTRUSTED-INPUT-03, X-UNTRUSTED-INPUT-04. CORE-PERSIST-02 (the same issue as X-DETERMINISM-01) closes with Task 4.
 
 ## History
