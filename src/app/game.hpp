@@ -82,7 +82,7 @@ private:
     core::Jobs* m_jobs;
     core::Saves m_saves;
     core::Saves m_replays;
-    core::Replay m_replay{};
+    core::Replay m_replay;
     game::Host m_host;
     core::Logic m_logic;
     core::TickClock m_clock;

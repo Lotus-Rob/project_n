@@ -176,9 +176,10 @@ struct BurstResult {
 // The logic and the systems it drives, held as a game holds them, before the game's start has been answered; saves go
 // to `slot` and replays to `replaySlot` (none by default).
 struct Unstarted {
-    explicit Unstarted(std::filesystem::path slot = {}, std::filesystem::path replaySlot = {})
+    explicit Unstarted(std::filesystem::path slot = {}, std::filesystem::path replaySlot = {}, core::ReplayLimits limits = {})
       : saves(std::move(slot), jobs)
-      , replays(std::move(replaySlot), jobs) {
+      , replays(std::move(replaySlot), jobs)
+      , replay(core::ThisBuild(), limits) {
     }
 
     // Runs a burst of `ticks` and returns what RunBurst said and published.
@@ -208,7 +209,7 @@ struct Unstarted {
     core::Jobs jobs{ 1 };
     core::Saves saves;
     core::Saves replays;
-    core::Replay replay{};
+    core::Replay replay;
     core::Logic logic{ handover, simulation, jobs, saves, replays, replay, PublishedClock };
     core::SceneReports reports{};
     std::optional<core::SceneId> reported = std::nullopt; // the scene Answer() reported resident last
@@ -216,8 +217,8 @@ struct Unstarted {
 
 // Unstarted's systems once the game's start has run: its scene loaded, entered and running.
 struct Rig : Unstarted {
-    explicit Rig(std::filesystem::path slot = {}, std::filesystem::path replaySlot = {})
-      : Unstarted(std::move(slot), std::move(replaySlot)) {
+    explicit Rig(std::filesystem::path slot = {}, std::filesystem::path replaySlot = {}, core::ReplayLimits limits = {})
+      : Unstarted(std::move(slot), std::move(replaySlot), limits) {
         Answer(Burst(1).snapshot); // loading: its scene is reported resident
         Answer(Burst(1).snapshot); // entering: the way in is reported played
         REQUIRE(Burst(1).stalled);
@@ -1276,6 +1277,22 @@ TEST_CASE("a load while recording finishes the recording and writes it") {
     static_cast<void>(rig.Burst(1));
     CHECK(rig.jobs.WaitForBackground());
     CHECK_FALSE(rig.replay.Recording());
+    CHECK(std::filesystem::exists(replayFile));
+}
+
+TEST_CASE("a recording that reaches the tick limit is finished and written") {
+    constexpr u64 LIMIT = 5;
+    const SaveSlot slot{ "replay_tick_limit" };
+    const std::filesystem::path replayFile = slot.File().parent_path() / "replay.pnr";
+    Rig rig(slot.File(), replayFile, { .ticks = LIMIT });
+    rig.handover.SendInput({ .kind = core::ActionKind::ToggleRecording });
+    static_cast<void>(rig.Burst(1));
+    REQUIRE(rig.replay.Recording());
+    static_cast<void>(rig.Burst(LIMIT - 1));
+    CHECK(rig.replay.Recording());
+    static_cast<void>(rig.Burst(1));
+    CHECK_FALSE(rig.replay.Recording());
+    CHECK(rig.jobs.WaitForBackground());
     CHECK(std::filesystem::exists(replayFile));
 }
 

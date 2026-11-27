@@ -86,15 +86,41 @@ TEST_CASE("a replay from another version of the game is refused") {
     CHECK(started.error().message.find("version") != std::string::npos);
 }
 
+// How many bytes a replay's header takes: the format and the three build strings, each a length byte and its letters.
+std::size_t HeaderSize(std::span<const std::byte> replay) {
+    std::size_t size = sizeof(u32);
+    for (u8 part = 0; part < 3; ++part) {
+        size += sizeof(u8) + std::to_integer<std::size_t>(replay[size]);
+    }
+    return size;
+}
+
 // Where the first tick's first action's kind byte is in `replay`, one that Start() began: after the format, the
-// version (a length byte and its letters), the data hash (u64), the start state's size (u64) and bytes, the tick
-// count (u64) and the tick's action count (u8).
+// version, commit and build (each a length byte and its letters), the data hash (u64), the start state's size (u64) and bytes,
+// the tick count (u64) and the tick's action count (u8).
 std::size_t FirstKindAt(const std::vector<std::byte>& replay) {
-    core::Reader reader{ replay };
-    u32 format = 0;
-    u8 versionLength = 0;
-    reader(format, versionLength);
-    return sizeof(u32) + sizeof(u8) + versionLength + sizeof(u64) + sizeof(u64) + Start().size() + sizeof(u64) + sizeof(u8);
+    return HeaderSize(replay) + sizeof(u64) + sizeof(u64) + Start().size() + sizeof(u64) + sizeof(u8);
+}
+
+TEST_CASE("a replay recorded by another commit is refused, naming the commit") {
+    const core::BuildId here = core::ThisBuild();
+    core::Replay recording{ core::BuildId{ .version = here.version, .commit = "aaaaaaaaaaaa", .build = here.build } };
+    recording.StartRecording(Start());
+    core::Replay player;
+    const auto started = player.StartPlaying(recording.FinishRecording());
+    REQUIRE_FALSE(started.has_value());
+    CHECK(started.error().message == std::format("recorded by commit aaaaaaaaaaaa, and this game is {}", here.commit));
+    CHECK_FALSE(player.Playing());
+}
+
+TEST_CASE("a replay recorded by another build string is refused, naming the build") {
+    const core::BuildId here = core::ThisBuild();
+    core::Replay recording{ core::BuildId{ .version = here.version, .commit = here.commit, .build = "other-arch gcc debug" } };
+    recording.StartRecording(Start());
+    core::Replay player;
+    const auto started = player.StartPlaying(recording.FinishRecording());
+    REQUIRE_FALSE(started.has_value());
+    CHECK(started.error().message == std::format("recorded by build other-arch gcc debug, and this game is {}", here.build));
 }
 
 TEST_CASE("a replay naming an action that doesn't exist is refused") {
@@ -165,13 +191,7 @@ TEST_CASE("a replay writes held input only on the ticks it changes") {
 // Recorded() with its first action's kind changed to `kind`.
 std::vector<std::byte> RecordedWithFirstKind(core::ActionKind kind) {
     std::vector<std::byte> replay = Recorded();
-    core::Reader reader{ replay };
-    u32 format = 0;
-    u8 versionLength = 0;
-    reader(format, versionLength);
-    // The header, the data hash, the start state's size and bytes, the tick count, the first tick's action count.
-    const std::size_t firstKindAt =
-        sizeof(u32) + sizeof(u8) + versionLength + (2 * sizeof(u64)) + Start().size() + sizeof(u64) + sizeof(u8);
+    const std::size_t firstKindAt = FirstKindAt(replay);
     REQUIRE(replay.at(firstKindAt) == std::byte{ std::to_underlying(core::ActionKind::Pause) });
     replay.at(firstKindAt) = std::byte{ std::to_underlying(kind) };
     return replay;
@@ -215,9 +235,8 @@ struct Layout {
 Layout Locate(std::span<const std::byte> replay) {
     constexpr std::size_t TICK_BYTES = 9; // Recorded()'s ticks: 1 + 1 action + 1, 1 + 0 + 1, 1 + 2 + 1
     constexpr std::size_t HASH_BYTES = 2 * sizeof(u64);
-    const auto versionLength = std::to_integer<std::size_t>(replay[sizeof(u32)]);
     Layout layout;
-    layout.startSize = sizeof(u32) + sizeof(u8) + versionLength + sizeof(u64); // after the data hash
+    layout.startSize = HeaderSize(replay) + sizeof(u64); // after the data hash
     layout.tickCount = layout.startSize + sizeof(u64) + Start().size();
     layout.hashCount = layout.tickCount + sizeof(u64) + TICK_BYTES;
     layout.secondHashTick = layout.hashCount + sizeof(u64) + HASH_BYTES;
@@ -252,6 +271,59 @@ TEST_CASE("a replay claiming more ticks than it holds is refused") {
     CHECK(refused);
 }
 
+TEST_CASE("a replay claiming more ticks than its bytes hold is refused before reading them") {
+    constexpr u64 TICKS = 1'000'000'000;
+    std::vector<std::byte> replay = Recorded();
+    Put(replay, Locate(replay).tickCount, TICKS);
+    // Padded so that the bytes after the count are far fewer than the ticks claimed, but not zero.
+    replay.resize(replay.size() + 4096);
+    const bool refused = Refused(std::move(replay));
+    CHECK(refused);
+}
+
+TEST_CASE("a replay with more actions than the limit is refused") {
+    constexpr std::size_t PER_TICK = 255;
+    const std::size_t ticks = (core::MAX_REPLAY_ACTIONS / PER_TICK) + 1; // one tick past the limit's last whole tick
+    std::vector<std::byte> replay;
+    core::Writer writer{ replay };
+    {
+        // The header of a recording of nothing, up to where its tick count is.
+        core::Replay empty;
+        empty.StartRecording(Start());
+        const std::vector<std::byte> bare = empty.FinishRecording();
+        replay.assign(bare.begin(), bare.begin() + static_cast<std::ptrdiff_t>(Locate(bare).tickCount));
+    }
+    writer(u64{ ticks });
+    for (std::size_t tick = 0; tick < ticks; ++tick) {
+        writer(static_cast<u8>(PER_TICK));
+        for (std::size_t action = 0; action < PER_TICK; ++action) {
+            writer(core::ActionKind::Pause);
+        }
+        writer(u8{ 0 }); // the held input is unchanged
+    }
+    writer(u64{ 0 });
+    REQUIRE(ticks * PER_TICK > core::MAX_REPLAY_ACTIONS);
+    const bool refused = Refused(std::move(replay));
+    CHECK(refused);
+}
+
+TEST_CASE("a recording is full at its tick limit, or when a tick could pass its action limit") {
+    core::Replay byTicks{ core::ThisBuild(), { .ticks = 2 } };
+    byTicks.StartRecording(Start());
+    byTicks.Record({});
+    CHECK_FALSE(byTicks.Full());
+    byTicks.Record({});
+    CHECK(byTicks.Full());
+    CHECK(byTicks.FullBy() == "tick");
+    core::Replay byActions{ core::ThisBuild(), { .actions = 400 } };
+    byActions.StartRecording(Start());
+    const std::vector<core::Action> many(100, core::Action{ .kind = core::ActionKind::Pause });
+    byActions.Record({ .actions = many });
+    CHECK_FALSE(byActions.Full());
+    byActions.Record({ .actions = many });
+    CHECK(byActions.FullBy() == "action");
+}
+
 TEST_CASE("a replay claiming more hashes than it holds is refused") {
     std::vector<std::byte> replay = Recorded();
     Put(replay, Locate(replay).hashCount, HUGE_COUNT);
@@ -276,10 +348,8 @@ TEST_CASE("a replay with bytes after its hashes is refused") {
 
 TEST_CASE("a replay holding held input out of range is refused") {
     std::vector<std::byte> replay = RecordedHeld();
-    const auto versionLength = std::to_integer<std::size_t>(replay[sizeof(u32)]);
     // After the data hash and the start state, the first tick: no actions, the change flag, then x.
-    const std::size_t firstX =
-        sizeof(u32) + sizeof(u8) + versionLength + (2 * sizeof(u64)) + Start().size() + sizeof(u64) + sizeof(u8) + sizeof(u8);
+    const std::size_t firstX = FirstKindAt(replay) + sizeof(u8);
     const auto raw = std::bit_cast<std::array<std::byte, sizeof(f32)>>(std::numeric_limits<f32>::quiet_NaN());
     f32 recordedX = 0.0F;
     core::Reader reader{ std::span{ replay }.subspan(firstX) };

@@ -15,6 +15,8 @@
 #include <cstddef>
 #include <expected>
 #include <span>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -22,6 +24,28 @@ namespace core {
 
 /// A hash of the state is recorded and checked on every wall tick divisible by this: once a second.
 inline constexpr u64 REPLAY_HASH_TICKS = 60;
+
+/// The longest recording: eight hours of wall ticks.
+inline constexpr u64 MAX_REPLAY_TICKS = 8ULL * 60 * 60 * TICKS_PER_SECOND;
+
+/// The most actions a recording holds, and a replay may claim.
+inline constexpr u64 MAX_REPLAY_ACTIONS = MAX_REPLAY_TICKS;
+
+/// The build a replay was recorded by: it plays only under the same one, since another may simulate differently.
+struct BuildId {
+    std::string version; ///< The game's version (xmake.lua's set_version).
+    std::string commit;  ///< The commit it was built at, "-dirty" after local changes.
+    std::string build;   ///< Platform, architecture, toolchain and mode.
+};
+
+/// The build this code is.
+[[nodiscard]] BuildId ThisBuild();
+
+/// How long a recording may grow; the defaults are the format's limits, smaller ones are for tests.
+struct ReplayLimits {
+    u64 ticks = MAX_REPLAY_TICKS;     ///< Wall ticks a recording holds.
+    u64 actions = MAX_REPLAY_ACTIONS; ///< Actions a recording holds.
+};
 
 /// What a hash check during playback found.
 enum class HashCheck : u8 {
@@ -33,6 +57,12 @@ enum class HashCheck : u8 {
 /// One replay, being recorded, being played, or neither.
 class Replay {
 public:
+    /// A replay that stamps recordings with `build` and counts a recording full at `limits`.
+    explicit Replay(BuildId build = ThisBuild(), ReplayLimits limits = {})
+      : m_build(std::move(build))
+      , m_limits(limits) {
+    }
+
     /// Whether a recording is under way.
     [[nodiscard]] bool Recording() const {
         return m_mode == Mode::Recording;
@@ -55,16 +85,26 @@ public:
     /// SceneResident, SceneLeft or SceneEntered, which are the main thread's and no tick's.
     void Record(const TickInput& input);
 
+    /// Whether the recording can take no more ticks: it holds its limit of ticks, or too few actions are left
+    /// for a tick of the most there are. Its owner then finishes it, since a replay past the limits is refused.
+    [[nodiscard]] bool Full() const {
+        return !FullBy().empty();
+    }
+
+    /// What made Full() true, "tick" or "action", or nothing while it isn't.
+    [[nodiscard]] std::string_view FullBy() const;
+
     /// Records `hash`, the state's hash after wall tick `wallTick`, which must be after the last one recorded.
     void RecordHash(u64 wallTick, u64 hash);
 
-    /// Ends the recording and returns it as bytes for the replay file, stamped with the game's version.
+    /// Ends the recording and returns it as bytes for the replay file, stamped with the game's build.
     [[nodiscard]] std::vector<std::byte> FinishRecording();
 
     /// Starts playing `replay` (bytes FinishRecording() made) and returns its start state, valid
     /// until playback stops. Fails, changing nothing, on bytes that are malformed (an action that is
     /// never recorded, or held input out of range, included), of another format, from another
-    /// version of the game, or recorded under game data that doesn't hash to `dataHash`.
+    /// build of the game (each of version, commit and build named that differs), claiming more ticks than its
+    /// bytes hold or more ticks or actions than the limits, or recorded under game data that doesn't hash to `dataHash`.
     [[nodiscard]] std::expected<std::span<const std::byte>, Error> StartPlaying(
         std::vector<std::byte> replay,
         u64 dataHash = 0
@@ -103,6 +143,8 @@ private:
         Playing,
     };
 
+    BuildId m_build;
+    ReplayLimits m_limits;
     Mode m_mode = Mode::Off;
     std::vector<std::byte> m_bytes;            // playing: the whole replay; recording: the start state
     std::vector<Action> m_actions;             // every tick's actions, one after another
