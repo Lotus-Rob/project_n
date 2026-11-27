@@ -120,10 +120,12 @@ void Hud::SetColours(const core::UiColours& colours) {
 
 void Hud::SetEffects(const core::Effects& effects) {
     m_layout = effects.hud;
+    m_noticeKey.reset(); // the notice's rows depend on the layout
 }
 
 void Hud::SetTextOptions(const gfx::TextOptions& text) {
     m_text = text;
+    m_noticeKey.reset(); // the notice's rows depend on the text options
 }
 
 void Hud::Play(const core::Event& event, f64 renderTick) {
@@ -277,19 +279,6 @@ void Hud::BuildNotice(
         return;
     }
     const bool failure = notice.kind == core::NoticeKind::SaveFailed || notice.kind == core::NoticeKind::LoadRefused;
-    if (notice.kind == core::NoticeKind::SaveFailed) {
-        const core::StringId reason = SAVE_REASONS.at(std::to_underlying(notice.saveFailure));
-        core::FillReason(m_noticeText, Text(core::StringId::NoticeSaveFailed), Text(reason));
-    }
-    else if (notice.kind == core::NoticeKind::LoadRefused) {
-        const core::StringId reason = LOAD_REASONS.at(std::to_underlying(notice.loadFailure));
-        core::FillReason(m_noticeText, Text(core::StringId::NoticeLoadFailed), Text(reason));
-    }
-    else {
-        m_noticeText = Text(
-            notice.kind == core::NoticeKind::LoadedBackup ? core::StringId::NoticeLoadedBackup : core::StringId::NoticeSaved
-        );
-    }
     // Over the ground, as the date line is: the ink when the text has neither outline nor shadow. A failure's colour is
     // extra: its words carry the meaning.
     const u32 text = m_colours.Of(core::UiColour::HudText);
@@ -299,6 +288,19 @@ void Hud::BuildNotice(
         .serial = notice.serial, .width = width, .scaleBits = std::bit_cast<u32>(m_text.scale), .language = m_text.language
     };
     if (m_noticeKey != key) {
+        if (notice.kind == core::NoticeKind::SaveFailed) {
+            const core::StringId reason = SAVE_REASONS.at(std::to_underlying(notice.saveFailure));
+            core::FillReason(m_noticeText, Text(core::StringId::NoticeSaveFailed), Text(reason));
+        }
+        else if (notice.kind == core::NoticeKind::LoadRefused) {
+            const core::StringId reason = LOAD_REASONS.at(std::to_underlying(notice.loadFailure));
+            core::FillReason(m_noticeText, Text(core::StringId::NoticeLoadFailed), Text(reason));
+        }
+        else {
+            m_noticeText = Text(
+                notice.kind == core::NoticeKind::LoadedBackup ? core::StringId::NoticeLoadedBackup : core::StringId::NoticeSaved
+            );
+        }
         LayNotice(static_cast<f32>(width), textWidth);
         m_noticeKey = key;
     }
