@@ -47,6 +47,16 @@ TEST_CASE("the last string a table holds gets the last id") {
     CHECK(strings.text.size() == core::MOST_STRINGS);
 }
 
+TEST_CASE("a reason fills as it is, and leaves other braces") {
+    std::string into = "something longer than the result";
+    core::FillReason(into, "Couldn't save: {reason}", "the disk is full");
+    CHECK(into == "Couldn't save: the disk is full");
+    core::FillReason(into, "无法读取：{reason}", "{value} {");
+    CHECK(into == "无法读取：{value} {");
+    core::FillReason(into, "{value} {max} {", "x");
+    CHECK(into == "{value} {max} {");
+}
+
 TEST_CASE("a date fills its month and day, and leaves other braces") {
     constexpr u64 MARCH = 3;
     constexpr u32 TWELFTH = 12;

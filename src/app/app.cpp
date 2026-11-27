@@ -948,6 +948,14 @@ std::expected<void, Failure> App::Present(const platform::WindowState& state) {
                 [this](std::string_view text) { return m_renderer.HudLineWidth(text); },
                 m_hudLines
             );
+            // On wall time, paused or not: the notice is the player's, not the world's.
+            m_hud.BuildNotice(
+                drawn.notice,
+                platform::NowNs(),
+                static_cast<u32>(std::max(state.width, 0)),
+                [this](std::string_view text) { return m_renderer.HudLineWidth(text); },
+                m_hudLines
+            );
             // Labels and the fog on the frame clock, which runs while the game is paused; numbers on the render clock, which
             // holds.
             const f64 frameSeconds = m_frameClock.Advance(platform::NowNs());

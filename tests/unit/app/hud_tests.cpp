@@ -60,6 +60,13 @@ std::shared_ptr<const core::Strings> HudStrings() {
     set(core::StringId::FlyingSwords, "Flying Swords", "飞剑");
     set(core::StringId::DateLine, "Month {month}, day {day}", "{month}月{day}日");
     set(core::StringId::DatePaused, "Paused", "暂停");
+    set(core::StringId::NoticeSaved, "Saved", "已保存");
+    set(core::StringId::NoticeSaveFailed, "Couldn't save: {reason}", "无法保存：{reason}");
+    set(core::StringId::NoticeLoadFailed, "Couldn't load: {reason}", "无法读取：{reason}");
+    set(core::StringId::NoticeLoadedBackup, "Loaded the backup save", "已读取备份存档");
+    set(core::StringId::ReasonDiskFull, "the disk is full", "磁盘已满");
+    set(core::StringId::ReasonNoSave, "there is no save", "没有存档");
+    set(core::StringId::ReasonOtherVersion, "the save is from another version of the game", "存档来自另一版本的游戏");
     return strings;
 }
 
@@ -466,6 +473,106 @@ TEST_CASE("the date line's area widens to a text wider than its least box") {
     CHECK(area.max.x - area.min.x == WIDE_TEXT);
     CHECK(area.max.x == static_cast<f32>(WIDTH) - HUD.dateInset); // still ending where the text ends
     CHECK(measured == std::vector<std::string>{ "Month 3, day 12  Paused" });
+}
+
+constexpr u64 SECOND_NS = 1'000'000'000;
+constexpr core::Notice SAVED{ .serial = 1, .kind = core::NoticeKind::Saved };
+
+// The lines the notice shows at wall time `nowNs`.
+std::vector<gfx::HudLine> NoticeAt(app::Hud& hud, const core::Notice& notice, u64 nowNs) {
+    std::vector<gfx::HudLine> lines;
+    hud.BuildNotice(notice, nowNs, WIDTH, Narrow, lines);
+    return lines;
+}
+
+TEST_CASE("a notice shows for its seconds of wall time, then goes") {
+    constexpr u64 START = 50 * SECOND_NS;
+    constexpr u64 BEFORE_END = START + (39 * SECOND_NS / 10);
+    constexpr u64 AFTER_END = START + (41 * SECOND_NS / 10);
+    app::Hud hud = English();
+    const std::vector<gfx::HudLine> first = NoticeAt(hud, SAVED, START);
+    REQUIRE(first.size() == 1);
+    CHECK(first.front().text == "Saved");
+    CHECK(first.front().topLeft.y == HUD.dateInset);
+    CHECK(NoticeAt(hud, SAVED, BEFORE_END).size() == 1);
+    CHECK(NoticeAt(hud, SAVED, AFTER_END).empty());
+}
+
+TEST_CASE("a notice is centred on the target, whatever its width") {
+    constexpr f32 TEXT_WIDTH = 200.0F;
+    app::Hud hud = English();
+    std::vector<gfx::HudLine> lines;
+    hud.BuildNotice(SAVED, 0, WIDTH, [](std::string_view /*text*/) { return TEXT_WIDTH; }, lines);
+    REQUIRE(lines.size() == 1);
+    CHECK(lines.front().topLeft.x == (static_cast<f32>(WIDTH) - TEXT_WIDTH) / 2.0F);
+    CHECK_FALSE(lines.front().alignRight);
+}
+
+TEST_CASE("a notice keeps showing while the game is paused") {
+    // The game's pause holds the render tick; the notice runs on wall time alone.
+    app::Hud hud = English();
+    static_cast<void>(NoticeAt(hud, SAVED, 0));
+    for (const u64 nowNs : { SECOND_NS, 2 * SECOND_NS, 3 * SECOND_NS }) {
+        const Built built = Build(hud, CASTER, NOW);
+        CHECK(built.lines.size() == FIRST_SLOT_LINE + core::SLOTS);
+        CHECK(NoticeAt(hud, SAVED, nowNs).size() == 1);
+    }
+    CHECK(NoticeAt(hud, SAVED, 5 * SECOND_NS).empty());
+}
+
+TEST_CASE("a failure's notice is drawn in the warning colour with its reason filled in") {
+    constexpr u32 FIRST = 0xFF00'0001U;
+    const core::UiColours colours = HudColours(FIRST);
+    app::Hud hud = English(colours);
+    const std::vector<gfx::HudLine> save =
+        NoticeAt(hud, { .serial = 1, .kind = core::NoticeKind::SaveFailed, .saveFailure = core::SaveFailure::DiskFull }, 0);
+    REQUIRE(save.size() == 1);
+    CHECK(save.front().text == "Couldn't save: the disk is full");
+    CHECK(save.front().colour == colours.Of(core::UiColour::HudWarning));
+    const std::vector<gfx::HudLine> load = NoticeAt(
+        hud, { .serial = 2, .kind = core::NoticeKind::LoadRefused, .loadFailure = core::LoadFailure::NoSave }, SECOND_NS
+    );
+    REQUIRE(load.size() == 1);
+    CHECK(load.front().text == "Couldn't load: there is no save");
+    CHECK(load.front().colour == colours.Of(core::UiColour::HudWarning));
+    const std::vector<gfx::HudLine> saved = NoticeAt(hud, { .serial = 3, .kind = core::NoticeKind::Saved }, 2 * SECOND_NS);
+    REQUIRE(saved.size() == 1);
+    CHECK(saved.front().colour == colours.Of(core::UiColour::HudText));
+}
+
+TEST_CASE("a notice reads in the HUD's language") {
+    app::Hud chinese(HudStrings(), { .language = core::Language::Chinese }, core::UiColours{});
+    const std::vector<gfx::HudLine> lines = NoticeAt(
+        chinese, { .serial = 1, .kind = core::NoticeKind::LoadRefused, .loadFailure = core::LoadFailure::OtherVersion }, 0
+    );
+    REQUIRE(lines.size() == 1);
+    CHECK(lines.front().text == "无法读取：存档来自另一版本的游戏");
+}
+
+TEST_CASE("the same notice again starts nothing, and a new serial restarts the time") {
+    constexpr u64 LATER = 10 * SECOND_NS;
+    app::Hud hud = English();
+    static_cast<void>(NoticeAt(hud, SAVED, 0));
+    CHECK(NoticeAt(hud, SAVED, LATER).empty());
+    CHECK(NoticeAt(hud, { .serial = 2, .kind = core::NoticeKind::Saved }, LATER).size() == 1);
+    CHECK(NoticeAt(hud, { .serial = 2, .kind = core::NoticeKind::Saved }, LATER + (3 * SECOND_NS)).size() == 1);
+    CHECK(NoticeAt(hud, { .serial = 2, .kind = core::NoticeKind::Saved }, LATER + (5 * SECOND_NS)).empty());
+}
+
+TEST_CASE("no notice yet draws nothing") {
+    app::Hud hud = English();
+    CHECK(NoticeAt(hud, {}, 0).empty());
+}
+
+TEST_CASE("a notice stays as long as the layout says") {
+    constexpr f64 LONG_NOTICE = 10.0;
+    app::Hud hud = English();
+    core::Effects tuned;
+    tuned.hud.noticeSeconds = LONG_NOTICE;
+    hud.SetEffects(tuned);
+    static_cast<void>(NoticeAt(hud, SAVED, 0));
+    CHECK(NoticeAt(hud, SAVED, 9 * SECOND_NS).size() == 1);
+    CHECK(NoticeAt(hud, SAVED, 11 * SECOND_NS).empty());
 }
 
 // A date line's box and points around its edges.

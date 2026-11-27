@@ -10,6 +10,7 @@ constexpr std::string_view VALUE_PLACEHOLDER = "{value}";
 constexpr std::string_view MOST_PLACEHOLDER = "{max}";
 constexpr std::string_view MONTH_PLACEHOLDER = "{month}";
 constexpr std::string_view DAY_PLACEHOLDER = "{day}";
+constexpr std::string_view REASON_PLACEHOLDER = "{reason}";
 
 /// Writes `text` into `into` with `first` as plain decimal in place of each `firstName` and `second` in place of each
 /// `secondName`; a brace that starts neither stays.
@@ -49,6 +50,11 @@ void Fill(
 
 void FillValue(std::string& into, std::string_view text, i64 value, i64 most) {
     Fill(into, text, VALUE_PLACEHOLDER, value, MOST_PLACEHOLDER, most);
+}
+
+void FillReason(std::string& into, std::string_view text, std::string_view reason) {
+    // One placeholder: Fill's second slot repeats the first, which always matches before it.
+    Fill(into, text, REASON_PLACEHOLDER, reason, REASON_PLACEHOLDER, reason);
 }
 
 void FillDate(std::string& into, std::string_view text, u64 month, u32 day) {

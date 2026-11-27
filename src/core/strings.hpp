@@ -75,9 +75,22 @@ enum class StringId : u16 {     // NOLINT(performance-enum-size): data strings n
     PortalLabel,                ///< The label over a portal.
     DateLine,                   ///< The HUD's date on the world map: `{month}` and `{day}` are filled in (FillDate()).
     DatePaused,                 ///< The mark after the date while the world is paused.
+    NoticeSaved,                ///< The notice after a save was written.
+    NoticeSaveFailed,           ///< The notice after a save failed: `{reason}` is filled in (FillReason()).
+    NoticeLoadFailed,           ///< The notice after a load was refused: `{reason}` is filled in.
+    NoticeLoadedBackup,         ///< The notice after a load read the backup save.
+    ReasonNoFolder,             ///< A failed save's or load's reason: there is no folder for saves.
+    ReasonDiskFull,             ///< A failed save's reason: the disk is full.
+    ReasonNotAllowed,           ///< A failed save's reason: the save folder can't be written.
+    ReasonSaveOther,            ///< A failed save's reason: any other.
+    ReasonNoSave,               ///< A refused load's reason: there is no save.
+    ReasonDamaged,              ///< A refused load's reason: the save is damaged.
+    ReasonOtherVersion,         ///< A refused load's reason: the save is from another version of the game.
+    ReasonOtherWorld,           ///< A refused load's reason: the save's world doesn't match this game's.
+    ReasonMalformed,            ///< A refused load's reason: the save is malformed.
 };
 /// How many strings StringId names.
-inline constexpr std::size_t STRINGS = 50;
+inline constexpr std::size_t STRINGS = 63;
 /// The most strings a table holds, named and data together: StringId is 16 bits.
 inline constexpr std::size_t MOST_STRINGS = 0xFFFF;
 /// Each StringId's name in strings.yaml, in StringId's order.
@@ -130,7 +143,20 @@ inline constexpr std::array<std::string_view, STRINGS> STRING_NAMES{ { "cultivat
                                                                        "flying_swords",
                                                                        "portal_label",
                                                                        "date_line",
-                                                                       "date_paused" } };
+                                                                       "date_paused",
+                                                                       "notice_saved",
+                                                                       "notice_save_failed",
+                                                                       "notice_load_failed",
+                                                                       "notice_loaded_backup",
+                                                                       "reason_no_folder",
+                                                                       "reason_disk_full",
+                                                                       "reason_not_allowed",
+                                                                       "reason_save_other",
+                                                                       "reason_no_save",
+                                                                       "reason_damaged",
+                                                                       "reason_other_version",
+                                                                       "reason_other_world",
+                                                                       "reason_malformed" } };
 
 /// A language the strings come in.
 enum class Language : u8 {
@@ -194,6 +220,10 @@ private:
 /// Writes `text` into `into` (replacing what it held, keeping its capacity) with `value` in place of each `{value}` and
 /// `most` in place of each `{max}`, both as plain decimal numbers: the HUD's strings (StringId::Health, Qi, Cooldown).
 void FillValue(std::string& into, std::string_view text, i64 value, i64 most);
+
+/// Writes `text` into `into` (replacing what it held, keeping its capacity) with `reason` in place of each `{reason}`, as it
+/// is: the notice strings of a failed save or load (StringId::NoticeSaveFailed, NoticeLoadFailed).
+void FillReason(std::string& into, std::string_view text, std::string_view reason);
 
 /// Writes `text` into `into` (replacing what it held, keeping its capacity) with `month` in place of each `{month}` and
 /// `day` in place of each `{day}`, as plain decimal numbers: the date line's string (StringId::DateLine).

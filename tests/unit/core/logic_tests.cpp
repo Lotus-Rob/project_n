@@ -822,6 +822,80 @@ TEST_CASE("a refused load read from the backup names the backup") {
     ));
 }
 
+TEST_CASE("a finished save puts a Saved notice in the next snapshot") {
+    const SaveSlot slot{ "notice_saved" };
+    Rig rig(slot.File());
+    CHECK(rig.Burst(1).snapshot.notice.kind == core::NoticeKind::None);
+    rig.handover.SendInput({ .kind = core::ActionKind::Save });
+    static_cast<void>(rig.Burst(1));
+    REQUIRE(rig.jobs.WaitForBackground());
+    const core::Notice notice = rig.Burst(1).snapshot.notice;
+    CHECK(notice.kind == core::NoticeKind::Saved);
+    CHECK(notice.serial == 1);
+}
+
+TEST_CASE("a failed save's notice says why") {
+    Rig rig;
+    rig.handover.SendInput({ .kind = core::ActionKind::Save });
+    const core::Notice notice = rig.Burst(1).snapshot.notice;
+    CHECK(notice.kind == core::NoticeKind::SaveFailed);
+    CHECK(notice.saveFailure == core::SaveFailure::NoFolder);
+    CHECK(notice.serial == 1);
+}
+
+TEST_CASE("a refused load's notice says why") {
+    const SaveSlot slot{ "notice_no_save" };
+    Rig rig(slot.File());
+    rig.handover.SendInput({ .kind = core::ActionKind::Load });
+    const core::Notice notice = rig.Burst(1).snapshot.notice;
+    CHECK(notice.kind == core::NoticeKind::LoadRefused);
+    CHECK(notice.loadFailure == core::LoadFailure::NoSave);
+}
+
+TEST_CASE("a load the simulation refuses says its kind in the notice") {
+    const SaveSlot slot{ "notice_refused" };
+    Rig rig(slot.File());
+    rig.handover.SendInput({ .kind = core::ActionKind::Save });
+    static_cast<void>(rig.Burst(1));
+    REQUIRE(rig.jobs.WaitForBackground());
+    rig.simulation.rejectLoads = true;
+    rig.simulation.refusal = { .kind = core::LoadFailure::OtherWorld, .message = "another world" };
+    rig.handover.SendInput({ .kind = core::ActionKind::Load });
+    const core::Notice notice = rig.Burst(1).snapshot.notice;
+    CHECK(notice.kind == core::NoticeKind::LoadRefused);
+    CHECK(notice.loadFailure == core::LoadFailure::OtherWorld);
+}
+
+TEST_CASE("a load from the backup says so") {
+    const SaveSlot slot{ "notice_backup" };
+    Rig rig(slot.File());
+    for (u32 save = 0; save < 2; ++save) { // the second keeps the first as the backup
+        rig.handover.SendInput({ .kind = core::ActionKind::Save });
+        static_cast<void>(rig.Burst(1));
+        REQUIRE(rig.jobs.WaitForBackground());
+    }
+    REQUIRE(std::filesystem::remove(slot.File()));
+    rig.handover.SendInput({ .kind = core::ActionKind::Load });
+    CHECK(rig.Burst(1).snapshot.notice.kind == core::NoticeKind::LoadedBackup);
+}
+
+TEST_CASE("each new notice has a new serial, and a snapshot without one repeats the last") {
+    const SaveSlot slot{ "notice_serial" };
+    Rig rig(slot.File());
+    u64 last = 0;
+    for (u32 round = 0; round < 3; ++round) {
+        rig.handover.SendInput({ .kind = core::ActionKind::Save });
+        static_cast<void>(rig.Burst(1));
+        REQUIRE(rig.jobs.WaitForBackground());
+        const core::Notice notice = rig.Burst(1).snapshot.notice;
+        CHECK(notice.serial == last + 1);
+        last = notice.serial;
+        const core::Notice again = rig.Burst(1).snapshot.notice;
+        CHECK(again.serial == last);
+        CHECK(again.kind == core::NoticeKind::Saved);
+    }
+}
+
 TEST_CASE("with no save slot, Save and Load are refused") {
     Rig rig;
     rig.handover.SendInput({ .kind = core::ActionKind::Save });

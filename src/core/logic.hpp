@@ -234,6 +234,8 @@ private:
     [[nodiscard]] std::expected<void, LoadRefusal> Restore(std::span<const std::byte> state, bool withLogicState);
     void Save();
     bool Load();
+    void TakeSaveOutcome();
+    void Announce(const Notice& notice);
     void ToggleRecording();
     void FinishRecording();
     bool TogglePlayback();
@@ -250,6 +252,7 @@ private:
     SceneChange m_change; // the scene change under way, or the last one, now running: never hashed or saved
     TickCounters m_counters{};
     u64 m_epoch = 0;
+    Notice m_notice{};           // the latest save or load outcome, published with every snapshot: never hashed or saved
     bool m_paused = false;       // the simulation's pausing: live input's, or the replay's while one plays
     bool m_windowPaused = false; // the last Pause or Resume live input sent, also while a replay plays
     bool m_advanced = false;     // whether the simulation ran in the last tick

@@ -158,6 +158,47 @@ date_paused:
   en: Paused
   zh: 暂停
 
+# The notice of a save or a load (app/hud.hpp). {reason} is filled in with a reason string.
+notice_saved:
+  en: "Saved"
+  zh: "已保存"
+notice_save_failed:
+  en: "Couldn't save: {reason}"
+  zh: "无法保存：{reason}"
+notice_load_failed:
+  en: "Couldn't load: {reason}"
+  zh: "无法读取：{reason}"
+notice_loaded_backup:
+  en: "Loaded the backup save: the save was missing or damaged"
+  zh: "已读取备份存档：存档缺失或已损坏"
+reason_no_folder:
+  en: "there is no folder for saves"
+  zh: "找不到存档文件夹"
+reason_disk_full:
+  en: "the disk is full"
+  zh: "磁盘已满"
+reason_not_allowed:
+  en: "the save folder can't be written"
+  zh: "存档文件夹无法写入"
+reason_save_other:
+  en: "the save couldn't be written (see the log)"
+  zh: "存档写入失败（详见日志）"
+reason_no_save:
+  en: "there is no save"
+  zh: "没有存档"
+reason_damaged:
+  en: "the save is damaged"
+  zh: "存档已损坏"
+reason_other_version:
+  en: "the save is from another version of the game"
+  zh: "存档来自另一版本的游戏"
+reason_other_world:
+  en: "the save's world doesn't match this game's"
+  zh: "存档的世界与本游戏不符"
+reason_malformed:
+  en: "the save is malformed (see the log)"
+  zh: "存档格式有误（详见日志）"
+
 # The places on the world map (world.yaml's places name them `place_<key>`): data strings, which no code names but
 # the map finds by key. Chinese in Chinese, and in English what the Chinese means.
 place_capital:

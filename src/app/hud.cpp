@@ -53,6 +53,23 @@ f32 FractionOf(i64 value, i64 most) {
     return static_cast<f32>(std::clamp(static_cast<f64>(value) / static_cast<f64>(most), 0.0, 1.0));
 }
 
+/// The string telling why a save wasn't written, in SaveFailure's order.
+constexpr std::array<core::StringId, 4> SAVE_REASONS{ { core::StringId::ReasonNoFolder,
+                                                        core::StringId::ReasonDiskFull,
+                                                        core::StringId::ReasonNotAllowed,
+                                                        core::StringId::ReasonSaveOther } };
+
+/// The string telling why a load was refused, in LoadFailure's order.
+constexpr std::array<core::StringId, 6> LOAD_REASONS{ { core::StringId::ReasonNoFolder,
+                                                        core::StringId::ReasonNoSave,
+                                                        core::StringId::ReasonDamaged,
+                                                        core::StringId::ReasonOtherVersion,
+                                                        core::StringId::ReasonOtherWorld,
+                                                        core::StringId::ReasonMalformed } };
+
+constexpr f64 NS_PER_SECOND = 1e9;
+constexpr f32 HALF = 0.5F;
+
 } // namespace
 
 std::optional<core::Action> DateLineClick(
@@ -220,6 +237,49 @@ void Hud::BuildDate(
           .topLeft = { .x = right, .y = m_layout.dateInset },
           .colour = inked ? core::ScaledColour(m_colours.Of(core::UiColour::TextInk), core::OpacityOf(text)) : text,
           .alignRight = true }
+    );
+}
+
+void Hud::BuildNotice(
+    const core::Notice& notice,
+    u64 nowNs,
+    u32 width,
+    const TextWidth& textWidth,
+    std::vector<gfx::HudLine>& lines
+) {
+    PN_PROFILE_ZONE();
+    if (notice.serial != m_noticeSerial) {
+        m_noticeSerial = notice.serial;
+        m_noticeStartNs = nowNs;
+    }
+    const bool shown = notice.kind != core::NoticeKind::None &&
+                       static_cast<f64>(nowNs - std::min(nowNs, m_noticeStartNs)) < m_layout.noticeSeconds * NS_PER_SECOND;
+    if (!shown) {
+        return;
+    }
+    const bool failure = notice.kind == core::NoticeKind::SaveFailed || notice.kind == core::NoticeKind::LoadRefused;
+    if (notice.kind == core::NoticeKind::SaveFailed) {
+        const core::StringId reason = SAVE_REASONS.at(std::to_underlying(notice.saveFailure));
+        core::FillReason(m_noticeText, Text(core::StringId::NoticeSaveFailed), Text(reason));
+    }
+    else if (notice.kind == core::NoticeKind::LoadRefused) {
+        const core::StringId reason = LOAD_REASONS.at(std::to_underlying(notice.loadFailure));
+        core::FillReason(m_noticeText, Text(core::StringId::NoticeLoadFailed), Text(reason));
+    }
+    else {
+        m_noticeText = Text(
+            notice.kind == core::NoticeKind::LoadedBackup ? core::StringId::NoticeLoadedBackup : core::StringId::NoticeSaved
+        );
+    }
+    // Over the ground, as the date line is: the ink when the text has neither outline nor shadow. A failure's colour is
+    // extra: its words carry the meaning.
+    const u32 text = m_colours.Of(core::UiColour::HudText);
+    const bool inked = !m_text.outline && !m_text.shadow;
+    const u32 plain = inked ? core::ScaledColour(m_colours.Of(core::UiColour::TextInk), core::OpacityOf(text)) : text;
+    lines.push_back(
+        { .text = m_noticeText,
+          .topLeft = { .x = (static_cast<f32>(width) - textWidth(m_noticeText)) * HALF, .y = m_layout.dateInset },
+          .colour = failure ? m_colours.Of(core::UiColour::HudWarning) : plain }
     );
 }
 

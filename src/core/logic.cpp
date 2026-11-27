@@ -49,6 +49,8 @@ bool Logic::RunBurst(const TickBurst& burst, const std::stop_token& stop) {
     snapshot.transition = m_calendar == Calendar::Published;
     snapshot.scene = m_simulation->Scene();
     snapshot.sceneChange = m_change;
+    TakeSaveOutcome();
+    snapshot.notice = m_notice;
     if (m_change.stage == SceneStage::Running) {
         snapshot.sceneChange.from = m_simulation->Current();
         snapshot.sceneChange.to = snapshot.sceneChange.from;
@@ -384,6 +386,23 @@ void Logic::Save() {
     m_saves->Write(std::move(state));
 }
 
+void Logic::TakeSaveOutcome() {
+    if (const std::optional<std::expected<void, SaveFailure>> written = m_saves->TakeWritten(); written) {
+        if (written->has_value()) {
+            Announce({ .kind = NoticeKind::Saved });
+        }
+        else {
+            Announce({ .kind = NoticeKind::SaveFailed, .saveFailure = written->error() });
+        }
+    }
+}
+
+void Logic::Announce(const Notice& notice) {
+    const u64 serial = m_notice.serial + 1;
+    m_notice = notice;
+    m_notice.serial = serial;
+}
+
 bool Logic::Load() {
     PN_PROFILE_ZONE();
     if (m_replay->Recording()) {
@@ -391,14 +410,20 @@ bool Logic::Load() {
     }
     PN_ASSERT(!m_replay->Playing(), "a load during playback: live input is dropped, and replays hold no loads");
     const std::expected<SavedState, LoadRefusal> state = m_saves->Read();
+    TakeSaveOutcome(); // the read waited for a write in progress: its notice comes before the load's
     if (!state) {
         PN_LOG_WARNING("save not loaded: {}", state.error().message);
+        Announce({ .kind = NoticeKind::LoadRefused, .loadFailure = state.error().kind });
         return false;
     }
     if (const std::expected<void, LoadRefusal> restored = Restore(state->bytes, false); !restored) {
         const std::filesystem::path read = state->fromBackup ? BackupOf(m_saves->Slot()) : m_saves->Slot();
         PN_LOG_WARNING("save not loaded: {}: {}", PathText(read), restored.error().message);
+        Announce({ .kind = NoticeKind::LoadRefused, .loadFailure = restored.error().kind });
         return false;
+    }
+    if (state->fromBackup) {
+        Announce({ .kind = NoticeKind::LoadedBackup });
     }
     PN_LOG_INFO(
         "loaded the game from {} at tick {}; timeline {} begins once the scene shown is left",
