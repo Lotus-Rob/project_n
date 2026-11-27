@@ -107,7 +107,7 @@ enum class Refused : u8 {
     IdsBehind,            ///< Its world-ID counter is behind the one its base hands out.
     Delta,                ///< Its world domain's difference from its base is malformed (core::LoadDomainDelta()).
     Order,                ///< Its world domain's order is malformed (core::LoadDomainOrder()).
-    Relationships,        ///< Its relationships are malformed (Relationships::Load()).
+    Relationships,        ///< Its relationships are malformed, or one was last met after its calendar (Relationships::Load()).
     Journeys,             ///< Its journeys are malformed or don't fit its world (Travel::LoadDelta()).
     SceneDomain,          ///< Its active domain is malformed (core::LoadDomain()).
     Route,                ///< The player's route is malformed.
@@ -115,7 +115,7 @@ enum class Refused : u8 {
     TrailingBytes,        ///< Bytes follow the end of the state.
     Inconsistent,         ///< Its entities' components don't fit together.
     OffMap,               ///< Its NPCs, clock, pause, place, explored tiles or sight radius don't fit its map.
-    RelationshipsOutside, ///< A relationship names an NPC in neither domain, or was last met after its calendar.
+    RelationshipsOutside, ///< A relationship names an NPC in neither domain (Relationships::Within()).
     OnPortal,             ///< The place the cultivator comes back to on the world map lies in its portal's step area.
     PlayerMissing,        ///< The player names no entity of the scene with a body.
     RouteDoesntFit,       ///< The player's route isn't one the player could walk.
@@ -135,8 +135,8 @@ struct HostRefusal {
 /// and Layout; another world for NeedsWorldMap, WorldData and BaseWorld; malformed for the rest.
 [[nodiscard]] core::LoadFailure FailureOf(Refused reason);
 
-/// The log's sentence for `refusal`: "save refused: ", its section ("its header", "its world", "its scratch world", "its
-/// scene"), what failed in words, then its detail after a colon when it has one.
+/// The log's sentence for `refusal`: its section ("the save's header", "the save's world", "the save's scratch world",
+/// "the save's scene"), what failed in words, then its detail after a colon when it has one.
 [[nodiscard]] std::string Describe(const HostRefusal& refusal);
 
 /// The host as a simulation: it runs the scene it is (listed in game/scenes.cpp), moves its creatures each tick and publishes

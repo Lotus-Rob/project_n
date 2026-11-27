@@ -6,6 +6,7 @@
 #include "core/math.hpp"
 #include "core/path_text.hpp"
 #include "core/profile.hpp"
+#include "core/save_file.hpp"
 
 namespace core {
 
@@ -330,20 +331,21 @@ std::expected<void, LoadRefusal> Logic::Restore(std::span<const std::byte> state
     if (withLogicState) {
         archive(paused, calendar);
         if (archive.Failed() || calendar > Calendar::Published) {
-            return std::unexpected{ LoadRefusal{ .kind = LoadFailure::Malformed,
-                                                 .message = "its pausing or calendar phase is cut short or malformed" } };
+            return std::unexpected{ LoadRefusal{
+                .kind = LoadFailure::Malformed, .message = "the save's pausing or calendar phase is cut short or malformed" } };
         }
     }
     u32 format = 0;
     TickCounters counters;
     archive(format, counters.wall, counters.simulation, counters.state);
     if (archive.Failed()) {
-        return std::unexpected{ LoadRefusal{ .kind = LoadFailure::Malformed, .message = "its tick counters are cut short" } };
+        return std::unexpected{ LoadRefusal{ .kind = LoadFailure::Malformed,
+                                             .message = "the save's tick counters are cut short" } };
     }
     if (format != SAVE_FORMAT) {
-        return std::unexpected{ LoadRefusal{ .kind = LoadFailure::OtherVersion,
-                                             .message =
-                                                 std::format("its format is version {}, not {}", format, SAVE_FORMAT) } };
+        return std::unexpected{ LoadRefusal{
+            .kind = LoadFailure::OtherVersion,
+            .message = std::format("the save's format is version {}, not {}", format, SAVE_FORMAT) } };
     }
     if (std::expected<void, LoadRefusal> loaded = m_simulation->Load(archive, counters.simulation); !loaded) {
         return loaded;
@@ -390,11 +392,12 @@ bool Logic::Load() {
     PN_ASSERT(!m_replay->Playing(), "a load during playback: live input is dropped, and replays hold no loads");
     const std::expected<SavedState, LoadRefusal> state = m_saves->Read();
     if (!state) {
-        PN_LOG_WARNING("not loaded: {}", state.error().message);
+        PN_LOG_WARNING("save not loaded: {}", state.error().message);
         return false;
     }
     if (const std::expected<void, LoadRefusal> restored = Restore(state->bytes, false); !restored) {
-        PN_LOG_WARNING("not loaded: {}", restored.error().message);
+        const std::filesystem::path read = state->fromBackup ? BackupOf(m_saves->Slot()) : m_saves->Slot();
+        PN_LOG_WARNING("save not loaded: {}: {}", PathText(read), restored.error().message);
         return false;
     }
     PN_LOG_INFO(
@@ -444,7 +447,7 @@ bool Logic::TogglePlayback() {
     }
     if (const std::expected<void, LoadRefusal> restored = Restore(*start, true); !restored) {
         m_replay->StopPlaying();
-        PN_LOG_ERROR("no replay played: its start state was refused: {}", restored.error().message);
+        PN_LOG_ERROR("no replay played: {}", restored.error().message);
         return false;
     }
     PN_LOG_INFO("playing the replay at tick {}; timeline {} begins once the scene shown is left", m_counters.wall, m_epoch + 1);
