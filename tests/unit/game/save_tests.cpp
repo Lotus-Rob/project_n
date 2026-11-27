@@ -375,39 +375,10 @@ TEST_CASE("the save round-trips mid-burn") {
     CHECK(used.back().kind == core::EventKind::UseEnded);
 }
 
-TEST_CASE("a truncated save is refused, and the game is unchanged") {
-    constexpr std::size_t CUT = 4;
-    game::Host saved(test::TestManifest(), game::STRESS_SCENE);
-    const std::vector<std::byte> bytes = Saved(saved);
-
-    game::Host game(test::TestManifest(), game::ARENA_SCENE);
-    const u64 before = game.StateHash();
-    core::Reader reader{ std::span{ bytes }.first(bytes.size() - CUT) };
-    CHECK_FALSE(game.Load(reader, SAVED_TICK));
-    CHECK(game.StateHash() == before);
-}
-
-TEST_CASE("a save with bytes after the state, or of another format, is refused") {
-    constexpr std::byte EXTRA{ 1 };
-    constexpr u32 OTHER_FORMAT = 99;
-    game::Host saved(test::TestManifest(), game::ARENA_SCENE);
-    std::vector<std::byte> longer = Saved(saved);
-    longer.push_back(EXTRA);
-    game::Host game(test::TestManifest(), game::ARENA_SCENE);
-    core::Reader longReader{ longer };
-    CHECK_FALSE(game.Load(longReader, SAVED_TICK));
-
-    std::vector<std::byte> other = Saved(saved);
-    const auto format = std::bit_cast<std::array<std::byte, sizeof(u32)>>(OTHER_FORMAT);
-    std::ranges::copy(format, other.begin());
-    core::Reader otherReader{ other };
-    CHECK_FALSE(game.Load(otherReader, SAVED_TICK));
-}
-
-using test::ACTIVE_VERSION;
+using game::ACTIVE_VERSION;
+using game::WORLD_VERSION;
 using test::ArenaSave;
 using test::SavedVolley;
-using test::WORLD_VERSION;
 using test::WorldSaveAt;
 using World = test::WorldComponents;
 
@@ -427,8 +398,7 @@ bool Loads(const std::vector<std::byte>& bytes, u64 savedTick = SAVED_TICK) {
 
 // The section and the check a fresh host refuses `bytes`, saved at `savedTick`, by; CHECKs that its state hash is the same
 // afterwards and that it holds no state to enter, and fails the test when it loads them.
-std::pair<game::SaveSection, game::Refused> RefusedAs(const std::vector<std::byte>& bytes, u64 savedTick = SAVED_TICK) {
-    game::Host game(test::TestManifest(), game::ARENA_SCENE);
+std::pair<game::SaveSection, game::Refused> RefusedAsBy(game::Host& game, const std::vector<std::byte>& bytes, u64 savedTick) {
     const u64 before = game.StateHash();
     core::Reader reader{ bytes };
     const std::expected<void, game::HostRefusal> read = game.Read(reader, savedTick);
@@ -436,6 +406,37 @@ std::pair<game::SaveSection, game::Refused> RefusedAs(const std::vector<std::byt
     CHECK_FALSE(game.Requested().has_value());
     REQUIRE_FALSE(read.has_value());
     return { read.error().section, read.error().reason };
+}
+
+// RefusedAsBy() for a fresh host with the test manifest and the built-in data.
+std::pair<game::SaveSection, game::Refused> RefusedAs(const std::vector<std::byte>& bytes, u64 savedTick = SAVED_TICK) {
+    game::Host game(test::TestManifest(), game::ARENA_SCENE);
+    return RefusedAsBy(game, bytes, savedTick);
+}
+
+TEST_CASE("a save cut short in its fight is refused as a malformed fight, and the game is unchanged") {
+    constexpr std::size_t CUT = 4;
+    game::Host saved(test::TestManifest(), game::STRESS_SCENE);
+    const std::vector<std::byte> bytes = Saved(saved);
+
+    CHECK(Loads(bytes));
+    CHECK(
+        RefusedAs(std::vector(bytes.begin(), bytes.end() - CUT)) == std::pair{ game::SaveSection::Scene, game::Refused::Combat }
+    );
+}
+
+TEST_CASE("a save with bytes after the state, or of another format, is refused") {
+    constexpr std::byte EXTRA{ 1 };
+    constexpr u32 OTHER_FORMAT = 99;
+    game::Host saved(test::TestManifest(), game::ARENA_SCENE);
+    std::vector<std::byte> longer = Saved(saved);
+    longer.push_back(EXTRA);
+    CHECK(RefusedAs(longer) == std::pair{ game::SaveSection::Scene, game::Refused::TrailingBytes });
+
+    std::vector<std::byte> other = Saved(saved);
+    const auto format = std::bit_cast<std::array<std::byte, sizeof(u32)>>(OTHER_FORMAT);
+    std::ranges::copy(format, other.begin());
+    CHECK(RefusedAs(other) == std::pair{ game::SaveSection::Header, game::Refused::Format });
 }
 
 // What `write` writes to a core::Writer, as bytes.
@@ -489,6 +490,102 @@ TEST_CASE("a save of an unknown scene is refused as its scene") {
     game::Host saved(test::TestManifest(), game::ARENA_SCENE);
     const std::vector<std::byte> bytes = Patched(Saved(saved), SCENE_BYTE_AT, unknown);
     CHECK(RefusedAs(bytes) == std::pair{ game::SaveSection::Header, game::Refused::UnknownScene });
+}
+
+// How far `bytes` and `other` agree: the offset of the first byte where they differ.
+std::size_t AgreeFor(const std::vector<std::byte>& bytes, const std::vector<std::byte>& other) {
+    return static_cast<std::size_t>(std::ranges::mismatch(bytes, other).in1 - bytes.begin());
+}
+
+// `bytes` cut to its first `length`.
+std::vector<std::byte> CutTo(const std::vector<std::byte>& bytes, std::size_t length) {
+    REQUIRE(length < bytes.size());
+    return { bytes.begin(), bytes.begin() + static_cast<std::ptrdiff_t>(length) };
+}
+
+// What the header of an arena save holds: its format, its scene and its scene-ID counter.
+constexpr std::size_t HEADER_BYTES = sizeof(u32) + sizeof(u8) + sizeof(u64);
+
+TEST_CASE("a save cut inside its header is refused as truncated") {
+    game::Host saved(test::TestManifest(), game::ARENA_SCENE);
+    const std::vector<std::byte> bytes = Saved(saved);
+    CHECK(Loads(bytes));
+    CHECK(RefusedAs(CutTo(bytes, sizeof(u32) + 1)) == std::pair{ game::SaveSection::Header, game::Refused::Truncated });
+    CHECK(RefusedAs({}) == std::pair{ game::SaveSection::Header, game::Refused::Truncated });
+}
+
+TEST_CASE("a save cut inside its game world is refused as truncated") {
+    game::Host saved(test::TestManifest(), game::ARENA_SCENE);
+    const std::vector<std::byte> bytes = Saved(saved);
+    CHECK(
+        RefusedAs(CutTo(bytes, HEADER_BYTES + sizeof(u64))) == std::pair{ game::SaveSection::World, game::Refused::Truncated }
+    );
+}
+
+TEST_CASE("a save cut inside its scratch world is refused as truncated") {
+    const core::State empty{ game::DOMAINS, test::EMPTY_SAVE_SEED };
+    const std::vector<std::byte> aside = Written([&empty](core::Writer& writer) {
+        test::WriteGameWorldSection(writer, empty, game::BuiltInData(), WORLD_VERSION, {}, game::Travel{});
+    });
+    const core::State state{ game::DOMAINS, STATE_SEED };
+    const std::vector<std::byte> bytes = ArenaSave(state);
+    CHECK(Loads(bytes));
+    CHECK(
+        RefusedAs(CutTo(bytes, HEADER_BYTES + aside.size() + sizeof(u64))) ==
+        std::pair{ game::SaveSection::Scratch, game::Refused::Truncated }
+    );
+}
+
+TEST_CASE("a save cut inside its scene is refused as truncated") {
+    constexpr core::StableId NOBODY{ 12'345 };
+    const core::State state{ game::DOMAINS, STATE_SEED };
+    const std::vector<std::byte> bytes = ArenaSave(state);
+    // The scene section starts at the player.
+    const std::size_t sceneAt = AgreeFor(bytes, ArenaSave(state, NOBODY));
+    CHECK(RefusedAs(CutTo(bytes, sceneAt + sizeof(u64))) == std::pair{ game::SaveSection::Scene, game::Refused::Truncated });
+
+    // Where the flag for the player's route is.
+    const std::size_t flagAt = AgreeFor(
+        bytes,
+        ArenaSave(
+            state,
+            {},
+            std::nullopt,
+            std::nullopt,
+            std::nullopt,
+            game::ARENA_SCENE,
+            WORLD_VERSION,
+            ACTIVE_VERSION,
+            {},
+            game::Travel{},
+            core::Journey{}
+        )
+    );
+    CHECK(RefusedAs(CutTo(bytes, flagAt)) == std::pair{ game::SaveSection::Scene, game::Refused::Truncated });
+}
+
+TEST_CASE("a save cut inside the player's route is refused as a malformed route") {
+    const core::State state{ game::DOMAINS, STATE_SEED };
+    const auto saved = [&state](const std::optional<core::Journey>& route) {
+        return ArenaSave(
+            state,
+            {},
+            std::nullopt,
+            std::nullopt,
+            std::nullopt,
+            game::ARENA_SCENE,
+            WORLD_VERSION,
+            ACTIVE_VERSION,
+            {},
+            game::Travel{},
+            route
+        );
+    };
+    core::Journey route;
+    route.members = { core::StableId{ 1 } };
+    const std::vector<std::byte> bytes = saved(route);
+    const std::size_t routeAt = AgreeFor(bytes, saved(std::nullopt)) + sizeof(bool);
+    CHECK(RefusedAs(CutTo(bytes, routeAt + sizeof(u32))) == std::pair{ game::SaveSection::Scene, game::Refused::Route });
 }
 
 TEST_CASE("a refused load tells the player its kind and the log what was found") {
@@ -548,26 +645,29 @@ TEST_CASE("a save whose ID counters leave their ranges is refused, and the game 
     CHECK(Loads(sound));
     CHECK(Loads(with(WORLD_AT, core::SCENE_ID_BASE - 1))); // one world ID left to hand out
     CHECK(Loads(with(SCENE_AT, core::SCENE_ID_END - 1)));  // one scene ID left to hand out
-    CHECK_FALSE(Loads(with(WORLD_AT, 0)));
-    CHECK_FALSE(Loads(with(WORLD_AT, core::SCENE_ID_BASE))); // its next ID would be the scene range's first
-    CHECK_FALSE(Loads(with(WORLD_AT, core::SCENE_ID_BASE + 1)));
-    CHECK_FALSE(Loads(with(SCENE_AT, core::SCENE_ID_BASE - 1)));
-    CHECK_FALSE(Loads(with(SCENE_AT, core::SCENE_ID_END)));
-    CHECK_FALSE(Loads(with(SCENE_AT, std::numeric_limits<u64>::max()))); // would wrap round to the world's IDs
+    CHECK(RefusedAs(with(WORLD_AT, 0)) == std::pair{ game::SaveSection::World, game::Refused::Counters });
+    CHECK(
+        RefusedAs(with(WORLD_AT, core::SCENE_ID_BASE)) == std::pair{ game::SaveSection::World, game::Refused::Counters }
+    ); // its next ID would be the scene range's first
+    CHECK(RefusedAs(with(WORLD_AT, core::SCENE_ID_BASE + 1)) == std::pair{ game::SaveSection::World, game::Refused::Counters });
+    CHECK(RefusedAs(with(SCENE_AT, core::SCENE_ID_BASE - 1)) == std::pair{ game::SaveSection::World, game::Refused::Counters });
+    CHECK(RefusedAs(with(SCENE_AT, core::SCENE_ID_END)) == std::pair{ game::SaveSection::World, game::Refused::Counters });
+    CHECK(
+        RefusedAs(with(SCENE_AT, std::numeric_limits<u64>::max())) ==
+        std::pair{ game::SaveSection::World, game::Refused::Counters }
+    ); // would wrap round to the world's IDs
 }
 
 TEST_CASE("a save whose player doesn't exist is refused, and the game is unchanged") {
     constexpr core::StableId NOBODY{ 12'345 };
     const core::State state{ game::DOMAINS, STATE_SEED };
-    const bool loaded = Loads(ArenaSave(state, NOBODY));
-    CHECK_FALSE(loaded);
+    CHECK(RefusedAs(ArenaSave(state, NOBODY)) == std::pair{ game::SaveSection::Scene, game::Refused::PlayerMissing });
 }
 
 TEST_CASE("a save whose player has no body is refused, and the game is unchanged") {
     core::State state{ game::DOMAINS, STATE_SEED };
     const core::StableId player = state.Create(game::ACTIVE, core::IdRange::Scene).first;
-    const bool loaded = Loads(ArenaSave(state, player));
-    CHECK_FALSE(loaded);
+    CHECK(RefusedAs(ArenaSave(state, player)) == std::pair{ game::SaveSection::Scene, game::Refused::PlayerMissing });
 }
 
 TEST_CASE("a save with a creature that has no look is refused, and the game is unchanged") {
@@ -575,8 +675,7 @@ TEST_CASE("a save with a creature that has no look is refused, and the game is u
     const core::Entity entity = state.Create(game::ACTIVE, core::IdRange::Scene).second;
     state[game::ACTIVE].Entities().emplace<game::Body>(entity);
     state[game::ACTIVE].Entities().emplace<game::Creature>(entity);
-    const bool loaded = Loads(ArenaSave(state));
-    CHECK_FALSE(loaded);
+    CHECK(RefusedAs(ArenaSave(state)) == std::pair{ game::SaveSection::Scratch, game::Refused::Inconsistent });
 }
 
 // A fox as the arena makes one, standing at the origin, with `health`.
@@ -601,45 +700,39 @@ TEST_CASE("a save with a fox as the arena makes one is loaded") {
 TEST_CASE("a save with health above its most is refused, and the game is unchanged") {
     core::State state{ game::DOMAINS, STATE_SEED };
     SpawnFox(state, { .current = FOX_HEALTH + 1, .max = FOX_HEALTH });
-    const bool loaded = Loads(ArenaSave(state));
-    CHECK_FALSE(loaded);
+    CHECK(RefusedAs(ArenaSave(state)) == std::pair{ game::SaveSection::Scene, game::Refused::SceneDomain });
 }
 
 TEST_CASE("a save with a creature that has no health is refused, and the game is unchanged") {
     core::State state{ game::DOMAINS, STATE_SEED };
     SpawnFox(state, { .current = FOX_HEALTH, .max = FOX_HEALTH });
     state[game::ACTIVE].Entities().clear<game::Health>();
-    const bool loaded = Loads(ArenaSave(state));
-    CHECK_FALSE(loaded);
+    CHECK(RefusedAs(ArenaSave(state)) == std::pair{ game::SaveSection::Scratch, game::Refused::Inconsistent });
 }
 
 TEST_CASE("a save with a creature at no health that isn't dying, or dying with health left, is refused") {
     core::State dead{ game::DOMAINS, STATE_SEED };
     SpawnFox(dead, { .current = 0, .max = FOX_HEALTH });
-    const bool deadLoaded = Loads(ArenaSave(dead));
-    CHECK_FALSE(deadLoaded);
+    CHECK(RefusedAs(ArenaSave(dead)) == std::pair{ game::SaveSection::Scratch, game::Refused::Inconsistent });
 
     core::State dying{ game::DOMAINS, STATE_SEED };
     SpawnFox(dying, { .current = FOX_HEALTH, .max = FOX_HEALTH });
     core::Registry& entities = dying[game::ACTIVE].Entities();
     entities.emplace<game::Dying>(entities.view<const game::Health>().front());
-    const bool dyingLoaded = Loads(ArenaSave(dying));
-    CHECK_FALSE(dyingLoaded);
+    CHECK(RefusedAs(ArenaSave(dying)) == std::pair{ game::SaveSection::Scratch, game::Refused::Inconsistent });
 }
 
 TEST_CASE("a save with a caster that has no health, or a dash that has no body, is refused") {
     core::State caster{ game::DOMAINS, STATE_SEED };
     caster[game::ACTIVE].Entities().emplace<game::Caster>(caster.Create(game::ACTIVE, core::IdRange::Scene).second);
-    const bool casterLoaded = Loads(ArenaSave(caster));
-    CHECK_FALSE(casterLoaded);
+    CHECK(RefusedAs(ArenaSave(caster)) == std::pair{ game::SaveSection::Scratch, game::Refused::Inconsistent });
 
     core::State dashing{ game::DOMAINS, STATE_SEED };
     dashing[game::ACTIVE].Entities().emplace<game::Dashing>(
         dashing.Create(game::ACTIVE, core::IdRange::Scene).second,
         game::Dashing{ .from = {}, .to = {}, .startTick = 0, .ticks = 1 }
     );
-    const bool dashingLoaded = Loads(ArenaSave(dashing));
-    CHECK_FALSE(dashingLoaded);
+    CHECK(RefusedAs(ArenaSave(dashing)) == std::pair{ game::SaveSection::Scratch, game::Refused::Inconsistent });
 }
 
 // A volley of ten swords at the point, as a cast resolves one.
@@ -671,25 +764,21 @@ TEST_CASE("a save with a volley whose commit window is unresolved, with no targe
     const core::State state{ game::DOMAINS, STATE_SEED };
     SavedVolley unresolved = PointVolley();
     unresolved.volley.shape.commitTicks = 0;
-    const bool unresolvedLoaded = Loads(ArenaSave(state, {}, unresolved));
-    CHECK_FALSE(unresolvedLoaded);
+    CHECK(RefusedAs(ArenaSave(state, {}, unresolved)) == std::pair{ game::SaveSection::Scene, game::Refused::Combat });
 
     SavedVolley untargeted = PointVolley();
     untargeted.targets.clear();
-    const bool untargetedLoaded = Loads(ArenaSave(state, {}, untargeted));
-    CHECK_FALSE(untargetedLoaded);
+    CHECK(RefusedAs(ArenaSave(state, {}, untargeted)) == std::pair{ game::SaveSection::Scene, game::Refused::Combat });
 
     SavedVolley living = PointVolley();
     living.targets.front().diedTick = 0;
-    const bool livingLoaded = Loads(ArenaSave(state, {}, living));
-    CHECK_FALSE(livingLoaded);
+    CHECK(RefusedAs(ArenaSave(state, {}, living)) == std::pair{ game::SaveSection::Scene, game::Refused::Combat });
 }
 
 TEST_CASE("a save with afflictions on something with no health is refused") {
     core::State state{ game::DOMAINS, STATE_SEED };
     state[game::ACTIVE].Entities().emplace<game::Afflictions>(state.Create(game::ACTIVE, core::IdRange::Scene).second);
-    const bool loaded = Loads(ArenaSave(state));
-    CHECK_FALSE(loaded);
+    CHECK(RefusedAs(ArenaSave(state)) == std::pair{ game::SaveSection::Scratch, game::Refused::Inconsistent });
 }
 
 // PointVolley() aiming instead at the living `target`.
@@ -705,10 +794,12 @@ TEST_CASE("a save with a volley aiming at a living target that is no creature he
     constexpr core::StableId MISSING{ 12'345 };
     core::State state{ game::DOMAINS, STATE_SEED };
     const core::StableId bare = state.Create(game::ACTIVE, core::IdRange::Scene).first; // no body, no look: nothing to aim at
-    const bool bareLoaded = Loads(ArenaSave(state, {}, AimedAt(bare)));
-    CHECK_FALSE(bareLoaded);
-    const bool missingLoaded = Loads(ArenaSave(state, {}, AimedAt(MISSING)));
-    CHECK_FALSE(missingLoaded);
+    CHECK(
+        RefusedAs(ArenaSave(state, {}, AimedAt(bare))) == std::pair{ game::SaveSection::Scene, game::Refused::AimsAtMissing }
+    );
+    CHECK(
+        RefusedAs(ArenaSave(state, {}, AimedAt(MISSING))) == std::pair{ game::SaveSection::Scene, game::Refused::AimsAtMissing }
+    );
 
     const core::Entity fox = SpawnFox(state, { .current = FOX_HEALTH, .max = FOX_HEALTH });
     const std::vector<std::byte> bytes = ArenaSave(state, {}, AimedAt(state[game::ACTIVE].Entities().get<core::StableId>(fox)));
@@ -769,11 +860,14 @@ TEST_CASE("a save with an arrival of no ticks, or from NaN, is refused, and the 
     core::Reader reader{ sound };
     game::Host game(test::TestManifest(), game::ARENA_SCENE);
     CHECK(game.Load(reader, SAVED_TICK));
-    const bool noTicks = Loads(ArrivingSave({ .from = {}, .startTick = 0, .ticks = 0 }));
-    CHECK_FALSE(noTicks);
-    const bool fromNowhere =
-        Loads(ArrivingSave({ .from = { .x = NOT_A_NUMBER, .y = 0.0F }, .startTick = 0, .ticks = ARRIVAL }));
-    CHECK_FALSE(fromNowhere);
+    CHECK(
+        RefusedAs(ArrivingSave({ .from = {}, .startTick = 0, .ticks = 0 })) ==
+        std::pair{ game::SaveSection::Scene, game::Refused::SceneDomain }
+    );
+    CHECK(
+        RefusedAs(ArrivingSave({ .from = { .x = NOT_A_NUMBER, .y = 0.0F }, .startTick = 0, .ticks = ARRIVAL })) ==
+        std::pair{ game::SaveSection::Scene, game::Refused::SceneDomain }
+    );
 }
 
 TEST_CASE("a save with a world NPC that has no needs is refused, and the game is unchanged") {
@@ -781,8 +875,7 @@ TEST_CASE("a save with a world NPC that has no needs is refused, and the game is
     const core::StableId npc = game::SpawnNpc(state, NPC_CELL);
     state[game::WORLD].Entities().remove<game::Needs>(state[game::WORLD].Find(npc));
 
-    const bool loaded = Loads(ArenaSave(state));
-    CHECK_FALSE(loaded);
+    CHECK(RefusedAs(ArenaSave(state)) == std::pair{ game::SaveSection::Scratch, game::Refused::Inconsistent });
 }
 
 TEST_CASE("a save with a group of billions of members is refused, and the game is unchanged") {
@@ -790,8 +883,7 @@ TEST_CASE("a save with a group of billions of members is refused, and the game i
     core::State state{ game::DOMAINS, STATE_SEED };
     game::SpawnGroup(state, NPC_CELL, MEMBERS);
 
-    const bool loaded = Loads(ArenaSave(state));
-    CHECK_FALSE(loaded);
+    CHECK(RefusedAs(ArenaSave(state)) == std::pair{ game::SaveSection::Scratch, game::Refused::Delta });
 }
 
 TEST_CASE("a save with an active NPC standing at NaN is refused, and the game is unchanged") {
@@ -802,8 +894,7 @@ TEST_CASE("a save with an active NPC standing at NaN is refused, and the game is
     state[game::ACTIVE].Entities().get<game::Body>(state[game::ACTIVE].Find(npc)).current = { .x = NOT_A_NUMBER,
                                                                                               .y = NOT_A_NUMBER };
 
-    const bool loaded = Loads(ArenaSave(state));
-    CHECK_FALSE(loaded);
+    CHECK(RefusedAs(ArenaSave(state)) == std::pair{ game::SaveSection::Scene, game::Refused::SceneDomain });
 }
 
 TEST_CASE("a save with an active NPC walking towards NaN is refused, and the game is unchanged") {
@@ -813,8 +904,7 @@ TEST_CASE("a save with an active NPC walking towards NaN is refused, and the gam
     game::Activate(state, npc);
     state[game::ACTIVE].Entities().get<game::Wander>(state[game::ACTIVE].Find(npc)).target = { .x = NOT_A_NUMBER, .y = 0.0F };
 
-    const bool loaded = Loads(ArenaSave(state));
-    CHECK_FALSE(loaded);
+    CHECK(RefusedAs(ArenaSave(state)) == std::pair{ game::SaveSection::Scene, game::Refused::SceneDomain });
 }
 
 TEST_CASE("a save with needs outside 0 to 1 is refused, and the game is unchanged") {
@@ -823,8 +913,7 @@ TEST_CASE("a save with needs outside 0 to 1 is refused, and the game is unchange
     const core::StableId npc = game::SpawnNpc(state, NPC_CELL);
     state[game::WORLD].Entities().get<game::Needs>(state[game::WORLD].Find(npc)).company = TOO_LONELY;
 
-    const bool loaded = Loads(ArenaSave(state));
-    CHECK_FALSE(loaded);
+    CHECK(RefusedAs(ArenaSave(state)) == std::pair{ game::SaveSection::Scratch, game::Refused::Delta });
 }
 
 TEST_CASE("a save with something drawn but standing nowhere is refused, and the game is unchanged") {
@@ -832,8 +921,7 @@ TEST_CASE("a save with something drawn but standing nowhere is refused, and the 
     const core::Entity entity = state.Create(game::ACTIVE, core::IdRange::Scene).second;
     state[game::ACTIVE].Entities().emplace<game::Look>(entity);
 
-    const bool loaded = Loads(ArenaSave(state));
-    CHECK_FALSE(loaded);
+    CHECK(RefusedAs(ArenaSave(state)) == std::pair{ game::SaveSection::Scratch, game::Refused::Inconsistent });
 }
 
 TEST_CASE("a save with a flash that starts after the save's tick is refused") {
@@ -849,8 +937,7 @@ TEST_CASE("a save with a flash that starts after the save's tick is refused") {
     game::Host game(test::TestManifest(), game::ARENA_SCENE);
     core::Reader reader{ bytes };
     CHECK(game.Load(reader, STARTED));
-    const bool before = Loads(bytes, STARTED - 1);
-    CHECK_FALSE(before);
+    CHECK(RefusedAs(bytes, STARTED - 1) == std::pair{ game::SaveSection::Scene, game::Refused::FlashesStartLate });
 }
 
 TEST_CASE("a save with a seal of no size, ending before it starts, at NaN or of an unknown element is refused") {
@@ -865,7 +952,7 @@ TEST_CASE("a save with a seal of no size, ending before it starts, at NaN or of 
     constexpr f32 NOT_A_NUMBER = std::numeric_limits<f32>::quiet_NaN();
     const core::State state{ game::DOMAINS, STATE_SEED };
     const auto saveOf = [&state](const core::Seal& seal) { return ArenaSave(state, {}, std::nullopt, std::nullopt, seal); };
-    const auto loads = [&saveOf](const core::Seal& seal) { return Loads(saveOf(seal)); };
+    const auto refusal = [&saveOf](const core::Seal& seal) { return RefusedAs(saveOf(seal)); };
     for (const core::Seal& sound : { SOUND, NEVER_ENDING }) {
         game::Host game(test::TestManifest(), game::ARENA_SCENE);
         const std::vector<std::byte> bytes = saveOf(sound);
@@ -874,19 +961,19 @@ TEST_CASE("a save with a seal of no size, ending before it starts, at NaN or of 
     }
     core::Seal broken = SOUND;
     broken.size = 0.0F;
-    CHECK_FALSE(loads(broken));
+    CHECK(refusal(broken) == std::pair{ game::SaveSection::Scene, game::Refused::Combat });
     broken = SOUND;
     broken.size = NOT_A_NUMBER;
-    CHECK_FALSE(loads(broken));
+    CHECK(refusal(broken) == std::pair{ game::SaveSection::Scene, game::Refused::Combat });
     broken = SOUND;
     broken.endTick = broken.startTick - 1;
-    CHECK_FALSE(loads(broken));
+    CHECK(refusal(broken) == std::pair{ game::SaveSection::Scene, game::Refused::Combat });
     broken = SOUND;
     broken.point.x = NOT_A_NUMBER;
-    CHECK_FALSE(loads(broken));
+    CHECK(refusal(broken) == std::pair{ game::SaveSection::Scene, game::Refused::Combat });
     broken = SOUND;
     broken.element = static_cast<core::HitKind>(core::HIT_KINDS);
-    CHECK_FALSE(loads(broken));
+    CHECK(refusal(broken) == std::pair{ game::SaveSection::Scene, game::Refused::Combat });
 }
 
 TEST_CASE("a save with a seal that starts after its tick is refused, and one its tick already ended is loaded") {
@@ -901,17 +988,14 @@ TEST_CASE("a save with a seal that starts after its tick is refused, and one its
         core::Reader reader{ bytes };
         CHECK(game.Load(reader, SAVED_TICK));
     }
-    const bool fromLater = Loads(saveOf(FROM_LATER));
-    CHECK_FALSE(fromLater);
+    CHECK(RefusedAs(saveOf(FROM_LATER)) == std::pair{ game::SaveSection::Scene, game::Refused::SealsStartLate });
 }
 
 TEST_CASE("a save naming the world scene is refused by a host without the world map, and loaded by one with it") {
     const core::GameData builtIn = game::BuiltInData();
     const std::vector<std::byte> bytes = WorldSaveAt({}, &builtIn);
     game::Host without(test::TestManifest(), game::ARENA_SCENE, builtIn);
-    core::Reader refused{ bytes };
-    CHECK_FALSE(without.Load(refused, SAVED_TICK));
-    CHECK_FALSE(without.Requested().has_value());
+    CHECK(RefusedAsBy(without, bytes, SAVED_TICK) == std::pair{ game::SaveSection::Header, game::Refused::NeedsWorldMap });
     const core::GameData withMap = test::SmallData();
     game::Host with(test::TestManifest(), game::ARENA_SCENE, withMap);
     const std::vector<std::byte> mapped = WorldSaveAt({}, &withMap);
@@ -939,6 +1023,12 @@ bool LoadsWithMap(const std::vector<std::byte>& bytes) {
     game::Host game(test::TestManifest(), game::ARENA_SCENE, test::SmallData());
     core::Reader reader{ bytes };
     return game.Load(reader, SAVED_TICK).has_value();
+}
+
+// The section and the check a host with the small test map refuses `bytes` by.
+std::pair<game::SaveSection, game::Refused> RefusedAsWithMap(const std::vector<std::byte>& bytes) {
+    game::Host game(test::TestManifest(), game::ARENA_SCENE, test::SmallData());
+    return RefusedAsBy(game, bytes, SAVED_TICK);
 }
 
 TEST_CASE("a world save round-trips the NPCs' homes") {
@@ -969,10 +1059,20 @@ TEST_CASE("a version-1 to version-4 world save is refused") {
     constexpr u32 BEFORE_TRAVEL = 2;
     constexpr u32 WHOLE_WORLD = 3;
     constexpr u32 UNORDERED = 4;
-    CHECK_FALSE(LoadsWithMap(WorldSaveOf(cell, city, FIRST_VERSION)));
-    CHECK_FALSE(LoadsWithMap(WorldSaveOf(cell, city, BEFORE_TRAVEL)));
-    CHECK_FALSE(LoadsWithMap(WorldSaveOf(cell, city, WHOLE_WORLD)));
-    CHECK_FALSE(LoadsWithMap(WorldSaveOf(cell, city, UNORDERED)));
+    CHECK(
+        RefusedAsWithMap(WorldSaveOf(cell, city, FIRST_VERSION)) ==
+        std::pair{ game::SaveSection::World, game::Refused::Version }
+    );
+    CHECK(
+        RefusedAsWithMap(WorldSaveOf(cell, city, BEFORE_TRAVEL)) ==
+        std::pair{ game::SaveSection::World, game::Refused::Version }
+    );
+    CHECK(
+        RefusedAsWithMap(WorldSaveOf(cell, city, WHOLE_WORLD)) == std::pair{ game::SaveSection::World, game::Refused::Version }
+    );
+    CHECK(
+        RefusedAsWithMap(WorldSaveOf(cell, city, UNORDERED)) == std::pair{ game::SaveSection::World, game::Refused::Version }
+    );
 }
 
 TEST_CASE("a version-4 active section is refused") {
@@ -980,10 +1080,15 @@ TEST_CASE("a version-4 active section is refused") {
     const u16 city = FirstPlace(*map, core::PlaceKind::City);
     const u32 cell = map->TileIndex(map->Places()[city].tile);
     constexpr u32 OLD_VERSION = 4;
-    CHECK_FALSE(LoadsWithMap(WorldSaveOf(cell, city, WORLD_VERSION, OLD_VERSION)));
+    CHECK(
+        RefusedAsWithMap(WorldSaveOf(cell, city, WORLD_VERSION, OLD_VERSION)) ==
+        std::pair{ game::SaveSection::Scene, game::Refused::Version }
+    );
     const core::State state{ game::DOMAINS, STATE_SEED };
-    CHECK_FALSE(
-        Loads(ArenaSave(state, {}, std::nullopt, std::nullopt, std::nullopt, game::ARENA_SCENE, WORLD_VERSION, OLD_VERSION))
+    CHECK(
+        RefusedAs(
+            ArenaSave(state, {}, std::nullopt, std::nullopt, std::nullopt, game::ARENA_SCENE, WORLD_VERSION, OLD_VERSION)
+        ) == std::pair{ game::SaveSection::Scene, game::Refused::Version }
     );
 }
 
@@ -993,9 +1098,9 @@ TEST_CASE("a world save naming a home past the map's cities is refused") {
     const u32 cell = map->TileIndex(map->Places()[city].tile);
     const u16 pastPlaces = static_cast<u16>(map->Places().size());
     const u16 danger = FirstPlace(*map, core::PlaceKind::Danger);
-    CHECK_FALSE(LoadsWithMap(WorldSaveOf(cell, pastPlaces)));
-    CHECK_FALSE(LoadsWithMap(WorldSaveOf(cell, danger)));
-    CHECK_FALSE(LoadsWithMap(WorldSaveOf(cell, game::NO_HOME)));
+    CHECK(RefusedAsWithMap(WorldSaveOf(cell, pastPlaces)) == std::pair{ game::SaveSection::World, game::Refused::OffMap });
+    CHECK(RefusedAsWithMap(WorldSaveOf(cell, danger)) == std::pair{ game::SaveSection::World, game::Refused::OffMap });
+    CHECK(RefusedAsWithMap(WorldSaveOf(cell, game::NO_HOME)) == std::pair{ game::SaveSection::World, game::Refused::OffMap });
 }
 
 TEST_CASE("a world save with an NPC on a tile past the map is refused") {
@@ -1003,7 +1108,7 @@ TEST_CASE("a world save with an NPC on a tile past the map is refused") {
     const u16 city = FirstPlace(*map, core::PlaceKind::City);
     const u32 tiles = map->Columns() * map->Rows();
     CHECK(LoadsWithMap(WorldSaveOf(tiles - 1, city)));
-    CHECK_FALSE(LoadsWithMap(WorldSaveOf(tiles, city)));
+    CHECK(RefusedAsWithMap(WorldSaveOf(tiles, city)) == std::pair{ game::SaveSection::World, game::Refused::OffMap });
 }
 
 TEST_CASE("an arena save still loads, its NPCs homeless, and one with a home is refused") {
@@ -1013,7 +1118,7 @@ TEST_CASE("an arena save still loads, its NPCs homeless, and one with a home is 
     core::State homed{ game::DOMAINS, STATE_SEED };
     constexpr u16 SOME_HOME = 0;
     static_cast<void>(game::SpawnNpc(homed, NPC_CELL, SOME_HOME));
-    CHECK_FALSE(Loads(ArenaSave(homed)));
+    CHECK(RefusedAs(ArenaSave(homed)) == std::pair{ game::SaveSection::Scratch, game::Refused::OffMap });
 }
 
 TEST_CASE("the clock and the pause are saved and loaded") {
@@ -1051,17 +1156,32 @@ TEST_CASE("the clock and the pause are saved and loaded") {
 TEST_CASE("a save whose clock doesn't fit its month steps is refused") {
     constexpr u64 MONTH = game::TICKS_PER_MONTH;
     CHECK(LoadsWithMap(WorldSaveAt({ .ticks = (2 * MONTH) + 1, .months = 2 })));
-    CHECK(LoadsWithMap(WorldSaveAt({ .ticks = 2 * MONTH, .months = 1 })));             // its month due, saved before the step
-    CHECK(LoadsWithMap(WorldSaveAt({ .ticks = 2 * MONTH, .months = 2 })));             // the step just run
-    CHECK_FALSE(LoadsWithMap(WorldSaveAt({ .ticks = (2 * MONTH) + 1, .months = 1 }))); // past a month due
-    CHECK_FALSE(LoadsWithMap(WorldSaveAt({ .ticks = (2 * MONTH) - 1, .months = 2 }))); // a step run too early
-    CHECK_FALSE(LoadsWithMap(WorldSaveAt({ .ticks = 0, .months = ~u64{ 0 } })));       // the most steps
-    CHECK_FALSE(LoadsWithMap(WorldSaveAt({ .ticks = ~u64{ 0 }, .months = 0 })));       // the most ticks
+    CHECK(LoadsWithMap(WorldSaveAt({ .ticks = 2 * MONTH, .months = 1 }))); // its month due, saved before the step
+    CHECK(LoadsWithMap(WorldSaveAt({ .ticks = 2 * MONTH, .months = 2 }))); // the step just run
+    CHECK(
+        RefusedAsWithMap(WorldSaveAt({ .ticks = (2 * MONTH) + 1, .months = 1 })) ==
+        std::pair{ game::SaveSection::World, game::Refused::OffMap }
+    ); // past a month due
+    CHECK(
+        RefusedAsWithMap(WorldSaveAt({ .ticks = (2 * MONTH) - 1, .months = 2 })) ==
+        std::pair{ game::SaveSection::World, game::Refused::OffMap }
+    ); // a step run too early
+    CHECK(
+        RefusedAsWithMap(WorldSaveAt({ .ticks = 0, .months = ~u64{ 0 } })) ==
+        std::pair{ game::SaveSection::World, game::Refused::OffMap }
+    ); // the most steps
+    CHECK(
+        RefusedAsWithMap(WorldSaveAt({ .ticks = ~u64{ 0 }, .months = 0 })) ==
+        std::pair{ game::SaveSection::World, game::Refused::OffMap }
+    ); // the most ticks
     // The calendar ends at its last month's first tick: a clock there loads, one past it doesn't.
     constexpr u64 CALENDAR_END = game::LAST_MONTH * MONTH;
     CHECK(LoadsWithMap(WorldSaveAt({ .ticks = CALENDAR_END, .months = game::LAST_MONTH })));
     CHECK(LoadsWithMap(WorldSaveAt({ .ticks = CALENDAR_END, .months = game::LAST_MONTH - 1 }))); // its last step due
-    CHECK_FALSE(LoadsWithMap(WorldSaveAt({ .ticks = ~u64{ 0 }, .months = game::LAST_MONTH })));  // in the last month
+    CHECK(
+        RefusedAsWithMap(WorldSaveAt({ .ticks = ~u64{ 0 }, .months = game::LAST_MONTH })) ==
+        std::pair{ game::SaveSection::World, game::Refused::OffMap }
+    ); // in the last month
 }
 
 TEST_CASE("a save paused off the world map is refused, and one paused on it is loaded") {
@@ -1078,7 +1198,7 @@ TEST_CASE("a save paused off the world map is refused, and one paused on it is l
         ACTIVE_VERSION,
         { .paused = true }
     );
-    CHECK_FALSE(Loads(arena));
+    CHECK(RefusedAs(arena) == std::pair{ game::SaveSection::Scratch, game::Refused::OffMap });
 }
 
 // A save of the arena whose game's world, set aside, is empty but for `setAside`, written against the world a game on
@@ -1107,9 +1227,9 @@ TEST_CASE("a game's world set aside paused or keeping a place on the map is refu
     const core::GameData withMap = test::SmallData();
     const core::Vec2 east = withMap.world->StartCentre() + core::Vec2{ .x = 256.0F, .y = 0.0F };
     CHECK(LoadsWithMap(ArenaSetAside({ .paused = true }, &withMap)));
-    CHECK_FALSE(Loads(ArenaSetAside({ .paused = true })));
+    CHECK(RefusedAs(ArenaSetAside({ .paused = true })) == std::pair{ game::SaveSection::World, game::Refused::OffMap });
     CHECK(LoadsWithMap(ArenaSetAside({ .place = east }, &withMap)));
-    CHECK_FALSE(Loads(ArenaSetAside({ .place = east })));
+    CHECK(RefusedAs(ArenaSetAside({ .place = east })) == std::pair{ game::SaveSection::World, game::Refused::OffMap });
 }
 
 TEST_CASE("a kept place on the map that isn't a finite point, or that lies on the portal, is refused") {
@@ -1119,11 +1239,20 @@ TEST_CASE("a kept place on the map that isn't a finite point, or that lies on th
     constexpr f32 NOT_A_NUMBER = std::numeric_limits<f32>::quiet_NaN();
     constexpr f32 INFINITE = std::numeric_limits<f32>::infinity();
     const auto keeping = [&withMap](core::Vec2 place) { return ArenaSetAside({ .place = place }, &withMap); };
-    CHECK_FALSE(LoadsWithMap(keeping(core::Vec2{ .x = NOT_A_NUMBER, .y = start.y })));
-    CHECK_FALSE(LoadsWithMap(keeping(core::Vec2{ .x = start.x, .y = INFINITE })));
-    CHECK_FALSE(LoadsWithMap(keeping(portal)));
+    CHECK(
+        RefusedAsWithMap(keeping(core::Vec2{ .x = NOT_A_NUMBER, .y = start.y })) ==
+        std::pair{ game::SaveSection::World, game::Refused::OffMap }
+    );
+    CHECK(
+        RefusedAsWithMap(keeping(core::Vec2{ .x = start.x, .y = INFINITE })) ==
+        std::pair{ game::SaveSection::World, game::Refused::OffMap }
+    );
+    CHECK(RefusedAsWithMap(keeping(portal)) == std::pair{ game::SaveSection::World, game::Refused::OnPortal });
     // Either side of the step area's rim, across.
-    CHECK_FALSE(LoadsWithMap(keeping(portal + core::Vec2{ .x = 0.9F * game::PORTAL_RADIUS, .y = 0.0F })));
+    CHECK(
+        RefusedAsWithMap(keeping(portal + core::Vec2{ .x = 0.9F * game::PORTAL_RADIUS, .y = 0.0F })) ==
+        std::pair{ game::SaveSection::World, game::Refused::OnPortal }
+    );
     CHECK(LoadsWithMap(keeping(portal + core::Vec2{ .x = 1.1F * game::PORTAL_RADIUS, .y = 0.0F })));
 }
 
@@ -1181,18 +1310,28 @@ std::vector<std::byte> WorldSceneSave(const core::State& state, const game::Rela
 }
 
 TEST_CASE("a save whose scene holds a world ID that isn't an NPC is refused") {
+    core::State sound{ game::DOMAINS, STATE_SEED };
+    const core::Entity own = sound.Create(game::ACTIVE, core::IdRange::Scene).second;
+    sound[game::ACTIVE].Entities().emplace<game::Body>(own);
+    sound[game::ACTIVE].Entities().emplace<game::Look>(own);
+    CHECK(LoadsWithMap(WorldSceneSave(sound)));
+
     core::State state{ game::DOMAINS, STATE_SEED };
     const core::Entity stray = state.Create(game::ACTIVE, core::IdRange::World).second;
     state[game::ACTIVE].Entities().emplace<game::Body>(stray);
     state[game::ACTIVE].Entities().emplace<game::Look>(stray);
-    CHECK_FALSE(LoadsWithMap(WorldSceneSave(state)));
+    CHECK(RefusedAsWithMap(WorldSceneSave(state)) == std::pair{ game::SaveSection::World, game::Refused::Inconsistent });
 }
 
 TEST_CASE("a save whose world holds a scene ID is refused") {
+    core::State sound{ game::DOMAINS, STATE_SEED };
+    static_cast<void>(game::SpawnNpc(sound, NPC_CELL, FirstPlace(*test::SmallData().world, core::PlaceKind::City)));
+    CHECK(LoadsWithMap(WorldSceneSave(sound)));
+
     core::State state{ game::DOMAINS, STATE_SEED };
     const core::Entity stray = state.Create(game::WORLD, core::IdRange::Scene).second;
     state[game::WORLD].Entities().emplace<game::Body>(stray);
-    CHECK_FALSE(LoadsWithMap(WorldSceneSave(state)));
+    CHECK(RefusedAsWithMap(WorldSceneSave(state)) == std::pair{ game::SaveSection::World, game::Refused::Inconsistent });
 }
 
 TEST_CASE("a save whose relationship names a scene ID is refused") {
@@ -1203,7 +1342,47 @@ TEST_CASE("a save whose relationship names a scene ID is refused") {
     game::Relationships relationships;
     const std::array<std::pair<core::StableId, core::StableId>, 1> met{ { { holder, cultivator } } };
     relationships.Merge(met, 0);
-    CHECK_FALSE(LoadsWithMap(WorldSceneSave(state, relationships)));
+    CHECK(
+        RefusedAsWithMap(WorldSceneSave(state, relationships)) ==
+        std::pair{ game::SaveSection::World, game::Refused::RelationshipsOutside }
+    );
+}
+
+TEST_CASE("a save whose relationship was last met after its calendar is refused as malformed relationships") {
+    constexpr u64 MONTHS_AHEAD = 5; // the saved clock has run no month
+    core::State state{ game::DOMAINS, STATE_SEED };
+    const u16 city = FirstPlace(*test::SmallData().world, core::PlaceKind::City);
+    const core::StableId holder = game::SpawnNpc(state, NPC_CELL, city);
+    const core::StableId subject = game::SpawnNpc(state, NPC_CELL, city);
+    const std::array<std::pair<core::StableId, core::StableId>, 1> met{ { { holder, subject } } };
+    game::Relationships now;
+    now.Merge(met, 0);
+    CHECK(LoadsWithMap(WorldSceneSave(state, now)));
+    game::Relationships ahead;
+    ahead.Merge(met, MONTHS_AHEAD);
+    CHECK(
+        RefusedAsWithMap(WorldSceneSave(state, ahead)) == std::pair{ game::SaveSection::World, game::Refused::Relationships }
+    );
+}
+
+TEST_CASE("a save whose world domain's order names an entity twice is refused as a malformed order") {
+    core::State state{ game::DOMAINS, STATE_SEED };
+    const u16 city = FirstPlace(*test::SmallData().world, core::PlaceKind::City);
+    const core::StableId first = game::SpawnNpc(state, NPC_CELL, city);
+    const core::StableId second = game::SpawnNpc(state, NPC_CELL, city);
+    core::Registry& entities = state[game::WORLD].Entities();
+    entities.storage<game::Npc>().swap_elements(state[game::WORLD].Find(first), state[game::WORLD].Find(second));
+    const std::vector<std::byte> bytes = WorldSceneSave(state);
+    CHECK(LoadsWithMap(bytes));
+
+    // The Npc storage's order, written as it is: not the creation order, so its IDs, the second first.
+    constexpr u64 NPCS = 2;
+    const std::vector<std::byte> order = Written([&](core::Writer& writer) { writer(u8{ 0 }, NPCS, second, first); });
+    const auto found = std::ranges::search(bytes, order);
+    REQUIRE_FALSE(found.empty());
+    const auto orderAt = static_cast<std::size_t>(found.begin() - bytes.begin());
+    const std::size_t secondIdAt = orderAt + sizeof(u8) + sizeof(u64) + sizeof(core::StableId);
+    CHECK(RefusedAsWithMap(Patched(bytes, secondIdAt, second)) == std::pair{ game::SaveSection::World, game::Refused::Order });
 }
 
 // A day in a journey's signed ticks.
@@ -1335,14 +1514,14 @@ TEST_CASE("a world save naming a traveller who isn't there is refused, and so is
     CHECK(LoadsWithMap(TravelSave(state, travel)));
 
     state.Destroy(npc);
-    CHECK_FALSE(LoadsWithMap(TravelSave(state, travel)));
+    CHECK(RefusedAsWithMap(TravelSave(state, travel)) == std::pair{ game::SaveSection::World, game::Refused::Journeys });
 
     // The arena shows no world map, so it holds no travel.
     const core::State arena{ game::DOMAINS, STATE_SEED };
     const std::vector<std::byte> arenaBytes = ArenaSave(
         arena, {}, std::nullopt, std::nullopt, std::nullopt, game::ARENA_SCENE, WORLD_VERSION, ACTIVE_VERSION, {}, travel
     );
-    CHECK_FALSE(Loads(arenaBytes));
+    CHECK(RefusedAs(arenaBytes) == std::pair{ game::SaveSection::Scratch, game::Refused::Journeys });
 }
 
 TEST_CASE("a save made mid-journey loads to the same positions on the next tick") {
@@ -1431,6 +1610,12 @@ bool LoadsWith(const core::GameData& data, const std::vector<std::byte>& bytes) 
     return game.Load(reader, SAVED_TICK).has_value();
 }
 
+/// The section and the check a host on `data` refuses `bytes` by.
+std::pair<game::SaveSection, game::Refused> RefusedAsWith(const core::GameData& data, const std::vector<std::byte>& bytes) {
+    game::Host game(test::TestManifest(), game::ARENA_SCENE, data);
+    return RefusedAsBy(game, bytes, SAVED_TICK);
+}
+
 std::vector<std::byte> JourneyBytes(const core::Journey& journey) {
     return Written([&journey](core::Writer& writer) { writer(journey); });
 }
@@ -1494,16 +1679,25 @@ TEST_CASE("a world save round-trips the player's route and hashes it, and one no
     CHECK(later.StateHash() != loaded.StateHash());
 
     // Refused: off the world map, with no player, someone else's, of no step, a stay, or onto a tile past the map.
-    CHECK_FALSE(Loads(save(route, player, game::ARENA_SCENE)));
-    CHECK_FALSE(LoadsWithMap(save(route, {})));
-    CHECK_FALSE(LoadsWithMap(save(RouteAlong(*map, trip, other, ROUTE_TILES), player)));
-    CHECK_FALSE(LoadsWithMap(save(RouteAlong(*map, trip, player, 1), player)));
+    CHECK(
+        RefusedAs(save(route, player, game::ARENA_SCENE)) ==
+        std::pair{ game::SaveSection::Scene, game::Refused::RouteDoesntFit }
+    );
+    CHECK(RefusedAsWithMap(save(route, {})) == std::pair{ game::SaveSection::Scene, game::Refused::RouteDoesntFit });
+    CHECK(
+        RefusedAsWithMap(save(RouteAlong(*map, trip, other, ROUTE_TILES), player)) ==
+        std::pair{ game::SaveSection::Scene, game::Refused::RouteDoesntFit }
+    );
+    CHECK(
+        RefusedAsWithMap(save(RouteAlong(*map, trip, player, 1), player)) ==
+        std::pair{ game::SaveSection::Scene, game::Refused::RouteDoesntFit }
+    );
     core::Journey stay = route;
     stay.parts.front().stay = true;
-    CHECK_FALSE(LoadsWithMap(save(stay, player)));
+    CHECK(RefusedAsWithMap(save(stay, player)) == std::pair{ game::SaveSection::Scene, game::Refused::RouteDoesntFit });
     core::Journey past = route;
     past.parts.front().leg.tiles.back() = map->Columns() * map->Rows();
-    CHECK_FALSE(LoadsWithMap(save(past, player)));
+    CHECK(RefusedAsWithMap(save(past, player)) == std::pair{ game::SaveSection::Scene, game::Refused::RouteDoesntFit });
 
     // On a map with a second profile, a route by it is refused where the same route on foot loads.
     const core::GameData twoProfiles = test::SmallData(true);
@@ -1511,7 +1705,10 @@ TEST_CASE("a world save round-trips the player's route and hashes it, and one no
     core::Journey ridden = route;
     ridden.parts.front().leg.profile = core::ProfileIndex{ 1 };
     CHECK(LoadsWith(twoProfiles, save(route, player, game::WORLD_SCENE, &twoProfiles)));
-    CHECK_FALSE(LoadsWith(twoProfiles, save(ridden, player, game::WORLD_SCENE, &twoProfiles)));
+    CHECK(
+        RefusedAsWith(twoProfiles, save(ridden, player, game::WORLD_SCENE, &twoProfiles)) ==
+        std::pair{ game::SaveSection::Scene, game::Refused::RouteDoesntFit }
+    );
 }
 
 TEST_CASE("a save made mid-route loads to the same position on the next tick") {
@@ -1638,20 +1835,26 @@ TEST_CASE("a save from another generator or other world data is refused") {
     };
     const auto generator = [](u32 version) { return std::bit_cast<std::array<std::byte, sizeof(u32)>>(version); };
     CHECK(LoadsWith(data, bytes));
-    CHECK_FALSE(LoadsWith(data, patched(GENERATOR_AT, generator(game::GENERATOR_VERSION + 1))));
-    CHECK_FALSE(LoadsWith(data, patched(GENERATOR_AT, generator(game::GENERATOR_VERSION - 1))));
+    CHECK(
+        RefusedAsWith(data, patched(GENERATOR_AT, generator(game::GENERATOR_VERSION + 1))) ==
+        std::pair{ game::SaveSection::World, game::Refused::GeneratorVersion }
+    );
+    CHECK(
+        RefusedAsWith(data, patched(GENERATOR_AT, generator(game::GENERATOR_VERSION - 1))) ==
+        std::pair{ game::SaveSection::World, game::Refused::GeneratorVersion }
+    );
     const auto otherBase = std::bit_cast<std::array<std::byte, sizeof(u64)>>(data.BaseHash() + 1);
-    CHECK_FALSE(LoadsWith(data, patched(BASE_AT, otherBase)));
+    CHECK(RefusedAsWith(data, patched(BASE_AT, otherBase)) == std::pair{ game::SaveSection::World, game::Refused::WorldData });
 
     // Another map or other names generate another world; other fights don't.
     core::GameData otherMap = data;
     otherMap.world = test::SmallWorld(true);
-    CHECK_FALSE(LoadsWith(otherMap, bytes));
+    CHECK(RefusedAsWith(otherMap, bytes) == std::pair{ game::SaveSection::World, game::Refused::WorldData });
     core::Names names = *data.names;
     names.surnames.front().weight += 1;
     core::GameData otherNames = data;
     otherNames.names = std::make_shared<const core::Names>(std::move(names));
-    CHECK_FALSE(LoadsWith(otherNames, bytes));
+    CHECK(RefusedAsWith(otherNames, bytes) == std::pair{ game::SaveSection::World, game::Refused::WorldData });
     core::GameData otherFights = data;
     otherFights.abilities.qiMax += 10;
     otherFights.fox.health += 100;
@@ -1770,9 +1973,11 @@ TEST_CASE("a world save whose world ID counter is behind its base's is refused, 
     };
     REQUIRE(with(baseNext) == sound);
     CHECK(LoadsWith(data, with(baseNext)));
-    CHECK(LoadsWith(data, with(baseNext + 1)));       // an ID handed out since, its entity gone
-    CHECK_FALSE(LoadsWith(data, with(baseNext - 1))); // the base's last NPC's ID would be handed out again
-    CHECK_FALSE(LoadsWith(data, with(1)));
+    CHECK(LoadsWith(data, with(baseNext + 1))); // an ID handed out since, its entity gone
+    CHECK(
+        RefusedAsWith(data, with(baseNext - 1)) == std::pair{ game::SaveSection::World, game::Refused::IdsBehind }
+    ); // the base's last NPC's ID would be handed out again
+    CHECK(RefusedAsWith(data, with(1)) == std::pair{ game::SaveSection::World, game::Refused::IdsBehind });
 }
 
 TEST_CASE("an arena save whose scratch world's ID counter is behind its entry build's is refused, and one at it loads") {
@@ -1796,9 +2001,11 @@ TEST_CASE("an arena save whose scratch world's ID counter is behind its entry bu
     const bool atItsPlace = with(builtNext) == sound;
     REQUIRE(atItsPlace);
     CHECK(LoadsWith(data, with(builtNext)));
-    CHECK(LoadsWith(data, with(builtNext + 1)));       // an ID handed out since, its entity gone
-    CHECK_FALSE(LoadsWith(data, with(builtNext - 1))); // the entry build's last NPC's ID would be handed out again
-    CHECK_FALSE(LoadsWith(data, with(1)));
+    CHECK(LoadsWith(data, with(builtNext + 1))); // an ID handed out since, its entity gone
+    CHECK(
+        RefusedAsWith(data, with(builtNext - 1)) == std::pair{ game::SaveSection::Scratch, game::Refused::IdsBehind }
+    ); // the entry build's last NPC's ID would be handed out again
+    CHECK(RefusedAsWith(data, with(1)) == std::pair{ game::SaveSection::Scratch, game::Refused::IdsBehind });
 }
 
 using test::ExploredOf;
@@ -1841,11 +2048,15 @@ TEST_CASE("a load refuses explored bits of the wrong size") {
     // The small map's 21 tiles fit one word.
     constexpr u32 TILES = test::small::TILES;
     const auto exploring = [](std::vector<u64> explored) { return WorldSaveAt({ .explored = std::move(explored) }); };
-    CHECK(LoadsWithMap(exploring({ u64{ 1 } << (TILES - 1) }))); // the last tile
-    CHECK_FALSE(LoadsWithMap(exploring({})));                    // a word short
-    CHECK_FALSE(LoadsWithMap(exploring({ 0, 0 })));              // a word too many
-    CHECK_FALSE(LoadsWithMap(exploring({ u64{ 1 } << TILES }))); // a bit past the last tile
-    CHECK_FALSE(LoadsWithMap(exploring({ ~u64{ 0 } })));
+    CHECK(LoadsWithMap(exploring({ u64{ 1 } << (TILES - 1) })));                                            // the last tile
+    CHECK(RefusedAsWithMap(exploring({})) == std::pair{ game::SaveSection::World, game::Refused::OffMap }); // a word short
+    CHECK(
+        RefusedAsWithMap(exploring({ 0, 0 })) == std::pair{ game::SaveSection::World, game::Refused::OffMap }
+    ); // a word too many
+    CHECK(
+        RefusedAsWithMap(exploring({ u64{ 1 } << TILES })) == std::pair{ game::SaveSection::World, game::Refused::OffMap }
+    ); // a bit past the last tile
+    CHECK(RefusedAsWithMap(exploring({ ~u64{ 0 } })) == std::pair{ game::SaveSection::World, game::Refused::OffMap });
 
     // A dev scene's scratch world never shows the map, so it has no tiles to explore and no sight.
     const core::GameData data = test::SmallData();
@@ -1869,15 +2080,23 @@ TEST_CASE("a load refuses explored bits of the wrong size") {
         );
     };
     CHECK(LoadsWithMap(scratch({})));
-    CHECK_FALSE(LoadsWithMap(scratch({ .explored = std::vector<u64>{ 0 } })));
-    CHECK_FALSE(LoadsWithMap(scratch({ .sight = 3 })));
+    CHECK(
+        RefusedAsWithMap(scratch({ .explored = std::vector<u64>{ 0 } })) ==
+        std::pair{ game::SaveSection::Scratch, game::Refused::OffMap }
+    );
+    CHECK(RefusedAsWithMap(scratch({ .sight = 3 })) == std::pair{ game::SaveSection::Scratch, game::Refused::OffMap });
 }
 
 TEST_CASE("a load refuses a sight radius past the farthest any sight reaches") {
     CHECK(LoadsWithMap(WorldSaveAt({ .sight = 0 })));
     CHECK(LoadsWithMap(WorldSaveAt({ .sight = core::MAX_SIGHT })));
-    CHECK_FALSE(LoadsWithMap(WorldSaveAt({ .sight = core::MAX_SIGHT + 1 })));
-    CHECK_FALSE(LoadsWithMap(WorldSaveAt({ .sight = ~u32{ 0 } }))); // where a row plus the radius would wrap
+    CHECK(
+        RefusedAsWithMap(WorldSaveAt({ .sight = core::MAX_SIGHT + 1 })) ==
+        std::pair{ game::SaveSection::World, game::Refused::OffMap }
+    );
+    CHECK(
+        RefusedAsWithMap(WorldSaveAt({ .sight = ~u32{ 0 } })) == std::pair{ game::SaveSection::World, game::Refused::OffMap }
+    ); // where a row plus the radius would wrap
 }
 
 } // namespace

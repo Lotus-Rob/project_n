@@ -2,11 +2,10 @@
 
 /// @file
 /// Host saves built by hand for tests, laid out as game::Host::Save writes one, so a test can load a state no run reaches
-/// cheaply (a world clock at a month's end, a refused mix of components). The format and versions must follow
-/// game/host.hpp's, or every load of them is refused for the version alone. The game's world is written as its
-/// difference from the world the loading game generates, so each save made for a game with the world map generates
-/// that world once: by default the small test map's (SmallData()), made in a moment; a dev scene's scratch world as its
-/// difference from the world the scene's entry build makes, so each such save builds that once.
+/// cheaply (a world clock at a month's end, a refused mix of components). The format and versions are game/host.hpp's. The
+/// game's world is written as its difference from the world the loading game generates, so each save made for a game with the
+/// world map generates that world once: by default the small test map's (SmallData()), made in a moment; a dev scene's scratch
+/// world as its difference from the world the scene's entry build makes, so each such save builds that once.
 
 #include "core/abilities.hpp"
 #include "core/archive.hpp"
@@ -25,6 +24,7 @@
 #include "core/volley.hpp"
 #include "game/combat.hpp"
 #include "game/components.hpp"
+#include "game/host.hpp"
 #include "game/npcs.hpp"
 #include "game/scene.hpp"
 #include "game/scenes.hpp"
@@ -42,12 +42,6 @@
 
 namespace test {
 
-/// The host's save format (game::ARENA_FORMAT).
-inline constexpr u32 HOST_FORMAT = 10;
-/// The active domain's version in a host save (5: the NPCs' homes).
-inline constexpr u32 ACTIVE_VERSION = 5;
-/// The world domain's version in a host save (8: each journey's plan names the profile it moves by).
-inline constexpr u32 WORLD_VERSION = 8;
 /// The active domain's saved components, in the host's order.
 using ActiveComponents = core::ComponentList<
     game::Body,
@@ -212,8 +206,8 @@ struct SetAside {
     const std::optional<core::Flash>& flash = std::nullopt,
     const std::optional<core::Seal>& seal = std::nullopt,
     core::SceneKey scene = game::ARENA_SCENE,
-    u32 worldVersion = WORLD_VERSION,
-    u32 activeVersion = ACTIVE_VERSION,
+    u32 worldVersion = game::WORLD_VERSION,
+    u32 activeVersion = game::ACTIVE_VERSION,
     const SavedClock& clock = {},
     const game::Travel& travel = game::Travel{},
     const std::optional<core::Journey>& route = std::nullopt,
@@ -231,12 +225,12 @@ struct SetAside {
     }();
     std::vector<std::byte> bytes;
     core::Writer writer{ bytes };
-    writer(HOST_FORMAT, static_cast<u8>(std::to_underlying(scene)), state.SceneIds().next);
+    writer(game::ARENA_FORMAT, static_cast<u8>(std::to_underlying(scene)), state.SceneIds().next);
     if (traits.devScene) {
         const core::State empty{ game::DOMAINS, EMPTY_SAVE_SEED };
         const SavedClock asideClock{ .paused = setAside.paused };
         WriteGameWorldSection(
-            writer, empty, baseData, WORLD_VERSION, asideClock, game::Travel{}, game::Relationships{}, setAside.place
+            writer, empty, baseData, game::WORLD_VERSION, asideClock, game::Travel{}, game::Relationships{}, setAside.place
         );
         WriteScratchSection(writer, scene, baseData, state, worldVersion, clock, travel, relationships);
     }
@@ -288,8 +282,8 @@ struct SetAside {
         std::nullopt,
         std::nullopt,
         game::WORLD_SCENE,
-        WORLD_VERSION,
-        ACTIVE_VERSION,
+        game::WORLD_VERSION,
+        game::ACTIVE_VERSION,
         clock,
         game::Travel{},
         std::nullopt,
@@ -311,8 +305,8 @@ struct SetAside {
         std::nullopt,
         std::nullopt,
         game::WORLD_SCENE,
-        WORLD_VERSION,
-        ACTIVE_VERSION,
+        game::WORLD_VERSION,
+        game::ACTIVE_VERSION,
         clock,
         game::Travel{},
         std::nullopt,
