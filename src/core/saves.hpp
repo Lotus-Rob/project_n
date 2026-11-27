@@ -7,6 +7,7 @@
 /// the caller's business (core::Logic); this only stores and fetches its bytes.
 
 #include "core/jobs.hpp"
+#include "core/save_file.hpp"
 #include "core/save_outcome.hpp"
 
 #include <cstddef>
@@ -30,10 +31,12 @@ struct SavedState {
 class Saves {
 public:
     /// Saves to and loads from `slot`, writing on `jobs`, which must outlive it; with an empty
-    /// path, writes and reads are refused with a warning (no folder for saves was found).
-    Saves(std::filesystem::path slot, Jobs& jobs)
+    /// path, writes and reads are refused with a warning (no folder for saves was found). With
+    /// Backup::None a write keeps no backup and a read never falls back to one.
+    Saves(std::filesystem::path slot, Jobs& jobs, Backup backup = Backup::Keep)
       : m_slot{ std::move(slot) }
       , m_jobs{ &jobs }
+      , m_backup{ backup }
       , m_outcome{ std::make_shared<Outcome>() } {
     }
     Saves(const Saves&) = delete;
@@ -52,7 +55,7 @@ public:
     [[nodiscard]] std::optional<std::expected<void, SaveFailure>> TakeWritten();
 
     /// Waits for a write in progress, then reads the slot (core::ReadSaveFile); a slot that is
-    /// missing or damaged is read from its backup (core::BackupOf), which is logged as a warning.
+    /// missing or damaged is read from its backup (core::BackupOf) unless the slot keeps none, which is logged as a warning.
     /// With no slot: LoadFailure::NoFolder. On the thread that created the job system.
     [[nodiscard]] std::expected<SavedState, LoadRefusal> Read();
 
@@ -64,6 +67,7 @@ public:
 private:
     std::filesystem::path m_slot;
     Jobs* m_jobs;
+    Backup m_backup;
 
     /// The last finished write's outcome, shared with the job that sets it, which may outlive a call.
     struct Outcome {

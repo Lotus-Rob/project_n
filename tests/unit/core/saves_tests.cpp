@@ -1,5 +1,6 @@
 #include "core/cxx23.hpp" // IWYU pragma: keep
 #include "core/jobs.hpp"
+#include "core/save_file.hpp"
 #include "core/saves.hpp"
 
 #include <doctest/doctest.h>
@@ -66,7 +67,8 @@ TEST_CASE("with no slot, writes are refused and reads fail") {
     core::Saves saves({}, jobs);
     saves.Write(State(SIZE, 0));
     const auto read = saves.Read();
-    CHECK_FALSE(read.has_value());
+    REQUIRE_FALSE(read.has_value());
+    CHECK(read.error().kind == core::LoadFailure::NoFolder);
 }
 
 TEST_CASE("reading an empty slot fails") {
@@ -188,6 +190,66 @@ TEST_CASE("with no slot, a write's outcome is no folder") {
     const std::expected<void, core::SaveFailure> outcome = *taken;
     REQUIRE_FALSE(outcome.has_value());
     CHECK(outcome.error() == core::SaveFailure::NoFolder);
+}
+
+TEST_CASE("a third save leaves the second as the backup a damaged slot is read from") {
+    constexpr std::size_t SIZE = 1'000;
+    constexpr u8 FIRST = 1;
+    constexpr u8 SECOND = 2;
+    constexpr u8 THIRD = 3;
+    constexpr std::uintmax_t CUT = 10;
+    const Folder folder{ "third" };
+    core::Jobs jobs{ 2 };
+    core::Saves saves(folder.Slot(), jobs);
+    saves.Write(State(SIZE, FIRST));
+    saves.Write(State(SIZE, SECOND));
+    saves.Write(State(SIZE, THIRD));
+    REQUIRE(jobs.WaitForBackground());
+    std::filesystem::resize_file(folder.Slot(), CUT);
+    const auto read = saves.Read();
+    REQUIRE(read.has_value());
+    CHECK(read->bytes == State(SIZE, SECOND));
+}
+
+TEST_CASE("two writes back to back leave the second's outcome, taken once") {
+    constexpr std::size_t SIZE = 1'000;
+    const Folder folder{ "two_outcomes" };
+    core::Jobs jobs{ 2 };
+    core::Saves saves(folder.Slot(), jobs);
+    saves.Write(State(SIZE, 1));
+    saves.Write(State(SIZE, 2));
+    REQUIRE(jobs.WaitForBackground());
+    const auto taken = saves.TakeWritten();
+    if (!taken.has_value()) {
+        FAIL("no outcome was kept");
+        return;
+    }
+    const std::expected<void, core::SaveFailure> outcome = *taken;
+    CHECK(outcome.has_value());
+    CHECK_FALSE(saves.TakeWritten().has_value());
+    const auto read = saves.Read();
+    REQUIRE(read.has_value());
+    CHECK(read->bytes == State(SIZE, 2));
+}
+
+TEST_CASE("a slot kept without a backup writes no backup and is never read from one") {
+    constexpr std::size_t SIZE = 1'000;
+    constexpr std::uintmax_t CUT = 10;
+    const Folder folder{ "no_backup" };
+    core::Jobs jobs{ 2 };
+    core::Saves saves(folder.Slot(), jobs, core::Backup::None);
+    saves.Write(State(SIZE, 1));
+    saves.Write(State(SIZE, 2));
+    REQUIRE(jobs.WaitForBackground());
+    const bool backupExists = std::filesystem::exists(core::BackupOf(folder.Slot()));
+    CHECK_FALSE(backupExists);
+
+    // A backup left by an older game must not stand in for the damaged slot.
+    std::filesystem::copy_file(folder.Slot(), core::BackupOf(folder.Slot()));
+    std::filesystem::resize_file(folder.Slot(), CUT);
+    const auto read = saves.Read();
+    REQUIRE_FALSE(read.has_value());
+    CHECK(read.error().kind == core::LoadFailure::Damaged);
 }
 
 } // namespace

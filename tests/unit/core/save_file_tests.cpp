@@ -301,4 +301,37 @@ TEST_CASE("write failures are told apart by kind") {
     CHECK(core::SaveFailureOf(std::make_error_code(std::errc::io_error)) == core::SaveFailure::Other);
 }
 
+TEST_CASE("a third save replaces the backup with the second") {
+    constexpr std::size_t FIRST = 1'000;
+    constexpr std::size_t SECOND = 2'000;
+    constexpr std::size_t THIRD = 3'000;
+    const Scratch scratch{ "third" };
+    const std::filesystem::path path = scratch.Folder() / "slot.pns";
+    REQUIRE(core::WriteSaveFile(path, Pattern(FIRST)).has_value());
+    REQUIRE(core::WriteSaveFile(path, Pattern(SECOND)).has_value());
+    REQUIRE(core::WriteSaveFile(path, Pattern(THIRD)).has_value());
+
+    const auto backup = core::ReadSaveFile(core::BackupOf(path));
+    REQUIRE(backup.has_value());
+    CHECK(*backup == Pattern(SECOND));
+    const auto slot = core::ReadSaveFile(path);
+    REQUIRE(slot.has_value());
+    CHECK(*slot == Pattern(THIRD));
+}
+
+TEST_CASE("a save written without a backup leaves no backup") {
+    constexpr std::size_t FIRST = 1'000;
+    constexpr std::size_t SECOND = 2'000;
+    const Scratch scratch{ "no_backup" };
+    const std::filesystem::path path = scratch.Folder() / "slot.pns";
+    REQUIRE(core::WriteSaveFile(path, Pattern(FIRST), core::Backup::None).has_value());
+    REQUIRE(core::WriteSaveFile(path, Pattern(SECOND), core::Backup::None).has_value());
+
+    const bool backupExists = std::filesystem::exists(core::BackupOf(path));
+    CHECK_FALSE(backupExists);
+    const auto slot = core::ReadSaveFile(path);
+    REQUIRE(slot.has_value());
+    CHECK(*slot == Pattern(SECOND));
+}
+
 } // namespace

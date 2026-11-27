@@ -16,16 +16,25 @@ void Saves::Write(std::vector<std::byte> state) {
         m_outcome->written = std::unexpected{ SaveFailure::NoFolder };
         return;
     }
-    m_jobs->Background([slot = m_slot, bytes = std::move(state), outcome = m_outcome] {
-        const std::expected<void, SaveFileError> written = WriteSaveFile(slot, bytes);
-        if (written) {
-            PN_LOG_INFO("saved the game to {}", PathText(slot));
+    m_jobs->Background([slot = m_slot, bytes = std::move(state), outcome = m_outcome, backup = m_backup] {
+        const auto keep = [&outcome](std::expected<void, SaveFailure> result) {
+            const std::scoped_lock lock{ outcome->mutex };
+            outcome->written = result;
+        };
+        try {
+            const std::expected<void, SaveFileError> written = WriteSaveFile(slot, bytes, backup);
+            if (written) {
+                PN_LOG_INFO("saved the game to {}", PathText(slot));
+            }
+            else {
+                PN_LOG_ERROR("{}", written.error().message);
+            }
+            keep(written ? std::expected<void, SaveFailure>{} : std::unexpected{ written.error().kind });
         }
-        else {
-            PN_LOG_ERROR("{}", written.error().message);
+        catch (...) {
+            keep(std::unexpected{ SaveFailure::Other });
+            throw; // the job system logs it
         }
-        const std::scoped_lock lock{ outcome->mutex };
-        outcome->written = written ? std::expected<void, SaveFailure>{} : std::unexpected{ written.error().kind };
     });
 }
 
@@ -48,6 +57,9 @@ std::expected<SavedState, LoadRefusal> Saves::Read() {
         return SavedState{ .bytes = std::move(*slot) };
     }
     if (slot.error().kind != LoadFailure::Damaged && slot.error().kind != LoadFailure::NoSave) {
+        return std::unexpected{ std::move(slot.error()) };
+    }
+    if (m_backup == Backup::None) {
         return std::unexpected{ std::move(slot.error()) };
     }
     std::expected<std::vector<std::byte>, LoadRefusal> backup = ReadSaveFile(BackupOf(m_slot));
