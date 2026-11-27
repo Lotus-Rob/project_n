@@ -1286,6 +1286,88 @@ TEST_CASE("a plan to an unreachable city is refused") {
     CHECK_FALSE(loads(farFuture, &paths));
 }
 
+// The world's NPCs of `state` spawned and sent travelling, and a visit plan for each of the first `count`.
+struct Travellers {
+    core::State state{ game::DOMAINS, STATE_SEED };
+    std::vector<core::StableId> npcs;
+
+    explicit Travellers(std::size_t count) {
+        for (std::size_t made = 0; made < count; ++made) {
+            const core::StableId npc = game::SpawnNpc(state, 0, HOME);
+            state[game::WORLD].Entities().get<game::Npc>(state[game::WORLD].Find(npc)).action = game::Action::Travel;
+            npcs.push_back(npc);
+        }
+    }
+
+    [[nodiscard]] static core::VisitPlan PlanFor(core::StableId npc) {
+        return {
+            .members = { npc }, .home = HOME, .destination = NEAR, .from = 0, .departTick = 0, .stayDays = STAY_DAYS, .seed = 1
+        };
+    }
+
+    // Whether a delta without a base holding `plans` loads, over `map` and its `paths`; a load that fails fails its reader.
+    bool Loads(const std::vector<core::VisitPlan>& plans, const core::WorldMap& map, core::Paths& paths) const {
+        game::Travel travel;
+        std::vector<std::byte> bytes;
+        core::Writer writer{ bytes };
+        writer(std::vector<u64>{}, plans, std::vector<core::Journey>{}, u64{ 0 });
+        core::Reader reader{ bytes };
+        const bool loaded = travel.LoadDelta(reader, game::Travel{}, state, &map, &paths);
+        CHECK(loaded != reader.Failed());
+        return loaded;
+    }
+};
+
+TEST_CASE("journeys naming an NPC that isn't there are refused before any route is rebuilt") {
+    const std::shared_ptr<const core::WorldMap> map = VisitMap();
+    core::Paths paths{ map };
+    Travellers world(2);
+    const core::StableId gone = world.npcs.back();
+    world.state.Destroy(gone);
+    const std::vector<core::VisitPlan> missing{ Travellers::PlanFor(gone) };
+    const bool fits = game::PlansFit(missing, {}, world.state);
+    CHECK_FALSE(fits);
+    CHECK_FALSE(world.Loads(missing, *map, paths));
+    const std::vector<core::VisitPlan> present{ Travellers::PlanFor(world.npcs.front()) };
+    const bool presentFits = game::PlansFit(present, {}, world.state);
+    CHECK(presentFits);
+    CHECK(world.Loads(present, *map, paths));
+}
+
+TEST_CASE("more journeys than NPCs are refused") {
+    const std::shared_ptr<const core::WorldMap> map = VisitMap();
+    core::Paths paths{ map };
+    Travellers world(1);
+    const core::StableId only = world.npcs.front();
+    const std::vector<core::VisitPlan> twice{ Travellers::PlanFor(only), Travellers::PlanFor(only) };
+    const bool fits = game::PlansFit(twice, {}, world.state);
+    CHECK_FALSE(fits);
+    CHECK_FALSE(world.Loads(twice, *map, paths));
+}
+
+TEST_CASE("an NPC in two journeys is refused") {
+    const std::shared_ptr<const core::WorldMap> map = VisitMap();
+    core::Paths paths{ map };
+    Travellers world(2);
+    const std::vector<core::VisitPlan> shared{ Travellers::PlanFor(world.npcs.front()),
+                                               Travellers::PlanFor(world.npcs.front()) };
+    const bool fits = game::PlansFit(shared, {}, world.state);
+    CHECK_FALSE(fits);
+    CHECK_FALSE(world.Loads(shared, *map, paths));
+    const std::vector<core::VisitPlan> apart{ Travellers::PlanFor(world.npcs.front()), Travellers::PlanFor(world.npcs.back()) };
+    const bool apartFit = game::PlansFit(apart, {}, world.state);
+    CHECK(apartFit);
+}
+
+TEST_CASE("journeys naming an NPC that stays home are refused") {
+    Travellers world(1);
+    world.state[game::WORLD].Entities().get<game::Npc>(world.state[game::WORLD].Find(world.npcs.front())).action =
+        game::Action::Rest;
+    const std::vector<core::VisitPlan> resting{ Travellers::PlanFor(world.npcs.front()) };
+    const bool fits = game::PlansFit(resting, {}, world.state);
+    CHECK_FALSE(fits);
+}
+
 TEST_CASE("a wary traveller's journey saves as its plan and loads by the same profile") {
     const std::shared_ptr<const core::WorldMap> map = DangerMap();
     core::Paths paths{ map };

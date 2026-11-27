@@ -805,11 +805,12 @@ std::vector<core::Seal> ReadSeals(core::Reader& archive) {
 } // namespace
 
 void Combat::Load(core::Reader& archive) {
+    // A target's fields, and a flight's least: its fixed fields and one target, which it always has.
+    constexpr std::size_t TARGET_BYTES = sizeof(core::StableId) + (2 * sizeof(core::Vec2)) + sizeof(u64);
     std::vector<u64> respawns = ReadRespawns(archive);
-    // Each volley and each target takes more than a u64, so a count past this is malformed.
     u64 count = 0;
     archive(count);
-    if (count > archive.Remaining() / sizeof(u64)) {
+    if (count > archive.Remaining() / (TARGET_BYTES + sizeof(u64))) {
         archive.Fail();
     }
     std::vector<Flight> flights;
@@ -819,15 +820,16 @@ void Combat::Load(core::Reader& archive) {
         archive(flight.volley, flight.ability, flight.element, flight.damage, flight.affliction, flight.resolved);
         u64 targets = 0;
         archive(targets);
-        if (archive.Failed() || targets == 0 || targets > archive.Remaining() / sizeof(u64) || !flight.volley.Valid() ||
+        if (archive.Failed() || targets == 0 || targets > core::MAX_VOLLEY_COUNT ||
+            targets > archive.Remaining() / TARGET_BYTES || !flight.volley.Valid() ||
             flight.ability == core::AbilityKind::None || std::to_underlying(flight.ability) >= core::ABILITY_KINDS ||
             std::to_underlying(flight.element) >= core::HIT_KINDS || flight.damage < 0 || !flight.affliction.Valid() ||
             flight.resolved > flight.volley.shape.count) {
             archive.Fail();
             break;
         }
-        flight.targets.resize(static_cast<std::size_t>(targets));
-        for (core::VolleyTarget& target : flight.targets) {
+        for (u64 read = 0; read < targets && !archive.Failed(); ++read) {
+            core::VolleyTarget& target = flight.targets.emplace_back();
             archive(target);
             if (!core::IsFinite(target.previous) || !core::IsFinite(target.current) ||
                 (target.entity == core::StableId{} && target.diedTick == 0)) {

@@ -53,6 +53,15 @@ struct JournalEntry {
 /// tiles are on the map, one arrive tick each from 0 and rising, and its end tick fits an i64.
 [[nodiscard]] bool LegSound(const core::Leg& leg, const core::WorldMap& map);
 
+/// Whether the visits `plans` and the journeys `whole`, read from a save, can be made of `state`'s NPCs: no more journeys
+/// than world NPCs, and every member a world NPC on its way (Action::Travel) who is in no two journeys. Checked before
+/// any plan is rebuilt, so a save naming people who aren't there costs no routes.
+[[nodiscard]] bool PlansFit(
+    std::span<const core::VisitPlan> plans,
+    std::span<const core::Journey> whole,
+    const core::State& state
+);
+
 /// Gives `data` a world map whose travel share (core::TravelRules::sharePerMille) is `sharePerMille`, the rest of the map
 /// and its rules alike, so the data's hash follows it; the map it had stays as it was for whoever else holds it. Refused,
 /// leaving `data` as it was, for data without a world map or a share past core::MOST_SHARE_PER_MILLE.
