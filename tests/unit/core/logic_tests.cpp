@@ -1,5 +1,6 @@
 #include "core/cxx23.hpp" // IWYU pragma: keep
 #include "core/logic.hpp"
+#include "core/path_text.hpp"
 #include "core/save_file.hpp"
 #include "core/scene_reports.hpp"
 #include "support/log_file.hpp"
@@ -787,7 +788,8 @@ TEST_CASE("a refused load is logged once at WARNING with the simulation's reason
     static_cast<void>(rig.Burst(1));
     REQUIRE(rig.jobs.WaitForBackground());
     rig.simulation.rejectLoads = true;
-    rig.simulation.refusal = { .kind = core::LoadFailure::Malformed, .message = "save refused: its scene's route doesn't fit" };
+    rig.simulation.refusal = { .kind = core::LoadFailure::Malformed,
+                               .message = "the save's scene holds a route the player couldn't walk" };
     const std::size_t before = test::LogText("logic_tests").size();
     rig.handover.SendInput({ .kind = core::ActionKind::Load });
     static_cast<void>(rig.Burst(1));
@@ -795,7 +797,29 @@ TEST_CASE("a refused load is logged once at WARNING with the simulation's reason
     CAPTURE(logged);
     CHECK(test::LinesAt(logged, "WARNING") == 1);
     CHECK(test::LinesAt(logged, "ERROR") == 0);
-    CHECK(logged.contains("not loaded: save refused: its scene's route doesn't fit"));
+    CHECK(logged.contains(
+        std::format("save not loaded: {}: the save's scene holds a route the player couldn't walk", core::PathText(slot.File()))
+    ));
+}
+
+TEST_CASE("a refused load read from the backup names the backup") {
+    const SaveSlot slot{ "refused_backup" };
+    Rig rig(slot.File());
+    for (u32 save = 0; save < 2; ++save) { // the second keeps the first as the backup
+        rig.handover.SendInput({ .kind = core::ActionKind::Save });
+        static_cast<void>(rig.Burst(1));
+        REQUIRE(rig.jobs.WaitForBackground());
+    }
+    REQUIRE(std::filesystem::remove(slot.File()));
+    rig.simulation.rejectLoads = true;
+    const std::size_t before = test::LogText("logic_tests").size();
+    rig.handover.SendInput({ .kind = core::ActionKind::Load });
+    static_cast<void>(rig.Burst(1));
+    const std::string logged = test::LogText("logic_tests").substr(before);
+    CAPTURE(logged);
+    CHECK(logged.contains(
+        std::format("save not loaded: {}: the recorder rejects loads", core::PathText(core::BackupOf(slot.File())))
+    ));
 }
 
 TEST_CASE("with no save slot, Save and Load are refused") {

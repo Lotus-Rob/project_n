@@ -501,12 +501,23 @@ TEST_CASE("a refused load tells the player its kind and the log what was found")
     CHECK(loaded.error().kind == core::LoadFailure::OtherVersion);
     CHECK(
         loaded.error().message == std::format(
-                                      "save refused: its world was made by another world generator: world generator version "
-                                      "{}, and this game's is {}",
+                                      "the save's world was made by another world generator: world generator version {}, "
+                                      "and this game's is {}",
                                       game::GENERATOR_VERSION + 1,
                                       game::GENERATOR_VERSION
                                   )
     );
+}
+
+TEST_CASE("a refusal tells the player another version, another world or a malformed save") {
+    // The first and the last check of each kind, and those between that tell another world.
+    CHECK(game::FailureOf(game::Refused::Format) == core::LoadFailure::OtherVersion);
+    CHECK(game::FailureOf(game::Refused::Layout) == core::LoadFailure::OtherVersion);
+    CHECK(game::FailureOf(game::Refused::NeedsWorldMap) == core::LoadFailure::OtherWorld);
+    CHECK(game::FailureOf(game::Refused::WorldData) == core::LoadFailure::OtherWorld);
+    CHECK(game::FailureOf(game::Refused::BaseWorld) == core::LoadFailure::OtherWorld);
+    CHECK(game::FailureOf(game::Refused::Truncated) == core::LoadFailure::Malformed);
+    CHECK(game::FailureOf(game::Refused::SealsStartLate) == core::LoadFailure::Malformed);
 }
 
 TEST_CASE("a sound save built as the refusals below build theirs is loaded") {

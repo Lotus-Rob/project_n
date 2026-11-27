@@ -757,7 +757,8 @@ std::expected<SavedScene, HostRefusal> ReadScene(core::Reader& archive, WorldSta
         return Refuse(SECTION, Refused::Combat);
     }
     if (archive.Remaining() != 0) {
-        return Refuse(SECTION, Refused::TrailingBytes, std::format("{} bytes", archive.Remaining()));
+        const std::size_t extra = archive.Remaining();
+        return Refuse(SECTION, Refused::TrailingBytes, std::format("{} {}", extra, extra == 1 ? "byte" : "bytes"));
     }
     return scene;
 }
@@ -1834,22 +1835,49 @@ std::expected<void, HostRefusal> Host::Read(core::Reader& archive, u64 simulatio
 }
 
 core::LoadFailure FailureOf(Refused reason) {
-    if (reason == Refused::Format || reason == Refused::GeneratorVersion || reason == Refused::Version ||
-        reason == Refused::Layout) {
-        return core::LoadFailure::OtherVersion;
-    }
-    if (reason == Refused::NeedsWorldMap || reason == Refused::WorldData || reason == Refused::BaseWorld) {
-        return core::LoadFailure::OtherWorld;
-    }
-    return core::LoadFailure::Malformed;
+    using enum core::LoadFailure;
+    // A table rather than a switch, which Clang's warnings reject either way: its size check fails the build when a reason
+    // is added without its kind.
+    static constexpr std::array<core::LoadFailure, 28> KINDS{ {
+        Malformed,    // Truncated
+        OtherVersion, // Format
+        Malformed,    // UnknownScene
+        OtherWorld,   // NeedsWorldMap
+        OtherVersion, // GeneratorVersion
+        OtherWorld,   // WorldData
+        OtherWorld,   // BaseWorld
+        OtherVersion, // Version
+        OtherVersion, // Layout
+        Malformed,    // Counters
+        Malformed,    // IdsBehind
+        Malformed,    // Delta
+        Malformed,    // Order
+        Malformed,    // Relationships
+        Malformed,    // Journeys
+        Malformed,    // SceneDomain
+        Malformed,    // Route
+        Malformed,    // Combat
+        Malformed,    // TrailingBytes
+        Malformed,    // Inconsistent
+        Malformed,    // OffMap
+        Malformed,    // RelationshipsOutside
+        Malformed,    // OnPortal
+        Malformed,    // PlayerMissing
+        Malformed,    // RouteDoesntFit
+        Malformed,    // AimsAtMissing
+        Malformed,    // FlashesStartLate
+        Malformed,    // SealsStartLate
+    } };
+    static_assert(KINDS.size() == std::size_t{ std::to_underlying(Refused::SealsStartLate) } + 1, "a kind for every check");
+    return KINDS.at(std::to_underlying(reason));
 }
 
 std::string Describe(const HostRefusal& refusal) {
     static constexpr std::array<std::string_view, 4> SECTIONS{ {
-        "its header",
-        "its world",
-        "its scratch world",
-        "its scene",
+        "the save's header",
+        "the save's world",
+        "the save's scratch world",
+        "the save's scene",
     } };
     static_assert(SECTIONS.size() == std::size_t{ std::to_underlying(SaveSection::Scene) } + 1, "a name per section");
     // Each follows its section's name.
@@ -1875,7 +1903,7 @@ std::string Describe(const HostRefusal& refusal) {
         "is followed by bytes after the state",
         "holds entities whose components don't fit together",
         "holds NPCs, a clock, a pause, a place, explored tiles or a sight radius that don't fit its map",
-        "holds relationships naming an NPC that isn't there or met after its calendar",
+        "holds relationships naming an NPC that isn't there",
         "keeps a place on the world map in its portal's step area",
         "names a player with no body in the scene",
         "holds a route the player couldn't walk",
@@ -1884,9 +1912,8 @@ std::string Describe(const HostRefusal& refusal) {
         "holds a seal that starts after the save was made",
     } };
     static_assert(FAILED.size() == std::size_t{ std::to_underlying(Refused::SealsStartLate) } + 1, "words for every check");
-    std::string text = std::format(
-        "save refused: {} {}", SECTIONS.at(std::to_underlying(refusal.section)), FAILED.at(std::to_underlying(refusal.reason))
-    );
+    std::string text =
+        std::format("{} {}", SECTIONS.at(std::to_underlying(refusal.section)), FAILED.at(std::to_underlying(refusal.reason)));
     if (!refusal.detail.empty()) {
         text += std::format(": {}", refusal.detail);
     }

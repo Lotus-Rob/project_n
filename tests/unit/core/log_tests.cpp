@@ -6,10 +6,10 @@
 
 namespace {
 
-// Quill's loggers live for the whole process, so every test here shares the one log StartedLogFolder() starts, seeded
-// with logs from earlier runs.
 using test::ReadText;
 
+// Quill's loggers live for the whole process, so every test here shares the one log StartedLogFolder() starts, seeded
+// with logs from earlier runs.
 std::filesystem::path StartedLogFolder() {
     return test::StartedLogFolder("log_tests");
 }
