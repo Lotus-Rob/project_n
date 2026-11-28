@@ -1864,6 +1864,117 @@ TEST_CASE("a save from another generator or other world data is refused") {
     CHECK(LoadsWith(otherFights, bytes));
 }
 
+// Where `bytes` hold `value` (as a u64), first to last.
+std::vector<std::size_t> OffsetsOf(const std::vector<std::byte>& bytes, u64 value) {
+    const auto pattern = std::bit_cast<std::array<std::byte, sizeof(u64)>>(value);
+    std::vector<std::size_t> offsets;
+    for (auto found = std::ranges::search(bytes, pattern); !found.empty();
+         found = std::ranges::search(found.begin() + 1, bytes.end(), pattern.begin(), pattern.end())) {
+        offsets.push_back(static_cast<std::size_t>(found.begin() - bytes.begin()));
+    }
+    return offsets;
+}
+
+// `bytes` with the one place they hold `was` (as a u64) holding `now` instead; fails the test unless they hold it once.
+std::vector<std::byte> Replaced(const std::vector<std::byte>& bytes, u64 was, u64 now) {
+    const std::vector<std::size_t> offsets = OffsetsOf(bytes, was);
+    REQUIRE(offsets.size() == 1);
+    return Patched(bytes, offsets.front(), now);
+}
+
+// What a host on `data` tells of its refusal of `bytes`; fails the test when it loads them.
+core::LoadRefusal LoadRefusalWith(const core::GameData& data, const std::vector<std::byte>& bytes) {
+    game::Host game(test::TestManifest(), game::ARENA_SCENE, data);
+    core::Reader reader{ bytes };
+    std::expected<void, core::LoadRefusal> loaded = game.Load(reader, SAVED_TICK);
+    REQUIRE_FALSE(loaded.has_value());
+    return std::move(loaded.error());
+}
+
+TEST_CASE("a save whose base world hashes otherwise is refused as its base world, naming both") {
+    const core::GameData data = test::SmallData();
+    core::Paths paths{ data.world };
+    const u64 base = game::BaseWorldHash(test::GeneratedWorld(data, test::EMPTY_SAVE_SEED, &paths));
+    const std::vector<std::byte> sound = WorldSaveAt({});
+    const std::vector<std::byte> other = Replaced(sound, base, base + 1);
+    CHECK(LoadsWithMap(sound));
+    CHECK(RefusedAsWithMap(other) == std::pair{ game::SaveSection::World, game::Refused::BaseWorld });
+    const core::LoadRefusal refusal = LoadRefusalWith(data, other);
+    CHECK(refusal.kind == core::LoadFailure::OtherWorld);
+    CHECK(refusal.message.contains(std::format("{:016x}", base + 1)));
+    CHECK(refusal.message.contains(std::format("{:016x}", base)));
+}
+
+TEST_CASE("a dev scene's save whose build hashes otherwise is refused as its base") {
+    const core::State state{ game::DOMAINS, STATE_SEED };
+    const std::vector<std::byte> sound = ArenaSave(state);
+    const u64 built = game::BaseWorldHash(test::ScratchBase(game::ARENA_SCENE, game::BuiltInData()));
+    CHECK(Loads(sound));
+    CHECK(RefusedAs(Replaced(sound, built, built + 1)) == std::pair{ game::SaveSection::Scratch, game::Refused::BaseWorld });
+}
+
+TEST_CASE("a save whose world layout differs is refused as its layout") {
+    const std::vector<std::byte> world = WorldSaveAt({});
+    CHECK(
+        RefusedAsWithMap(Replaced(world, game::WorldLayout(), game::WorldLayout() + 1)) ==
+        std::pair{ game::SaveSection::World, game::Refused::Layout }
+    );
+    // A dev scene's save holds the layout in the game's world, then in the scratch world.
+    const std::vector<std::byte> arena = ArenaSave(core::State{ game::DOMAINS, STATE_SEED });
+    const std::vector<std::size_t> layouts = OffsetsOf(arena, game::WorldLayout());
+    REQUIRE(layouts.size() == 2);
+    CHECK(
+        RefusedAs(Patched(arena, layouts.front(), game::WorldLayout() + 1)) ==
+        std::pair{ game::SaveSection::World, game::Refused::Layout }
+    );
+    CHECK(
+        RefusedAs(Patched(arena, layouts.back(), game::WorldLayout() + 1)) ==
+        std::pair{ game::SaveSection::Scratch, game::Refused::Layout }
+    );
+}
+
+TEST_CASE("a save whose scene layout differs is refused as its layout") {
+    const std::vector<std::byte> bytes = WorldSaveAt({});
+    CHECK(LoadsWithMap(bytes));
+    CHECK(
+        RefusedAsWithMap(Replaced(bytes, game::ActiveLayout(), game::ActiveLayout() + 1)) ==
+        std::pair{ game::SaveSection::Scene, game::Refused::Layout }
+    );
+}
+
+// `bytes` as a game wrote them before its sections held the layouts and the base world's hash: the world's version, which
+// stood where it stands now, lowered to `worldVersion` and the active domain's to `activeVersion`, and the fields after
+// each that it lacked left out.
+std::vector<std::byte> BeforeLayouts(const std::vector<std::byte>& bytes, u32 worldVersion, u32 activeVersion) {
+    const std::vector<std::size_t> worldLayout = OffsetsOf(bytes, game::WorldLayout());
+    const std::vector<std::size_t> activeLayout = OffsetsOf(bytes, game::ActiveLayout());
+    REQUIRE(worldLayout.size() == 1);
+    REQUIRE(activeLayout.size() == 1);
+    REQUIRE(worldLayout.front() < activeLayout.front());
+    std::vector<std::byte> old = Patched(bytes, activeLayout.front() - sizeof(u32), activeVersion);
+    const auto activeAt = old.begin() + static_cast<std::ptrdiff_t>(activeLayout.front());
+    old.erase(activeAt, activeAt + sizeof(u64));
+    old = Patched(std::move(old), worldLayout.front() - sizeof(u32), worldVersion);
+    const auto worldAt = old.begin() + static_cast<std::ptrdiff_t>(worldLayout.front());
+    old.erase(worldAt, worldAt + sizeof(u64) + sizeof(u64)); // the layout and the base world's hash
+    return old;
+}
+
+TEST_CASE("a save from before the base world hash is refused as its version") {
+    constexpr u32 OLD_WORLD = 8;
+    constexpr u32 OLD_ACTIVE = 5;
+    const std::vector<std::byte> bytes = WorldSaveAt({});
+    REQUIRE(BeforeLayouts(bytes, WORLD_VERSION, ACTIVE_VERSION).size() + (3 * sizeof(u64)) == bytes.size());
+    const std::vector<std::byte> old = BeforeLayouts(bytes, OLD_WORLD, OLD_ACTIVE);
+    CHECK(RefusedAsWithMap(old) == std::pair{ game::SaveSection::World, game::Refused::Version });
+    const core::LoadRefusal refusal = LoadRefusalWith(test::SmallData(), old);
+    CHECK(refusal.kind == core::LoadFailure::OtherVersion);
+    CHECK(
+        refusal.message ==
+        std::format("the save's world is of another version: version {}, and this game's is {}", OLD_WORLD, WORLD_VERSION)
+    );
+}
+
 TEST_CASE("a save made on the world map mid-journey and mid-stay, loaded after a dev scene, has every traveller in place") {
     constexpr u64 SAVED_AT = 10;
     const std::array<core::Action, 1> cycle{ { { .kind = core::ActionKind::CycleScene } } };

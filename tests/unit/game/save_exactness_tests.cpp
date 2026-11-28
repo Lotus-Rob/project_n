@@ -497,6 +497,31 @@ TEST_CASE("the save fuzz target's seeds load in its game") {
     CHECK(scratch.size() < SMALL);
 }
 
+// The save fuzz target's committed seed `name` (tests/fuzz/corpus/save/), as bytes; empty when it can't be read.
+std::vector<std::byte> CommittedSeed(std::string_view name) {
+    const std::filesystem::path path = std::filesystem::path{ PN_FUZZ_CORPUS } / "save" / name;
+    std::ifstream file{ path, std::ios::binary };
+    std::vector<std::byte> bytes;
+    std::ranges::transform(
+        std::istreambuf_iterator<char>{ file }, std::istreambuf_iterator<char>{}, std::back_inserter(bytes), [](char byte) {
+            return std::byte{ static_cast<u8>(byte) };
+        }
+    );
+    return bytes;
+}
+
+TEST_CASE("the committed save seeds load in the save fuzz target's game") {
+    // Every preset makes the same base world from the seeds' identity, so a seed written on one loads on all.
+    std::string refused; // the names of those refused
+    for (const std::string_view name : { "fight", "world", "delta", "scratch" }) {
+        if (!FuzzGameLoads(CommittedSeed(name))) {
+            refused += std::format(" {}", name);
+        }
+    }
+    CAPTURE(refused);
+    CHECK(refused.empty());
+}
+
 // Not part of a run: `--test-case='write the delta save seed' --no-skip` (tests/AGENTS.md) writes the fuzz seed.
 TEST_CASE("write the delta save seed" * doctest::skip()) {
     WriteSeed("delta", DeltaSeed());

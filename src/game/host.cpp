@@ -5,6 +5,7 @@
 #include "core/delta.hpp"
 #include "core/fog.hpp"
 #include "core/instances.hpp"
+#include "core/layout.hpp"
 #include "core/log.hpp"
 #include "core/profile.hpp"
 #include "core/random.hpp"
@@ -44,8 +45,6 @@ f32 Rise(u64 age, u64 rise) {
 constexpr u32 DEBUG_BURST_HITS = 4'000;
 constexpr u32 DEBUG_BURST_MAX = 99;
 constexpr u32 USE_DEBUG_BURST = 2; // the burst's ability use source (core::AbilityUse); the arena's aura is 1
-
-constexpr u64 SEED = 0x5eed;
 
 // The portal as drawn: a ground seal twice its step area (PORTAL_RADIUS), so the step lands on its inner rings, and its
 // caption PORTAL_RADIUS over its point, just past the far rim of the seal's squashed ellipse (PORTAL_DEPTH_RATIO of its
@@ -120,13 +119,14 @@ void HashWorld(core::Hasher& hasher, const WorldState& world) {
 
 /// Writes a dev scene's scratch world's section of a save into `archive` as its difference from `base`, the world the
 /// scene's entry build made (BuildScratch()), whose seed it shares: the world stable-ID counter, the calendar, the pause,
-/// the place on the world map, the sight radius and the explored tiles, then the world domain's difference
+/// the place on the world map, the sight radius and the explored tiles, then WORLD_VERSION, the layout (WorldLayout()) and
+/// `base`'s hash (BaseWorldHash(), made here, as a scratch world is small), the world domain's difference
 /// (core::SaveDomainDelta()) and order (core::SaveDomainOrder()), the relationships whole and the travel as its difference from
 /// none (Travel::SaveDelta()), as no dev scene shows the world map.
 void WriteScratch(core::Writer& archive, const WorldState& world, const WorldState& base) {
     archive(world.state.Ids().next);
     WriteClock(archive, world);
-    archive(WORLD_VERSION);
+    archive(WORLD_VERSION, WorldLayout(), BaseWorldHash(base));
     core::SaveDomainDelta(archive, base.state[WORLD], world.state[WORLD], WorldComponents{});
     core::SaveDomainOrder(archive, base.state[WORLD], world.state[WORLD], WorldComponents{});
     world.relationships.Save(archive);
@@ -134,21 +134,23 @@ void WriteScratch(core::Writer& archive, const WorldState& world, const WorldSta
 }
 
 /// Writes the game's world's section of a save into `archive` as its difference from `base`, the world as it was made
-/// from data of base hash `baseHash`: the seed, GENERATOR_VERSION, `baseHash`, the world stable-ID counter, the calendar,
-/// the pause, the place on the world map, the sight radius and the explored tiles whole, then the world domain's
-/// difference and order, the relationships whole and the travel's difference, its journeys rebuilt over `map` and `paths`
-/// (null without a map) to tell a plan from a whole one.
+/// from data of base hash `baseHash`, which hashes to `baseWorldHash` (BaseWorldHash()): the seed, GENERATOR_VERSION,
+/// `baseHash`, the world stable-ID counter, the calendar, the pause, the place on the world map, the sight radius and the
+/// explored tiles whole, then WORLD_VERSION, the layout (WorldLayout()) and `baseWorldHash`, the world domain's difference
+/// and order, the relationships whole and the travel's difference, its journeys rebuilt over `map` and `paths` (null
+/// without a map) to tell a plan from a whole one.
 void WriteGameWorld(
     core::Writer& archive,
     const WorldState& world,
     const WorldState& base,
     u64 baseHash,
+    u64 baseWorldHash,
     const core::WorldMap* map,
     core::Paths* paths
 ) {
     archive(world.state.Seed(), GENERATOR_VERSION, baseHash, world.state.Ids().next);
     WriteClock(archive, world);
-    archive(WORLD_VERSION);
+    archive(WORLD_VERSION, WorldLayout(), baseWorldHash);
     core::SaveDomainDelta(archive, base.state[WORLD], world.state[WORLD], WorldComponents{});
     core::SaveDomainOrder(archive, base.state[WORLD], world.state[WORLD], WorldComponents{});
     world.relationships.Save(archive);
@@ -270,15 +272,71 @@ std::expected<void, HostRefusal> ReadWorldDifference(
     return {};
 }
 
+/// Reads what a world section holds after its clock up to its difference: WORLD_VERSION, the layout and the hash of the
+/// base it was written against, which it gives. Refuses, in `section`, with another WORLD_VERSION or layout (WorldLayout()),
+/// or the section cut short; the version is checked before anything after it is read, as an older version lays that out
+/// otherwise.
+std::expected<u64, HostRefusal> ReadWorldIdentity(core::Reader& archive, SaveSection section) {
+    u32 version = 0;
+    archive(version);
+    if (archive.Failed()) {
+        return Refuse(section, Refused::Truncated);
+    }
+    if (version != WORLD_VERSION) {
+        return Refuse(section, Refused::Version, std::format("version {}, and this game's is {}", version, WORLD_VERSION));
+    }
+    u64 layout = 0;
+    u64 baseWorldHash = 0;
+    archive(layout, baseWorldHash);
+    if (archive.Failed()) {
+        return Refuse(section, Refused::Truncated);
+    }
+    if (layout != WorldLayout()) {
+        return Refuse(
+            section, Refused::Layout, std::format("its layout hashes to {:016x}, this game's to {:016x}", layout, WorldLayout())
+        );
+    }
+    return baseWorldHash;
+}
+
+/// Refuses, in `section`, a save whose base hashes to `saved` when the one this game made, `base`, hashes otherwise
+/// (BaseWorldHash()).
+std::expected<void, HostRefusal> CheckBaseWorld(u64 saved, const WorldState& base, SaveSection section) {
+    const u64 made = BaseWorldHash(base);
+    if (saved != made) {
+        return Refuse(
+            section,
+            Refused::BaseWorld,
+            std::format("its base hashes to {:016x}, the one this game makes to {:016x}", saved, made)
+        );
+    }
+    return {};
+}
+
+/// A save's game's world, the base it was written against, as this game made it again, and the hash of that base
+/// (BaseWorldHash()). A constructor, not an aggregate: WorldState has no default, and MSVC warns (C4623) where an
+/// aggregate's default constructor is implicitly deleted.
+struct ReadWorld {
+    ReadWorld(WorldState readWorld, WorldState readBase, u64 readBaseWorldHash)
+      : world(std::move(readWorld))
+      , base(std::move(readBase))
+      , baseWorldHash(readBaseWorldHash) {
+    }
+
+    WorldState world;
+    WorldState base;
+    u64 baseWorldHash;
+};
+
 /// The game's world as the section WriteGameWorld() wrote holds it, its state handing out scene IDs from `sceneIds`, and
-/// the base it was written against (in that order), the base made again (GenerateWorld()) from the section's seed and
-/// `data`, routed over `paths` (null without a map), and the world a copy of it. Refuses, in the world section, with the
-/// first check failed: another generator version, other world data (core::GameData::BaseHash()), another WORLD_VERSION,
-/// ID counters out of their ranges, a world-ID counter behind the base's, a world domain's difference
-/// core::LoadDomainDelta() or order core::LoadDomainOrder() refuses, relationships that can't be read, or journeys
-/// Travel::LoadDelta() refuses; or the section cut short. Nothing is made for a section refused before its difference is
-/// read.
-std::expected<std::pair<WorldState, WorldState>, HostRefusal> ReadGameWorld(
+/// the base it was written against, the base made again (GenerateWorld()) from the section's seed and `data`, routed over
+/// `paths` (null without a map), and the world a copy of it. Refuses, in the world section, with the first check failed:
+/// another generator version, other world data (core::GameData::BaseHash()), another WORLD_VERSION or layout, ID counters
+/// out of their ranges, a base that hashes otherwise than the one made again, a world-ID counter behind the base's, a
+/// world domain's difference core::LoadDomainDelta() or order core::LoadDomainOrder() refuses, relationships that can't be
+/// read, or journeys Travel::LoadDelta() refuses; or the section cut short. Nothing is made for a section refused before
+/// its base is compared.
+std::expected<ReadWorld, HostRefusal> ReadGameWorld(
     core::Reader& archive,
     core::StableIdCounter sceneIds,
     const core::GameData& data,
@@ -308,13 +366,9 @@ std::expected<std::pair<WorldState, WorldState>, HostRefusal> ReadGameWorld(
         );
     }
     Clock clock = ReadClock(archive);
-    u32 version = 0;
-    archive(version);
-    if (archive.Failed()) {
-        return Refuse(SECTION, Refused::Truncated);
-    }
-    if (version != WORLD_VERSION) {
-        return Refuse(SECTION, Refused::Version, std::format("version {}, and this game's is {}", version, WORLD_VERSION));
+    const std::expected<u64, HostRefusal> baseWorldHash = ReadWorldIdentity(archive, SECTION);
+    if (!baseWorldHash) {
+        return std::unexpected{ baseWorldHash.error() };
     }
     const core::StableIdCounter ids{ .next = next };
     if (!core::State::CountersFit(ids, sceneIds)) {
@@ -322,8 +376,13 @@ std::expected<std::pair<WorldState, WorldState>, HostRefusal> ReadGameWorld(
     }
     WorldState base{ core::State{ DOMAINS, seed } };
     GenerateWorld(base, data, paths);
-    std::pair<WorldState, WorldState> made(CopyOf(base), std::move(base));
-    auto& [world, generated] = made;
+    if (std::expected<void, HostRefusal> same = CheckBaseWorld(*baseWorldHash, base, SECTION); !same) {
+        return std::unexpected{ std::move(same.error()) };
+    }
+    WorldState copy = CopyOf(base);
+    ReadWorld made(std::move(copy), std::move(base), *baseWorldHash);
+    WorldState& world = made.world;
+    const WorldState& generated = made.base;
     world.state.SetSceneIds(sceneIds);
     if (ids.next < world.state.Ids().next) {
         return Refuse(
@@ -346,10 +405,10 @@ std::expected<std::pair<WorldState, WorldState>, HostRefusal> ReadGameWorld(
 /// A dev scene's scratch world as the section WriteScratch() wrote holds it, its state handing out scene IDs from
 /// `sceneIds`, and the base it was written against (in that order), which `makeBase()` gives (the scene's entry build,
 /// BuildScratch()), and the world a copy of it. Refuses, in the scratch section, with the first check failed: another
-/// WORLD_VERSION, ID counters out of their ranges, a world-ID counter behind the base's, a world domain's difference or
-/// order that core::LoadDomainDelta() or core::LoadDomainOrder() refuses, relationships that can't be read, or any travel,
-/// as a dev scene never shows the world map; or the section cut short. No base is asked for when the section is refused
-/// before its difference is read.
+/// WORLD_VERSION or layout, ID counters out of their ranges, a base that hashes otherwise than the one `makeBase()` gives,
+/// a world-ID counter behind the base's, a world domain's difference or order that core::LoadDomainDelta() or
+/// core::LoadDomainOrder() refuses, relationships that can't be read, or any travel, as a dev scene never shows the world
+/// map; or the section cut short. No base is asked for when the section is refused before its base is compared.
 template<typename MakeBase>
 std::expected<std::pair<WorldState, std::shared_ptr<const WorldState>>, HostRefusal> ReadScratch(
     core::Reader& archive,
@@ -360,19 +419,18 @@ std::expected<std::pair<WorldState, std::shared_ptr<const WorldState>>, HostRefu
     u64 next = 0;
     archive(next);
     Clock clock = ReadClock(archive);
-    u32 version = 0;
-    archive(version);
-    if (archive.Failed()) {
-        return Refuse(SECTION, Refused::Truncated);
-    }
-    if (version != WORLD_VERSION) {
-        return Refuse(SECTION, Refused::Version, std::format("version {}, and this game's is {}", version, WORLD_VERSION));
+    const std::expected<u64, HostRefusal> baseWorldHash = ReadWorldIdentity(archive, SECTION);
+    if (!baseWorldHash) {
+        return std::unexpected{ baseWorldHash.error() };
     }
     const core::StableIdCounter ids{ .next = next };
     if (!core::State::CountersFit(ids, sceneIds)) {
         return Refuse(SECTION, Refused::Counters, std::format("next world ID {}, next scene ID {}", ids.next, sceneIds.next));
     }
     std::shared_ptr<const WorldState> base = makeBase();
+    if (std::expected<void, HostRefusal> same = CheckBaseWorld(*baseWorldHash, *base, SECTION); !same) {
+        return std::unexpected{ std::move(same.error()) };
+    }
     std::pair<WorldState, std::shared_ptr<const WorldState>> made(CopyOf(*base), std::move(base));
     WorldState& world = made.first;
     world.state.SetSceneIds(sceneIds);
@@ -724,8 +782,9 @@ struct SavedScene {
 };
 
 /// The scene section Host::Save() wrote, read from `archive` to its end, its active domain into `running`'s state.
-/// Refuses, in the scene section, with the first check failed: another ACTIVE_VERSION, an active domain, a route or a
-/// fight that can't be read, or bytes after it; or the section cut short. What it read is checked by CheckScene().
+/// Refuses, in the scene section, with the first check failed: another ACTIVE_VERSION or layout (ActiveLayout()), an
+/// active domain, a route or a fight that can't be read, or bytes after it; or the section cut short. What it read is
+/// checked by CheckScene().
 std::expected<SavedScene, HostRefusal> ReadScene(core::Reader& archive, WorldState& running) {
     constexpr SaveSection SECTION = SaveSection::Scene;
     SavedScene scene;
@@ -736,6 +795,19 @@ std::expected<SavedScene, HostRefusal> ReadScene(core::Reader& archive, WorldSta
     }
     if (version != ACTIVE_VERSION) {
         return Refuse(SECTION, Refused::Version, std::format("version {}, and this game's is {}", version, ACTIVE_VERSION));
+    }
+    // Read only once the version is this game's, as an older version holds no layout here.
+    u64 layout = 0;
+    archive(layout);
+    if (archive.Failed()) {
+        return Refuse(SECTION, Refused::Truncated);
+    }
+    if (layout != ActiveLayout()) {
+        return Refuse(
+            SECTION,
+            Refused::Layout,
+            std::format("its layout hashes to {:016x}, this game's to {:016x}", layout, ActiveLayout())
+        );
     }
     core::LoadDomain(archive, running.state, ACTIVE, ActiveComponents{});
     if (archive.Failed()) {
@@ -823,6 +895,23 @@ const core::WalkClip* TravellerClip(const core::Animations* animations) {
 
 } // namespace
 
+u64 WorldLayout() {
+    static const u64 layout = core::LayoutHash(WorldComponents{});
+    return layout;
+}
+
+u64 ActiveLayout() {
+    // Hashed once: the scene section's writer runs on every state hash.
+    static const u64 layout = core::LayoutHash(ActiveComponents{});
+    return layout;
+}
+
+u64 BaseWorldHash(const WorldState& world) {
+    core::Hasher hasher;
+    HashWorld(hasher, world);
+    return hasher.Value();
+}
+
 core::GameData BuiltInData() {
     return core::GameData{
         .cultivator = BUILT_IN_CULTIVATOR,
@@ -860,7 +949,7 @@ std::shared_ptr<const WorldState> Host::ScratchBase(core::SceneKey scene) const 
     if (m_scratchBase && scene == m_scratchBaseScene) {
         return m_scratchBase;
     }
-    auto built = std::make_shared<WorldState>(core::State{ DOMAINS, SEED });
+    auto built = std::make_shared<WorldState>(core::State{ DOMAINS, NEW_GAME_SEED });
     core::StableId player{}; // the base's own, never the running scene's
     WorldContext context{ *built, *m_manifest, m_data, player };
     BuildScratch(*built, SceneOf(scene), context);
@@ -876,6 +965,7 @@ void Host::EnterScene() {
         }
         m_base = std::move(m_loaded->base);
         m_baseHash = m_loaded->baseHash;
+        m_baseWorldHash = m_loaded->baseWorldHash;
         m_scratch = std::move(m_loaded->scratch);
         if (m_loaded->scratchBase) { // a game scene's save keeps the last dev scene's base
             m_scratchBase = std::move(m_loaded->scratchBase);
@@ -905,8 +995,8 @@ void Host::EnterScene() {
 
 Host::Host(std::shared_ptr<const core::Manifest> manifest, core::SceneKey scene, core::GameData data)
   : m_manifest{ std::move(manifest) }
-  , m_world{ core::State{ DOMAINS, SEED } }
-  , m_base{ core::State{ DOMAINS, SEED } }
+  , m_world{ core::State{ DOMAINS, NEW_GAME_SEED } }
+  , m_base{ core::State{ DOMAINS, NEW_GAME_SEED } }
   , m_data{ std::move(data) }
   , m_scene{ scene }
   , m_sceneId{ SceneIdOf(*m_manifest, m_scene) } {
@@ -944,7 +1034,7 @@ void Host::Build(core::SceneKey scene) {
     m_playerWalk = {};
     const SceneTraits& traits = Running().Traits();
     if (traits.devScene) {
-        m_scratch.emplace(core::State{ DOMAINS, SEED });
+        m_scratch.emplace(core::State{ DOMAINS, NEW_GAME_SEED });
     }
     else {
         m_scratch.reset();
@@ -1728,7 +1818,7 @@ bool Host::MonthDue() const {
 
 template<typename Archive>
 void Host::WriteScene(Archive& archive) const {
-    archive(m_player, m_selected, ACTIVE_VERSION);
+    archive(m_player, m_selected, ACTIVE_VERSION, ActiveLayout());
     core::SaveDomain(archive, Live().state[ACTIVE], ActiveComponents{});
     archive(m_route.has_value());
     if (m_route) {
@@ -1741,7 +1831,10 @@ void Host::Save(core::Writer& archive) {
     PN_PROFILE_ZONE();
     // The scene stays one byte, as the scene enum was.
     archive(ARENA_FORMAT, static_cast<u8>(std::to_underlying(m_scene)), Live().state.SceneIds().next);
-    WriteGameWorld(archive, m_world, m_base, m_baseHash, m_data.world.get(), m_paths ? &*m_paths : nullptr);
+    if (!m_baseWorldHash) {
+        m_baseWorldHash = BaseWorldHash(m_base);
+    }
+    WriteGameWorld(archive, m_world, m_base, m_baseHash, *m_baseWorldHash, m_data.world.get(), m_paths ? &*m_paths : nullptr);
     PN_ASSERT(
         !m_scratch || (m_scratchBase && m_scratchBaseScene == m_scene), "a scratch world without the build it was made as"
     );
@@ -1761,9 +1854,7 @@ u64 Host::StateHash() const {
 }
 
 u64 Host::WorldHash() const {
-    core::Hasher hasher;
-    HashWorld(hasher, m_world);
-    return hasher.Value();
+    return BaseWorldHash(m_world);
 }
 
 std::expected<void, core::LoadRefusal> Host::Load(core::Reader& archive, u64 simulationTick) {
@@ -1784,12 +1875,12 @@ std::expected<void, HostRefusal> Host::Read(core::Reader& archive, u64 simulatio
     }
     const core::SceneKey scene{ header->scene };
     const SceneTraits& traits = SceneOf(scene).Traits();
-    std::expected<std::pair<WorldState, WorldState>, HostRefusal> game =
+    std::expected<ReadWorld, HostRefusal> game =
         ReadGameWorld(archive, header->sceneIds, m_data, m_paths ? &*m_paths : nullptr);
     if (!game) {
         return std::unexpected{ std::move(game.error()) };
     }
-    auto& [world, base] = *game;
+    auto& [world, base, baseWorldHash] = *game;
     std::optional<WorldState> scratch = std::nullopt;
     std::shared_ptr<const WorldState> scratchBase;
     if (traits.devScene) {
@@ -1823,6 +1914,7 @@ std::expected<void, HostRefusal> Host::Read(core::Reader& archive, u64 simulatio
         std::move(world),
         std::move(base),
         m_data.BaseHash(),
+        baseWorldHash,
         std::move(scratch),
         std::move(scratchBase),
         std::move(saved->combat),
