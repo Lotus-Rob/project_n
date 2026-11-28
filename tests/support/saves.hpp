@@ -14,6 +14,7 @@
 #include "core/game_data.hpp"
 #include "core/hit.hpp"
 #include "core/journey.hpp"
+#include "core/layout.hpp"
 #include "core/manifest.hpp"
 #include "core/paths.hpp"
 #include "core/seal.hpp"
@@ -123,9 +124,9 @@ inline void WriteClock(
 
 /// Writes dev scene `scene`'s scratch world's section of a host save into `writer`, as its difference from the world the
 /// scene's entry build makes on `data`: the world stable-ID counter (`state`'s, or the built world's where that is further
-/// on, as IDs are never handed out twice), `clock`, no place on the world map, `worldVersion`, the host's layout
-/// (game::WorldLayout()) and the built world's hash (game::BaseWorldHash()), then `state`'s world domain in its own order,
-/// `relationships`, then `travel` (each journey whole, as no base has any).
+/// on, as IDs are never handed out twice), `clock`, no place on the world map, `worldVersion`, the layout of
+/// WorldComponents (core::LayoutHash()) and the built world's hash (game::BaseWorldHash()), then `state`'s world domain in its
+/// own order, `relationships`, then `travel` (each journey whole, as no base has any).
 inline void WriteScratchSection(
     core::Writer& writer,
     core::SceneKey scene,
@@ -139,7 +140,7 @@ inline void WriteScratchSection(
     const game::WorldState base = ScratchBase(scene, data);
     writer(std::max(state.Ids().next, base.state.Ids().next));
     WriteClock(writer, clock, std::nullopt, clock.sight.value_or(base.sightRadius), clock.explored.value_or(base.explored));
-    writer(worldVersion, game::WorldLayout(), game::BaseWorldHash(base));
+    writer(worldVersion, core::LayoutHash(WorldComponents{}), game::BaseWorldHash(base));
     core::SaveDomainDelta(writer, base.state[game::WORLD], state[game::WORLD], WorldComponents{});
     core::SaveDomainOrder(writer, base.state[game::WORLD], state[game::WORLD], WorldComponents{});
     relationships.Save(writer);
@@ -157,8 +158,8 @@ inline void WriteScratchSection(
 /// generates from `state`'s seed: the seed, game::GENERATOR_VERSION and `data`'s base hash, the world stable-ID counter
 /// (`state`'s, or the generated world's where that is further on, as IDs are never handed out twice), `clock` (by default
 /// the generated world's sight and explored tiles: none), `place` as the place kept on the world map (none if empty),
-/// `worldVersion`, the host's layout (game::WorldLayout()) and the generated world's hash (game::BaseWorldHash()), then
-/// `state`'s world domain (in its own order), `relationships` and `travel`, each against the generated world's.
+/// `worldVersion`, the layout of WorldComponents (core::LayoutHash()) and the generated world's hash (game::BaseWorldHash()),
+/// then `state`'s world domain (in its own order), `relationships` and `travel`, each against the generated world's.
 inline void WriteGameWorldSection(
     core::Writer& writer,
     const core::State& state,
@@ -177,7 +178,7 @@ inline void WriteGameWorldSection(
     const game::WorldState base = GeneratedWorld(data, state.Seed(), routes);
     writer(state.Seed(), game::GENERATOR_VERSION, data.BaseHash(), std::max(state.Ids().next, base.state.Ids().next));
     WriteClock(writer, clock, place, clock.sight.value_or(base.sightRadius), clock.explored.value_or(base.explored));
-    writer(worldVersion, game::WorldLayout(), game::BaseWorldHash(base));
+    writer(worldVersion, core::LayoutHash(WorldComponents{}), game::BaseWorldHash(base));
     core::SaveDomainDelta(writer, base.state[game::WORLD], state[game::WORLD], WorldComponents{});
     core::SaveDomainOrder(writer, base.state[game::WORLD], state[game::WORLD], WorldComponents{});
     relationships.Save(writer);
@@ -196,12 +197,11 @@ struct SetAside {
 /// domain, `clock`, `travel` and `relationships` as the game's world (WriteGameWorldSection(), after `worldVersion`) in a
 /// game scene, or as the scratch world (WriteScratchSection(), against the scene's entry build on the same data) in a dev
 /// scene after the game's world, empty but for
-/// `setAside`; then the player, the selection (none), `activeVersion`, the host's layout (game::ActiveLayout()), the active
-/// domain, the player's `route` if
-/// any, no respawns waiting, `volley` if any (the flying swords' hits of 20, none resolved yet), `flash` if any and `seal`
-/// if any. The game's world is written against the world a game on `data` generates, or, when null, on the small test data
-/// (SmallData()) for a scene showing the world map and on game::BuiltInData() otherwise: a game on other data refuses the
-/// save for its base.
+/// `setAside`; then the player, the selection (none), `activeVersion`, the layout of ActiveComponents (core::LayoutHash()), the
+/// active domain, the player's `route` if any, no respawns waiting, `volley` if any (the flying swords' hits of 20, none
+/// resolved yet), `flash` if any and `seal` if any. The game's world is written against the world a game on `data` generates,
+/// or, when null, on the small test data (SmallData()) for a scene showing the world map and on game::BuiltInData() otherwise:
+/// a game on other data refuses the save for its base.
 [[nodiscard]] inline std::vector<std::byte> ArenaSave(
     const core::State& state,
     core::StableId player = {},
@@ -240,7 +240,7 @@ struct SetAside {
     else {
         WriteGameWorldSection(writer, state, baseData, worldVersion, clock, travel, relationships);
     }
-    writer(player, core::StableId{}, activeVersion, game::ActiveLayout());
+    writer(player, core::StableId{}, activeVersion, core::LayoutHash(ActiveComponents{}));
     core::SaveDomain(writer, state[game::ACTIVE], ActiveComponents{});
     writer(route.has_value());
     if (route) {

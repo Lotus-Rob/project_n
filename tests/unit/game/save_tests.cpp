@@ -1915,10 +1915,12 @@ TEST_CASE("a dev scene's save whose build hashes otherwise is refused as its bas
 
 TEST_CASE("a save whose world layout differs is refused as its layout") {
     const std::vector<std::byte> world = WorldSaveAt({});
-    CHECK(
-        RefusedAsWithMap(Replaced(world, game::WorldLayout(), game::WorldLayout() + 1)) ==
-        std::pair{ game::SaveSection::World, game::Refused::Layout }
-    );
+    const std::vector<std::byte> other = Replaced(world, game::WorldLayout(), game::WorldLayout() + 1);
+    CHECK(RefusedAsWithMap(other) == std::pair{ game::SaveSection::World, game::Refused::Layout });
+    const core::LoadRefusal refusal = LoadRefusalWith(test::SmallData(), other);
+    CHECK(refusal.kind == core::LoadFailure::OtherVersion);
+    CHECK(refusal.message.contains(std::format("{:016x}", game::WorldLayout() + 1)));
+    CHECK(refusal.message.contains(std::format("{:016x}", game::WorldLayout())));
     // A dev scene's save holds the layout in the game's world, then in the scratch world.
     const std::vector<std::byte> arena = ArenaSave(core::State{ game::DOMAINS, STATE_SEED });
     const std::vector<std::size_t> layouts = OffsetsOf(arena, game::WorldLayout());
