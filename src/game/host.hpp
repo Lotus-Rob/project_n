@@ -75,15 +75,35 @@ inline constexpr u64 LAST_MONTH = ~u64{ 0 } / TICKS_PER_MONTH;
 /// entry build.
 inline constexpr u32 ARENA_FORMAT = 10;
 /// The version of the active domain's part of a save, changed with what its components save.
-/// 2: creatures; 3: spin; 4: health, dying, arriving, caster, dashing, afflictions; 5: the NPCs' homes.
-inline constexpr u32 ACTIVE_VERSION = 5;
+/// 2: creatures; 3: spin; 4: health, dying, arriving, caster, dashing, afflictions; 5: the NPCs' homes; 6: the active
+/// domain's layout (ActiveLayout()) after the version.
+inline constexpr u32 ACTIVE_VERSION = 6;
 /// The version of a world's part of a save (the game's world and a dev scene's scratch world), changed with what its
 /// components and travel save.
 /// 2: the NPCs' homes; 3: the travelling action, the journeys and the journals; 4: the game's world as its difference from
 /// its base, a dev scene's journeys as their difference from none; 5: the world domain's order beside its difference, and a
 /// dev scene's world as its difference from its entry build; 6: each relationship's last-met month; 7: the explored tiles and
-/// the sight radius; 8: each journey's plan names the profile it moves by.
-inline constexpr u32 WORLD_VERSION = 8;
+/// the sight radius; 8: each journey's plan names the profile it moves by; 9: the world domain's layout (WorldLayout()) and
+/// the hash of the world the section is written against (BaseWorldHash()) after the version.
+inline constexpr u32 WORLD_VERSION = 9;
+
+/// The seed a new game's world is made from, and every dev scene's scratch world: a save holds the game's world's own, and
+/// a scratch world's base is made from this one.
+inline constexpr u64 NEW_GAME_SEED = 0x5eed;
+
+/// The fingerprint of how a world section lays out its world domain's components (core::LayoutHash()), which a save holds
+/// after WORLD_VERSION: a save of another layout is refused rather than read as garbage.
+[[nodiscard]] u64 WorldLayout();
+
+/// The fingerprint of how the scene section lays out its active domain's components (core::LayoutHash()), which a save
+/// holds after ACTIVE_VERSION.
+[[nodiscard]] u64 ActiveLayout();
+
+/// A hash of `world` whole: its seed, world stable-ID counter, calendar, pause, place on the world map, sight radius,
+/// explored tiles, WORLD_VERSION, world domain (in its storage order), relationships and travel; its active domain is left
+/// out. A save holds its base's (the world as it was made), so a game that makes another base from the same identity
+/// refuses it.
+[[nodiscard]] u64 BaseWorldHash(const WorldState& world);
 
 /// The section of a save a refusal is in, in the order a save holds them.
 enum class SaveSection : u8 {
@@ -209,14 +229,15 @@ public:
     /// Writes into `archive` a header (the scene and the session's scene-ID counter), then the game's world as its
     /// difference from the world as it was made: the base's identity (the seed, GENERATOR_VERSION and the hash of the data
     /// it was made from, core::GameData::BaseHash()), the world-ID counter, the world clock, the month steps run, the
-    /// world pause, the place on the map, the sight radius and the explored tiles whole, the world domain's difference
+    /// world pause, the place on the map, the sight radius and the explored tiles whole, WORLD_VERSION, the layout
+    /// (WorldLayout()) and the base's own hash (BaseWorldHash(), made at the first save), the world domain's difference
     /// (core::SaveDomainDelta()) and order (core::SaveDomainOrder()), the relationships whole and the travel's difference
     /// (Travel::SaveDelta(): its journeys rebuilt over the map to choose between a plan and a whole journey); then, while a dev
     /// scene runs, its scratch world as its difference from the world the scene's entry build made (its world-ID counter,
-    /// clock, month steps, pause, place, its world domain's difference and order, its relationships, and its travel as its
-    /// difference from none); then the scene (the player, the selection, the active domain in storage order, the player's route
-    /// and the fight). It changes nothing, the order of every storage included, so a game that saves runs on as one that never
-    /// did.
+    /// clock, month steps, pause, place, WORLD_VERSION, the layout and that build's hash, its world domain's difference and
+    /// order, its relationships, and its travel as its difference from none); then the scene (the player, the selection,
+    /// ACTIVE_VERSION, the layout (ActiveLayout()), the active domain in storage order, the player's route and the fight).
+    /// It changes nothing, the order of every storage included, so a game that saves runs on as one that never did.
     void Save(core::Writer& archive) override;
 
     /// Reads and checks the state Save() wrote at simulation tick `simulationTick` and holds it, changing nothing else:
@@ -224,8 +245,9 @@ public:
     /// The game's world is made again from the save's seed and the game data in use (the base, kept as it was made), and
     /// the save's difference applied to a copy of it, the world to run; a dev scene's scratch world likewise from the
     /// scene's entry build (BuildScratch()). Each storage comes back in the order it was saved in.
-    /// Refused, holding nothing new and logging nothing, when the bytes are malformed, of another version, from another
-    /// GENERATOR_VERSION or world data (core::GameData::BaseHash()), with a game's world or a scratch world that
+    /// Refused, holding nothing new and logging nothing, when the bytes are malformed, of another version or layout, from
+    /// another GENERATOR_VERSION or world data (core::GameData::BaseHash()), written against a base that hashes otherwise
+    /// than the one this game makes (BaseWorldHash()), with a game's world or a scratch world that
     /// differs from its base as no game could (core::LoadDomainDelta(), core::LoadDomainOrder() or Travel::LoadDelta()
     /// refusing it, or a world-ID counter behind the base's), don't end where the state does, hold a
     /// flash or a seal that starts after `simulationTick`, a world clock outside the month after the month steps run (its
@@ -576,6 +598,9 @@ private:
     WorldState m_world; // the game's world
     WorldState m_base;  // the game's world as it was made, never ticked: what a save of it is written against
     u64 m_baseHash = 0; // the base hash of the data m_base was made from, which a save records
+    // BaseWorldHash() of m_base, which a save records: made at the first save, or taken from the check of a load, so a game
+    // that never saves never hashes its base.
+    std::optional<u64> m_baseWorldHash = std::nullopt;
     std::optional<WorldState> m_scratch = std::nullopt; // the world a scene runs on in the game's place, if any
     // The last dev scene's scratch world as its entry build made it (m_scratch's while one runs): what a save of it is
     // written against. Never changed, and kept after the scene is left, so entering that scene again or loading a save
@@ -624,6 +649,7 @@ private:
             WorldState loadedWorld,
             WorldState loadedBase,
             u64 loadedBaseHash,
+            u64 loadedBaseWorldHash,
             std::optional<WorldState> loadedScratch,
             std::shared_ptr<const WorldState> loadedScratchBase,
             Combat loadedCombat,
@@ -635,6 +661,7 @@ private:
           : world(std::move(loadedWorld))
           , base(std::move(loadedBase))
           , baseHash(loadedBaseHash)
+          , baseWorldHash(loadedBaseWorldHash)
           , scratch(std::move(loadedScratch))
           , scratchBase(std::move(loadedScratchBase))
           , combat(std::move(loadedCombat))
@@ -647,6 +674,7 @@ private:
         WorldState world;
         WorldState base;
         u64 baseHash;
+        u64 baseWorldHash;
         std::optional<WorldState> scratch;
         std::shared_ptr<const WorldState> scratchBase;
         Combat combat;
