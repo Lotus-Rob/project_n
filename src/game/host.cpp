@@ -895,13 +895,13 @@ const core::WalkClip* TravellerClip(const core::Animations* animations) {
 
 } // namespace
 
+// Hashed once each: core::LayoutHash() isn't constexpr, and the scene section's writer runs on every state hash.
 u64 WorldLayout() {
     static const u64 layout = core::LayoutHash(WorldComponents{});
     return layout;
 }
 
 u64 ActiveLayout() {
-    // Hashed once: the scene section's writer runs on every state hash.
     static const u64 layout = core::LayoutHash(ActiveComponents{});
     return layout;
 }
