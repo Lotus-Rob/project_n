@@ -7,6 +7,7 @@
 #include "core/frame.hpp"
 #include "core/jobs.hpp"
 #include "core/journey.hpp"
+#include "core/path_text.hpp"
 #include "core/paths.hpp"
 #include "core/state.hpp"
 #include "game/components.hpp"
@@ -160,10 +161,14 @@ TEST_CASE("a loaded world carries on as the saved one") {
     }
 }
 
-// Writes `bytes` as the save fuzz target's seed `name` (tests/fuzz/corpus/save/), CHECKing that the file was written.
+// Where the save fuzz target's seed `name` is committed (tests/fuzz/corpus/save/).
+std::filesystem::path SeedPath(std::string_view name) {
+    return std::filesystem::path{ PN_FUZZ_CORPUS } / "save" / name;
+}
+
+// Writes `bytes` as the save fuzz target's seed `name` (SeedPath()), CHECKing that the file was written.
 void WriteSeed(std::string_view name, std::span<const std::byte> bytes) {
-    const std::filesystem::path path = std::filesystem::path{ PN_FUZZ_CORPUS } / "save" / name;
-    std::ofstream file{ path, std::ios::binary };
+    std::ofstream file{ SeedPath(name), std::ios::binary };
     std::ranges::transform(bytes, std::ostreambuf_iterator<char>{ file }, [](std::byte byte) {
         return static_cast<char>(std::to_integer<u8>(byte));
     });
@@ -497,10 +502,14 @@ TEST_CASE("the save fuzz target's seeds load in its game") {
     CHECK(scratch.size() < SMALL);
 }
 
-// The save fuzz target's committed seed `name` (tests/fuzz/corpus/save/), as bytes; empty when it can't be read.
+// The save fuzz target's committed seed `name` (SeedPath()), as bytes; fails the test, naming the file, when it can't be
+// opened.
 std::vector<std::byte> CommittedSeed(std::string_view name) {
-    const std::filesystem::path path = std::filesystem::path{ PN_FUZZ_CORPUS } / "save" / name;
+    const std::filesystem::path path = SeedPath(name);
     std::ifstream file{ path, std::ios::binary };
+    const std::string shown = core::PathText(path);
+    CAPTURE(shown);
+    REQUIRE(file.is_open());
     std::vector<std::byte> bytes;
     std::ranges::transform(
         std::istreambuf_iterator<char>{ file }, std::istreambuf_iterator<char>{}, std::back_inserter(bytes), [](char byte) {
