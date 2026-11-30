@@ -44,6 +44,7 @@ bool Logic::RunBurst(const TickBurst& burst, const std::stop_token& stop) {
     snapshot.wallTick = m_counters.wall;
     snapshot.simulationTick = m_counters.simulation;
     snapshot.epoch = m_epoch;
+    snapshot.sequence = ++m_publishes;
     snapshot.scheduledNs = burst.scheduledNs;
     snapshot.advanced = m_advanced;
     snapshot.transition = m_calendar == Calendar::Published;

@@ -14,17 +14,6 @@
 
 namespace gfx {
 
-/// A snapshot as the renderer tells snapshots apart: wall ticks never repeat within an epoch.
-struct SnapshotId {
-    /// Its timeline.
-    u64 epoch = 0;
-    /// Its wall tick.
-    u64 wallTick = 0;
-
-    /// The same snapshot.
-    friend bool operator==(const SnapshotId&, const SnapshotId&) = default;
-};
-
 /// What one upload the renderer makes once, or once per key, holds on the GPU. A recorded copy counts only once its
 /// command buffer is submitted, so a frame that fails to submit, or is cancelled, uploads it again.
 template<std::equality_comparable Key>
@@ -53,9 +42,6 @@ private:
     std::optional<Key> m_held = std::nullopt;
     std::optional<Key> m_recorded = std::nullopt;
 };
-
-/// Which snapshot's instances are in the storage buffer.
-using UploadedSnapshot = HeldUpload<SnapshotId>;
 
 /// A capture's steps after recording its upload: `rest()` only if the upload was `copied`; otherwise `cancel()`s the
 /// capture's command buffer and returns the upload's error, not a picture of the backdrop alone.

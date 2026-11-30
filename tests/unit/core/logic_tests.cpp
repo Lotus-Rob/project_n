@@ -534,6 +534,19 @@ TEST_CASE("a tick that changes the scene ends its burst, and the next burst wait
     CHECK(rig.Burst(TICKS).snapshot.wallTick == 1);
 }
 
+TEST_CASE("every publish has its own sequence number, a waiting burst's too") {
+    constexpr u64 TICKS = 3;
+    Rig rig;
+    rig.handover.SendInput({ .kind = core::ActionKind::CycleScene });
+    const core::Snapshot asked = rig.Burst(TICKS).snapshot;
+    rig.Answer(asked);
+    const core::Snapshot changed = rig.Burst(TICKS).snapshot;
+    const core::Snapshot waiting = rig.Burst(TICKS).snapshot;
+    CHECK(changed.wallTick == asked.wallTick); // the case the wall tick can't tell apart
+    CHECK(changed.sequence == asked.sequence + 1);
+    CHECK(waiting.sequence == changed.sequence + 1);
+}
+
 TEST_CASE("a scene asked for is entered after the tick that asks") {
     constexpr u64 TICKS = 3;
     Rig rig;
