@@ -10,8 +10,10 @@ namespace {
 using core::atlas::SPRITE_NAMES;
 using core::atlas::SpriteId;
 
-constexpr u32 MIN_MIP_LEVELS = 2;  // the gutter is at least 2^(mips - 1) texels
-constexpr u32 MAX_MIP_LEVELS = 15; // a 16384-texel page's
+constexpr u32 MIN_MIP_LEVELS = 2;    // the gutter is at least 2^(mips - 1) texels
+constexpr u32 MAX_MIP_LEVELS = 15;   // a 16384-texel page's
+constexpr u32 MAX_PAGE_SIZE = 16384; // the largest texture D3D12 makes
+constexpr u32 MAX_PAGES = 2048;      // D3D12's array limit
 constexpr std::string_view STALE = "the atlas is stale: run `./dev atlas`";
 
 std::unexpected<core::Error> Refuse(const YAML::Node& node, std::string_view why) {
@@ -39,6 +41,25 @@ std::expected<std::vector<u16>, core::Error> Numbers(const YAML::Node& map, cons
         numbers.push_back(number.as<u16>());
     }
     return numbers;
+}
+
+/// "a" or "an" for the number `n` read aloud ("an 8", "an 11", "a 16").
+std::string_view ArticleFor(u32 n) {
+    const std::string digits = std::to_string(n);
+    return digits.starts_with('8') || digits.starts_with("11") || digits.starts_with("18") ? "an" : "a";
+}
+
+/// Whether `file` stays inside the assets folder: relative, with no drive and no `..` part.
+bool IsInsideAssets(std::string_view file) {
+    if (file.empty() || file.front() == '/' || file.front() == '\\' || file.contains(':')) {
+        return false;
+    }
+    return std::ranges::none_of(std::views::split(file, std::string_view{ "/" }), [](const auto& slashPart) {
+        const std::string_view part{ slashPart.begin(), slashPart.end() };
+        return std::ranges::any_of(std::views::split(part, std::string_view{ "\\" }), [](const auto& piece) {
+            return std::string_view{ piece.begin(), piece.end() } == "..";
+        });
+    });
 }
 
 std::expected<core::SpriteInfo, core::Error> Sprite(const YAML::Node& node, std::size_t index, const core::Manifest& manifest) {
@@ -77,6 +98,12 @@ std::expected<core::SpriteInfo, core::Error> Sprite(const YAML::Node& node, std:
     if (!foot) {
         return std::unexpected{ foot.error() };
     }
+    if (!IsInsideAssets(*file)) {
+        return Refuse(node, std::format("{}'s file {} isn't a path inside the assets folder", *name, *file));
+    }
+    if (region->at(2) == 0 || region->at(3) == 0) {
+        return Refuse(node, std::format("{}'s region is empty", *name));
+    }
     core::SpriteInfo sprite{
         .file = *file,
         .page = *page,
@@ -104,13 +131,19 @@ std::expected<core::SpriteInfo, core::Error> Sprite(const YAML::Node& node, std:
     return sprite;
 }
 
-std::expected<core::SceneInfo, core::Error> Scene(const YAML::Node& node) {
+std::expected<core::SceneInfo, core::Error> Scene(const YAML::Node& node, const std::vector<core::SceneInfo>& before) {
     if (!node.IsMap()) {
         return Refuse(node, "a scene must be a map");
     }
     const std::expected<std::string, core::Error> name = Field<std::string>(node, "name");
     if (!name) {
         return std::unexpected{ name.error() };
+    }
+    if (name->empty()) {
+        return Refuse(node, "a scene has no name");
+    }
+    if (std::ranges::any_of(before, [&](const core::SceneInfo& other) { return other.name == *name; })) {
+        return Refuse(node, std::format("scene {} is there twice", *name));
     }
     const YAML::Node sprites = node["sprites"];
     if (!sprites || !sprites.IsSequence()) {
@@ -131,6 +164,44 @@ std::expected<core::SceneInfo, core::Error> Scene(const YAML::Node& node) {
     return scene;
 }
 
+/// The refusal of `manifest`'s page size, page count or mip levels, if the GPU can't take them.
+std::optional<core::Error> CheckPages(const YAML::Node& root, const core::Manifest& manifest) {
+    const auto refuse = [](const YAML::Node& node, const std::string& why) { return Refuse(node, why).error(); };
+    if (manifest.mipLevels < MIN_MIP_LEVELS || manifest.mipLevels > MAX_MIP_LEVELS) {
+        return refuse(
+            root["mip_levels"], std::format("{} mip levels, not {} to {}", manifest.mipLevels, MIN_MIP_LEVELS, MAX_MIP_LEVELS)
+        );
+    }
+    if (!std::has_single_bit(manifest.pageSize)) {
+        return refuse(
+            root["page_size"],
+            std::format("{} {}-texel page, which isn't a power of two", ArticleFor(manifest.pageSize), manifest.pageSize)
+        );
+    }
+    if (manifest.pageSize > MAX_PAGE_SIZE) {
+        return refuse(
+            root["page_size"],
+            std::format("{} {}-texel page, over {}", ArticleFor(manifest.pageSize), manifest.pageSize, MAX_PAGE_SIZE)
+        );
+    }
+    if (manifest.pageSize < u32{ 1 } << (manifest.mipLevels - 1)) {
+        return refuse(
+            root["page_size"],
+            std::format(
+                "{} {}-texel page, under the {} its {} mip levels need",
+                ArticleFor(manifest.pageSize),
+                manifest.pageSize,
+                u32{ 1 } << (manifest.mipLevels - 1),
+                manifest.mipLevels
+            )
+        );
+    }
+    if (manifest.pages < 1 || manifest.pages > MAX_PAGES) {
+        return refuse(root["pages"], std::format("{} pages, not 1 to {}", manifest.pages, MAX_PAGES));
+    }
+    return std::nullopt;
+}
+
 std::expected<core::Manifest, core::Error> Parse(const YAML::Node& root) {
     if (!root.IsMap()) {
         return Refuse(root, "not a map");
@@ -145,10 +216,8 @@ std::expected<core::Manifest, core::Error> Parse(const YAML::Node& root) {
         }
         *value = *number;
     }
-    if (manifest.mipLevels < MIN_MIP_LEVELS || manifest.mipLevels > MAX_MIP_LEVELS) {
-        return Refuse(
-            root["mip_levels"], std::format("{} mip levels, not {} to {}", manifest.mipLevels, MIN_MIP_LEVELS, MAX_MIP_LEVELS)
-        );
+    if (const std::optional<core::Error> refused = CheckPages(root, manifest)) {
+        return std::unexpected{ *refused };
     }
     const std::expected<u32, core::Error> gutter = Field<u32>(root, "gutter");
     if (!gutter) {
@@ -184,7 +253,7 @@ std::expected<core::Manifest, core::Error> Parse(const YAML::Node& root) {
         return Refuse(scenes ? scenes : root, "no list of scenes");
     }
     for (const YAML::Node& node : scenes) {
-        std::expected<core::SceneInfo, core::Error> scene = Scene(node);
+        std::expected<core::SceneInfo, core::Error> scene = Scene(node, manifest.scenes);
         if (!scene) {
             return std::unexpected{ scene.error() };
         }
