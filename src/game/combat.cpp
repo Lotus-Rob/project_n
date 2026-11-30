@@ -755,8 +755,7 @@ namespace {
 template<typename T>
 std::size_t DiskBytes() {
     std::vector<std::byte> bytes;
-    const core::Writer writer{ bytes };
-    writer(T{});
+    core::Writer{ bytes }(T{});
     return bytes.size();
 }
 
