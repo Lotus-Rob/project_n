@@ -93,6 +93,19 @@ TEST_CASE("a data string missing a language is refused, naming its line") {
     CHECK(error == std::format("strings line {}: place_capital has no zh", 14 + (3 * (core::STRINGS - 4))));
 }
 
+TEST_CASE("a string with a NUL, a control character or bytes that aren't UTF-8 is refused, naming its line") {
+    constexpr u32 LINE = 2; // Everything() opens with cultivator_name's two languages
+    const std::string nul = ErrorFor(With("en: Cultivator", R"(en: "a\0b")"));
+    CHECK(nul == std::format("strings line {}: cultivator_name's en holds U+0000, a control character", LINE));
+    const std::string bell = ErrorFor(With("zh: 修士", R"(zh: "a\ab")"));
+    CHECK(bell == std::format("strings line {}: cultivator_name's zh holds U+0007, a control character", LINE + 1));
+    // yaml-cpp passes raw bytes through untouched, so the check has to refuse them.
+    const std::string stray = ErrorFor(With("en: Cultivator", "en: x\xFFy"));
+    CHECK(stray == std::format("strings line {}: cultivator_name's en isn't UTF-8 at byte 2", LINE));
+    const std::string cut = ErrorFor(With("zh: 修士", "zh: x\xC3"));
+    CHECK(cut == std::format("strings line {}: cultivator_name's zh isn't UTF-8 at byte 2", LINE + 1));
+}
+
 TEST_CASE("a data string given twice is an error naming the second") {
     const std::string error = ErrorFor(Everything() + "place_a:\n  en: A\n  zh: 甲\nplace_a:\n  en: A\n  zh: 甲\n");
     CHECK(error == std::format("strings line {}: place_a is there twice", 16 + (3 * (core::STRINGS - 4))));

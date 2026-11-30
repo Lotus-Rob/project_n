@@ -2,6 +2,7 @@
 
 #include "core/cxx23.hpp" // IWYU pragma: keep
 #include "core/log.hpp"
+#include "data/internal/text.hpp"
 #include "data/internal/yaml.hpp"
 
 namespace data {
@@ -10,6 +11,29 @@ namespace {
 
 std::unexpected<core::Error> FailAt(const YAML::Node& node, std::string_view why) {
     return std::unexpected{ core::Error{ std::format("strings line {}: {}", node.Mark().line + 1, why) } };
+}
+
+/// The text of `name` in each language, which `texts` maps: each there, text, and fit to show.
+std::expected<std::array<std::string, core::LANGUAGES>, core::Error> ReadLanguages(
+    const YAML::Node& texts,
+    const std::string& name
+) {
+    std::array<std::string, core::LANGUAGES> read;
+    for (std::size_t language = 0; language < core::LANGUAGES; ++language) {
+        const std::string_view code = core::LANGUAGE_CODES.at(language);
+        const YAML::Node text = texts[std::string{ code }];
+        if (!text) {
+            return FailAt(texts, std::format("{} has no {}", name, code));
+        }
+        if (!text.IsScalar() || text.Scalar().empty()) {
+            return FailAt(text, std::format("{}'s {} isn't text", name, code));
+        }
+        if (const auto fault = internal::TextFault(text.Scalar())) {
+            return FailAt(text, std::format("{}'s {} {}", name, code, *fault));
+        }
+        read.at(language) = text.Scalar();
+    }
+    return read;
 }
 
 } // namespace
@@ -49,25 +73,17 @@ std::expected<core::Strings, core::Error> ParseStrings(
                 return FailAt(texts, std::format("{} isn't a map of languages", name));
             }
             internal::NoteUnknownKeys("strings", texts, name, "language", { "en", "zh" }, warnings);
-            std::array<std::string, core::LANGUAGES> read;
-            for (std::size_t language = 0; language < core::LANGUAGES; ++language) {
-                const std::string_view code = core::LANGUAGE_CODES.at(language);
-                const YAML::Node text = texts[std::string{ code }];
-                if (!text) {
-                    return FailAt(texts, std::format("{} has no {}", name, code));
-                }
-                if (!text.IsScalar() || text.Scalar().empty()) {
-                    return FailAt(text, std::format("{}'s {} isn't text", name, code));
-                }
-                read.at(language) = text.Scalar();
+            auto read = ReadLanguages(texts, name);
+            if (!read) {
+                return std::unexpected{ std::move(read.error()) };
             }
             if (known == names.end()) {
-                strings.Add(name, std::move(read));
+                strings.Add(name, std::move(*read));
             }
             else {
                 const auto index = static_cast<std::size_t>(known - names.begin());
                 found.at(index) = true;
-                strings.text.at(index) = std::move(read);
+                strings.text.at(index) = std::move(*read);
             }
         }
         const std::span<const bool> present{ found };

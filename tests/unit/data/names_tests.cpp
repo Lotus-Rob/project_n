@@ -90,6 +90,13 @@ TEST_CASE("an unknown key is warned about, naming its line") {
     CHECK(warnings[0].contains("colour"));
 }
 
+TEST_CASE("a name with a NUL or a control character is refused, naming its line") {
+    CheckRefused(With("zh: 王", R"(zh: "王\0")"), 2, "has a zh that holds U+0000, a control character");
+    CheckRefused(With("pinyin: xiao", R"(pinyin: "xi\aao")"), FIRST_GIVEN_LINE, "has a pinyin that holds U+0007");
+    // yaml-cpp passes raw bytes through untouched, so the check has to refuse them.
+    CheckRefused(With("zh: 明", "zh: \xFF"), FIRST_GIVEN_LINE + 1, "has a zh that isn't UTF-8 at byte 1");
+}
+
 TEST_CASE("the shipped names.yaml reads") {
     const std::expected<std::filesystem::path, core::Error> assets = platform::AssetsDirectory();
     REQUIRE(assets.has_value());

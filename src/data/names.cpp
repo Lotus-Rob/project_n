@@ -2,6 +2,7 @@
 
 #include "core/cxx23.hpp" // IWYU pragma: keep
 #include "core/log.hpp"
+#include "data/internal/text.hpp"
 #include "data/internal/yaml.hpp"
 
 namespace data {
@@ -29,6 +30,9 @@ std::expected<std::string, core::Error> EntryText(const YAML::Node& entry, const
     }
     if (!node.IsScalar() || node.Scalar().empty()) {
         return RefuseNames(node, std::format("an entry of {} has a {} that isn't text", list, key));
+    }
+    if (const auto fault = internal::TextFault(node.Scalar())) {
+        return RefuseNames(node, std::format("an entry of {} has a {} that {}", list, key, *fault));
     }
     return node.Scalar();
 }

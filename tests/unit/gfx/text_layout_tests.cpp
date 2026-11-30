@@ -153,6 +153,12 @@ TEST_CASE("a text is laid out once, and each of its glyphs rasterised once") {
     CHECK(text.Pages() == 1);
 }
 
+TEST_CASE("a text holding a NUL or bytes that aren't UTF-8 is laid out") {
+    gfx::TextLayout text = WarmedWith("ab");
+    CHECK_NOTHROW(static_cast<void>(text.Lay(std::string_view{ "a\0b", 3 }, ACROSS)));
+    CHECK_NOTHROW(static_cast<void>(text.Lay("a\xFF", ACROSS)));
+}
+
 TEST_CASE("uploaded glyphs leave the queue, oldest first") {
     gfx::TextLayout text = WarmedWith("ab");
     REQUIRE(text.Pending().size() == 2);
