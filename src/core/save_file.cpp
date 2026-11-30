@@ -246,19 +246,21 @@ std::expected<void, SaveFileError> WriteSaveFile(
 
     std::error_code error;
     const std::filesystem::path folder = path.parent_path();
-    // The topmost folder this write creates: its entry in its parent is flushed once they exist.
-    std::filesystem::path topmost;
+#ifndef _WIN32
+    // Each folder this write creates has its entry in its parent flushed once they exist.
+    std::vector<std::filesystem::path> created;
     for (std::filesystem::path made = folder; !made.empty() && !std::filesystem::exists(made, error);
          made = made.parent_path()) {
-        topmost = made;
+        created.push_back(made);
     }
+#endif
     std::filesystem::create_directories(folder, error);
     if (error) {
         return std::unexpected{ WriteFailure("couldn't create the folder for", path, error) };
     }
 #ifndef _WIN32
-    if (!topmost.empty()) {
-        FlushFolder(topmost.parent_path().empty() ? std::filesystem::path{ "." } : topmost.parent_path());
+    for (const std::filesystem::path& made : created) {
+        FlushFolder(made.parent_path().empty() ? std::filesystem::path{ "." } : made.parent_path());
     }
 #endif
     std::filesystem::path temporary = path;
