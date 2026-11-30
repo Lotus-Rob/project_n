@@ -160,11 +160,10 @@ void ReadTicks(
 Replay::Replay(BuildId build, ReplayLimits limits)
   : m_build(std::move(build))
   , m_limits(limits) {
-    // A longer part would be cut when written, and then never equal itself when read: the build would refuse its own replays.
-    PN_ASSERT(
-        m_build.version.size() <= MAX_STRING && m_build.commit.size() <= MAX_STRING && m_build.build.size() <= MAX_STRING,
-        "a build stamp part too long for a replay's header"
-    );
+    // The header holds each part cut to MAX_STRING characters, so the stamp compared is the one written.
+    for (std::string* part : { &m_build.version, &m_build.commit, &m_build.build }) {
+        part->resize(std::min(part->size(), MAX_STRING));
+    }
 }
 
 BuildId ThisBuild() {

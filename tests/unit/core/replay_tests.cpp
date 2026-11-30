@@ -156,6 +156,14 @@ TEST_CASE("a replay of a clean build plays, a dirty or unknown commit's too but 
     CHECK(unknown.unverified);
 }
 
+TEST_CASE("a replay recorded under a build stamp longer than a header string holds plays under the same build") {
+    constexpr std::size_t LONG_COMMIT = 300;
+    const core::BuildId build{ .version = CleanBuild().version,
+                               .commit = std::string(LONG_COMMIT, 'c'),
+                               .build = CleanBuild().build };
+    CHECK(PlayOwnBuild(build).plays);
+}
+
 TEST_CASE("a refused replay of a dirty build is not called unverified") {
     const core::BuildId dirty{ .version = CleanBuild().version, .commit = "x-dirty", .build = CleanBuild().build };
     core::Replay recording{ dirty };
