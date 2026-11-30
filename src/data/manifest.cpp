@@ -43,10 +43,11 @@ std::expected<std::vector<u16>, core::Error> Numbers(const YAML::Node& map, cons
     return numbers;
 }
 
-/// "a" or "an" for the number `n` read aloud ("an 8", "an 11", "a 16").
+/// "a" or "an" for the number `n` read aloud ("an 8", "an 11", "an 18 thousand", "a 110", "a 16").
 std::string_view ArticleFor(u32 n) {
     const std::string digits = std::to_string(n);
-    return digits.starts_with('8') || digits.starts_with("11") || digits.starts_with("18") ? "an" : "a";
+    return digits.starts_with('8') || (digits.size() % 3 == 2 && (digits.starts_with("11") || digits.starts_with("18"))) ? "an"
+                                                                                                                         : "a";
 }
 
 /// Whether `file` stays inside the assets folder: relative, with no drive and no `..` part.
@@ -165,27 +166,26 @@ std::expected<core::SceneInfo, core::Error> Scene(const YAML::Node& node, const 
 }
 
 /// The refusal of `manifest`'s page size, page count or mip levels, if the GPU can't take them.
-std::optional<core::Error> CheckPages(const YAML::Node& root, const core::Manifest& manifest) {
-    const auto refuse = [](const YAML::Node& node, const std::string& why) { return Refuse(node, why).error(); };
+std::expected<void, core::Error> CheckPages(const YAML::Node& root, const core::Manifest& manifest) {
     if (manifest.mipLevels < MIN_MIP_LEVELS || manifest.mipLevels > MAX_MIP_LEVELS) {
-        return refuse(
+        return Refuse(
             root["mip_levels"], std::format("{} mip levels, not {} to {}", manifest.mipLevels, MIN_MIP_LEVELS, MAX_MIP_LEVELS)
         );
     }
     if (!std::has_single_bit(manifest.pageSize)) {
-        return refuse(
+        return Refuse(
             root["page_size"],
             std::format("{} {}-texel page, which isn't a power of two", ArticleFor(manifest.pageSize), manifest.pageSize)
         );
     }
     if (manifest.pageSize > MAX_PAGE_SIZE) {
-        return refuse(
+        return Refuse(
             root["page_size"],
             std::format("{} {}-texel page, over {}", ArticleFor(manifest.pageSize), manifest.pageSize, MAX_PAGE_SIZE)
         );
     }
     if (manifest.pageSize < u32{ 1 } << (manifest.mipLevels - 1)) {
-        return refuse(
+        return Refuse(
             root["page_size"],
             std::format(
                 "{} {}-texel page, under the {} its {} mip levels need",
@@ -197,9 +197,9 @@ std::optional<core::Error> CheckPages(const YAML::Node& root, const core::Manife
         );
     }
     if (manifest.pages < 1 || manifest.pages > MAX_PAGES) {
-        return refuse(root["pages"], std::format("{} pages, not 1 to {}", manifest.pages, MAX_PAGES));
+        return Refuse(root["pages"], std::format("{} pages, not 1 to {}", manifest.pages, MAX_PAGES));
     }
-    return std::nullopt;
+    return {};
 }
 
 std::expected<core::Manifest, core::Error> Parse(const YAML::Node& root) {
@@ -216,8 +216,8 @@ std::expected<core::Manifest, core::Error> Parse(const YAML::Node& root) {
         }
         *value = *number;
     }
-    if (const std::optional<core::Error> refused = CheckPages(root, manifest)) {
-        return std::unexpected{ *refused };
+    if (const std::expected<void, core::Error> pages = CheckPages(root, manifest); !pages) {
+        return std::unexpected{ pages.error() };
     }
     const std::expected<u32, core::Error> gutter = Field<u32>(root, "gutter");
     if (!gutter) {
@@ -227,10 +227,15 @@ std::expected<core::Manifest, core::Error> Parse(const YAML::Node& root) {
     // Two neighbours' fields reach FIELD_REACH_TEXELS each into it, and the last mip's texels span 2^(mips - 1).
     const u32 leastGutter = std::max(2 * core::FIELD_REACH_TEXELS, u32{ 1 } << (manifest.mipLevels - 1));
     if (manifest.gutter % 2 != 0) {
-        return Refuse(root["gutter"], std::format("a {}-texel gutter, which is odd", manifest.gutter));
+        return Refuse(
+            root["gutter"], std::format("{} {}-texel gutter, which is odd", ArticleFor(manifest.gutter), manifest.gutter)
+        );
     }
     if (manifest.gutter < leastGutter) {
-        return Refuse(root["gutter"], std::format("a {}-texel gutter, under {}", manifest.gutter, leastGutter));
+        return Refuse(
+            root["gutter"],
+            std::format("{} {}-texel gutter, under {}", ArticleFor(manifest.gutter), manifest.gutter, leastGutter)
+        );
     }
     const YAML::Node sprites = root["sprites"];
     if (!sprites || !sprites.IsSequence()) {

@@ -172,7 +172,6 @@ std::expected<void, core::Error> UploadSprite(
         return std::unexpected{ core::Error{ std::format("{}: {}", sprite.file, upload.error().message) } };
     }
     const std::size_t colourBytes = static_cast<std::size_t>(colourBlock.width) * colourBlock.height * BYTES_PER_TEXEL;
-    const std::size_t fieldOffset = upload->fieldOffset;
     const std::size_t fieldBytes = static_cast<std::size_t>(fieldBlock.width) * fieldBlock.height;
     if (decoded.field.size() != fieldBytes) {
         return std::unexpected{ core::Error{ std::format(
@@ -187,13 +186,13 @@ std::expected<void, core::Error> UploadSprite(
     if (mapped == nullptr) {
         return std::unexpected{ core::Error{ std::format("no transfer buffer for {}: {}", sprite.file, SDL_GetError()) } };
     }
-    const std::span<std::byte> written = BytesAt(mapped, fieldOffset + fieldBytes);
+    const std::span<std::byte> written = BytesAt(mapped, upload->bytes);
     const SDL_Surface& image = *decoded.image;
     const auto pitch = static_cast<std::size_t>(image.pitch);
     WriteBlock(
         sprite, edge, BytesAt(image.pixels, pitch * static_cast<std::size_t>(image.h)), pitch, written.first(colourBytes)
     );
-    std::ranges::copy(std::as_bytes(std::span{ decoded.field }), written.subspan(fieldOffset).begin());
+    std::ranges::copy(std::as_bytes(std::span{ decoded.field }), written.subspan(upload->fieldOffset).begin());
     SDL_UnmapGPUTransferBuffer(device, transfer.get());
 
     SDL_GPUCommandBuffer* commands = SDL_AcquireGPUCommandBuffer(device);

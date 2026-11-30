@@ -86,7 +86,7 @@ TEST_CASE("each refusal names its line") {
         std::string_view to;
         std::string_view error;
     };
-    constexpr std::array<Case, 27> CASES{ {
+    constexpr std::array<Case, 28> CASES{ {
         Case{ .from = "mip_levels: 5", .to = "mip_levels: 0", .error = "manifest line 3: 0 mip levels, not 2 to 15" },
         Case{ .from = "mip_levels: 5", .to = "mip_levels: 16", .error = "manifest line 3: 16 mip levels, not 2 to 15" },
         Case{ .from = "gutter: 32", .to = "gutter: 30", .error = "manifest line 4: a 30-texel gutter, under 32" },
@@ -112,8 +112,16 @@ TEST_CASE("each refusal names its line") {
               .error = "manifest line 1: an 8-texel page, under the 16 its 5 mip levels need" },
         Case{ .from = "pages: 1", .to = "pages: 0", .error = "manifest line 2: 0 pages, not 1 to 2048" },
         Case{ .from = "pages: 1", .to = "pages: 2049", .error = "manifest line 2: 2049 pages, not 1 to 2048" },
-        Case{ .from = "region: [32, 32, 10, 20]", .to = "region: [32, 32, 0, 20]", .error = "manifest line 6: " },
-        Case{ .from = "region: [32, 32, 10, 20]", .to = "region: [32, 32, 10, 0]", .error = "'s region is empty" },
+        // The foot sits inside the empty image, so only the empty-region rule refuses these.
+        Case{ .from = "region: [32, 32, 10, 20], foot: [5, 20]",
+              .to = "region: [32, 32, 0, 20], foot: [0, 20]",
+              .error = "'s region is empty" },
+        Case{ .from = "region: [32, 32, 10, 20], foot: [5, 20]",
+              .to = "region: [32, 32, 10, 0], foot: [5, 0]",
+              .error = "'s region is empty" },
+        Case{ .from = "page_size: 128\npages: 1\nmip_levels: 5",
+              .to = "page_size: 16384\npages: 1\nmip_levels: 15",
+              .error = "manifest line 4: a 32-texel gutter, under 16384" },
         Case{ .from = "file: sprites/", .to = "file: '', unused: ", .error = "'s file  isn't a path inside the assets folder" },
         Case{ .from = "file: sprites/", .to = "file: /etc/", .error = "'s file /etc/" },
         Case{ .from = "file: sprites/", .to = "file: \\share\\", .error = "isn't a path inside the assets folder" },
@@ -132,9 +140,8 @@ TEST_CASE("each refusal names its line") {
 }
 
 TEST_CASE("the largest page and the most pages parse") {
-    std::string text = With("page_size: 128", "page_size: 16384");
-    text.replace(text.find("pages: 1"), 8, "pages: 2048");
-    const std::expected<core::Manifest, core::Error> manifest = data::ParseManifest(text);
+    const std::expected<core::Manifest, core::Error> manifest =
+        data::ParseManifest(With("page_size: 128\npages: 1", "page_size: 16384\npages: 2048"));
     REQUIRE(manifest.has_value());
     CHECK(manifest->pageSize == 16384);
     CHECK(manifest->pages == 2048);
