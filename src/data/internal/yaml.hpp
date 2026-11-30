@@ -84,6 +84,42 @@ inline constexpr Range FRACTION{ .low = 0.0, .lowOpen = false, .high = 1.0 };
     const Range& range
 );
 
+/// `value` (read and range-checked in the file's units) times `scale` as an f32, or "`what` line N: `name`'s `key` is too
+/// large for an f32" (the line of `map`'s `key`) when its magnitude is above an f32's most, or "... is too small for an f32"
+/// when it isn't 0 but an f32 holds it as 0 or a denormal; with `lowOpen`, 0 itself is too small.
+[[nodiscard]] std::expected<f32, core::Error> NarrowedF32(
+    std::string_view what,
+    const YAML::Node& map,
+    std::string_view name,
+    const char* key,
+    f64 value,
+    f64 scale = 1.0,
+    bool lowOpen = false
+);
+
+/// The number at `key` in `map` as an f32 (`fallback` when absent, unchanged): TunedNumber() reads it in the file's units
+/// (`fallback / scale` when absent) and NarrowedF32() narrows it times `scale`.
+[[nodiscard]] std::expected<f32, core::Error> TunedF32(
+    std::string_view what,
+    const YAML::Node& map,
+    std::string_view name,
+    const char* key,
+    f32 fallback,
+    const Range& range,
+    f64 scale = 1.0
+);
+
+/// The number at `key` in `map` as an f32, as TunedF32() reads one, but required: "`what` line N: `name` has no `key`" when
+/// it is absent.
+[[nodiscard]] std::expected<f32, core::Error> RequiredF32(
+    std::string_view what,
+    const YAML::Node& map,
+    std::string_view name,
+    const char* key,
+    const Range& range,
+    f64 scale = 1.0
+);
+
 /// The whole number from 0 to `limit` at `key` in `map` (`fallback` when absent), as WholeNumber() reads one.
 [[nodiscard]] std::expected<i64, core::Error> TunedWhole(
     std::string_view what,

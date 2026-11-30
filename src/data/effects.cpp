@@ -31,15 +31,12 @@ public:
         if (m_error) {
             return;
         }
-        const std::expected<f64, core::Error> value =
-            internal::TunedNumber("effects", m_map, m_name, key, static_cast<f64>(field) / scale, range);
+        const std::expected<f32, core::Error> value = internal::TunedF32("effects", m_map, m_name, key, field, range, scale);
         if (!value) {
             m_error = value.error();
             return;
         }
-        if (m_map[key]) {
-            field = static_cast<f32>(*value * scale);
-        }
+        field = *value;
     }
 
     void Read(const char* key, f64& field, const internal::Range& range) {
