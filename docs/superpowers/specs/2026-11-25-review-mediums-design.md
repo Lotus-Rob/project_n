@@ -494,8 +494,9 @@ Spikes, measured:
 - S1 (measured before the `WORLD_VERSION` bump; agreement is what counts): the small test world's base hashes
   `1b6dd24dce54f7fd`, the shipped world's `15a3a360324068e8`, the world layout `3b38b5493c49e76d` and the active layout
   `0339544d08e77971`, identical on linux-clang, linux-gcc and windows-msvc (Wine), so the committed seeds load on every
-  preset and the corpus test asserts that; after the bump the shipped base hashes `f00c31869a707e09`. macOS: read from
-  the pull request's `macos` jobs, which run the corpus test.
+  preset and the corpus test asserts that; after the bump the shipped base hashes `f00c31869a707e09`. macOS agrees:
+  the pull request's `macos (release)` and `macos (address)` jobs ran the corpus test (`game_tests/save_exactness`) and
+  passed (CI run 46483859239, 134 of 134 tests).
 - S2: `BaseWorldHash` on the shipped base took 4.03, 4.10 and 3.91 ms (a release test's timing, the plan's fallback
   method); a whole load 34.8 ms cold, then 24.3 and 23.7 ms. Under the 100 ms rule, so the hash stays where it is.
 
