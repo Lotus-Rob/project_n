@@ -23,6 +23,10 @@ namespace core {
 /// straight, still fits a leg's 32-bit arrive ticks.
 inline constexpr f32 MIN_WALK_SPEED = 0.01F;
 
+/// The fastest walk speed a creature may have, in world units per tick: a quarter of a world-map tile, so a held step never
+/// skips a tile the fog and the clamp judge.
+inline constexpr f32 MAX_WALK_SPEED = 64.0F;
+
 /// One kind of creature: how it looks and moves. A kind that doesn't walk has a walk speed of zero;
 /// one that circles nothing, an orbit radius, wobble and speed of zero.
 struct CreatureData {
