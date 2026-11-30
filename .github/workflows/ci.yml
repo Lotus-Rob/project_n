@@ -26,18 +26,19 @@ env:
 
 # Three cache layers. Setup caches (Pixi envs, the linux and msvc images in GHCR by content tag, the MSVC install and
 # toolset, the macOS XMake bundle) are keyed on what they install and saved as soon as their step finishes. Packages
-# (XMake's) and objects (compiled Clang code, PROJECT_N_BUILD_CACHE, per job) are saved at job end even after a failure,
-# never on tags, which write no cache. Git LFS objects come through the actions/lfs composite action. A read-only
-# Dependabot token only makes a save warn, packages and objects alike.
+# (XMake's) and what a job made of our code (PROJECT_N_BUILD_CACHE, per job: compiled Clang objects in the build jobs,
+# clang-tidy's results in `lint`) are saved at job end even after a failure, never on tags, which write no cache. Git
+# LFS objects come through the actions/lfs composite action. A read-only Dependabot token only makes a save warn,
+# packages, objects and results alike.
 jobs:
   lint:
     # A required check. The non-build half of `check`: `selftest` (with the `doctor --docs` check), commit-check, `fmt --check` (which
-    # also catches commits made without the pre-commit hook) and `lint --container --every-includer`, over a branch's commits since
+    # also catches commits made without the pre-commit hook) and `lint --container`, over a branch's commits since
     # main, or main's pushed ones.
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     env:
-      PROJECT_N_BUILD_CACHE: /home/runner/build-cache # the object caches' root: see the cache steps below
+      PROJECT_N_BUILD_CACHE: /home/runner/build-cache # where lint keeps clang-tidy's results: see the cache steps below
     permissions:
       contents: read
       packages: write # the linux image cache in GHCR
@@ -73,20 +74,22 @@ jobs:
           # picks no other package variant (a split had saved duplicates of ~190, 42 and 25 MB).
           key: xmake-linux-clang-${{ hashFiles('pixi.toml', 'pixi.lock', 'xmake-requires.lock', 'xmake/repo/**') }}
           restore-keys: xmake-linux-clang-
-      - name: Restore objects
-        id: objects
-        # Warm on branch pushes only: main and tags compile cold (project_n enforces it too: `cold_ref()`). Main only
-        # looks its key up for Save objects, which saves its cold build and seeds a new branch's first run (branches
-        # fall back to the default branch's caches); tags skip both. The newest earlier branch run seeds the next:
-        # unlike the packages, restore-keys keep the hash, since XMake's object key holds the compiler's path, not
-        # its version, so a toolchain bump must start cold.
+      - name: Restore clang-tidy results
+        id: tidy
+        # lint compiles nothing: the folder holds one clang-tidy result per unit, each under a digest of all it depends
+        # on (the unit's preprocessed text and flags, our files it includes, clang-tidy's version, every .clang-tidy:
+        # `tidy_key`). So the key hashes no file: a result an environment or build change made stale is never read, and
+        # the prune step drops it. Its own `tidy-` family, which no entry of compiled objects seeds.
+        # Warm on branch pushes only: main and tags lint cold (project_n enforces it too: `cold_ref()`). Main only
+        # looks its key up for the save step, which saves its cold results and seeds a new branch's first run (branches
+        # fall back to the default branch's caches); tags skip both. The newest earlier branch run seeds the next.
         if: github.ref_type == 'branch'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /home/runner/build-cache
           lookup-only: ${{ github.ref == 'refs/heads/main' }}
-          key: objects-lint-linux-clang-${{ hashFiles('pixi.toml', 'pixi.lock', 'xmake-requires.lock', 'xmake/repo/**', 'xmake.lua') }}-${{ github.sha }}
-          restore-keys: objects-lint-linux-clang-${{ hashFiles('pixi.toml', 'pixi.lock', 'xmake-requires.lock', 'xmake/repo/**', 'xmake.lua') }}-
+          key: tidy-linux-clang-${{ github.sha }}
+          restore-keys: tidy-linux-clang-
       - uses: prefix-dev/setup-pixi@ad1da6449d9e506fd127fd67ab2d054a769f6a94 # v0.11.2
         with:
           pixi-version: ${{ env.PIXI_VERSION }}
@@ -96,24 +99,21 @@ jobs:
       - run: pixi run project_n selftest
       - run: pixi run project_n commit-check --range "$RANGE"
       - run: pixi run project_n fmt --check
-      # As `check` lints: a changed header through every unit that includes it, not one.
-      - run: pixi run project_n lint --container --every-includer
-      - name: Prune objects
+      - run: pixi run project_n lint --container
+      - name: Prune clang-tidy results
         id: prune
-        # Only what this run's builds used stays (XMake's build cache never evicts, so each save grew); says whether
-        # anything is left to save, so an empty folder never becomes the newest entry.
-        if: always() && github.ref_type != 'tag' && steps.objects.outputs.cache-hit != 'true'
+        # Only the results this run read or wrote stay, so a save never grows with what earlier commits needed; says
+        # whether anything is left to save, so an empty folder (no C++ under src/ changed) never becomes the newest entry.
+        if: always() && github.ref_type != 'tag' && steps.tidy.outputs.cache-hit != 'true'
         run: pixi run project_n prune-build-cache
-      - name: Save objects
-        # Even when a later step failed: objects that compiled are still valid. Main saves its cold build (unless
-        # its lookup found the key already); tags save nothing, nor does a run that used none (an empty folder).
-        if: always() && github.ref_type != 'tag' && steps.objects.outputs.cache-hit != 'true' && steps.prune.outputs.save == 'true'
+      - name: Save clang-tidy results
+        # Even when a later step failed: a unit's result is valid whatever another unit did. Main saves its cold
+        # results (unless its lookup found the key already); tags save nothing, nor does a run that used none.
+        if: always() && github.ref_type != 'tag' && steps.tidy.outputs.cache-hit != 'true' && steps.prune.outputs.save == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /home/runner/build-cache
-          # The restore step's key, never a fresh hashFiles: a build can change a hashed file (XMake adds a platform's
-          # missing entries to xmake-requires.lock), and the save would then name another key than the restore did.
-          key: ${{ steps.objects.outputs.cache-primary-key }}
+          key: ${{ steps.tidy.outputs.cache-primary-key }}
 
   container:
     # A required check. One clean-container build per preset (`project_n artifact`): build, tests, on Linux the reference pictures,
