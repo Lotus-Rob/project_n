@@ -1778,17 +1778,20 @@ TEST_CASE("a new scene published at the old one's wall tick draws its own sprite
     const game::Host host(test::TestManifest(), game::ARENA_SCENE, test::ShippedData());
     gfx::Renderer renderer = RendererFor(window, host.Scene(), jobs);
     const core::Instance sprite = core::MakeInstance(*test::TestManifest(), { .sprite = core::atlas::SpriteId::Ground });
-    core::Snapshot old = SnapshotOf({}, TICK, 1);
+    const core::Instance smaller =
+        core::MakeInstance(*test::TestManifest(), { .sprite = core::atlas::SpriteId::Ground, .scale = 0.5F });
+    core::Snapshot old = SnapshotOf(std::span{ &smaller, 1 }, TICK, 1);
     core::Snapshot fresh = SnapshotOf(std::span{ &sprite, 1 }, TICK, 2);
     old.wallTick = WALL_TICK;
     fresh.wallTick = WALL_TICK;
     const gfx::View view{ .showcase = false };
-    static_cast<void>(Captured(renderer, old, view, jobs));
-    const gfx::Image first = Captured(renderer, fresh, view, jobs);
+    const gfx::Image oldPicture = Captured(renderer, old, view, jobs);
+    const gfx::Image freshPicture = Captured(renderer, fresh, view, jobs);
     fresh.wallTick = WALL_TICK + 1;
     fresh.sequence = 3;
     const gfx::Image again = Captured(renderer, fresh, view, jobs);
-    CHECK(gfx::DifferingPixels(first, again, 0) == 0);
+    REQUIRE(gfx::DifferingPixels(oldPicture, freshPicture, 0) > 0); // the two scenes' sprites draw differently
+    CHECK(gfx::DifferingPixels(freshPicture, again, 0) == 0);
 }
 
 // A packed colour's channels from 0 to 1, as the shader unpacks them (linear, premultiplied).
