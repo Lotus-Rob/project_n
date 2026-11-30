@@ -1235,6 +1235,22 @@ TEST_CASE("the step onto the portal ends the uses still open") {
     CHECK(events.front().use == SAME_TICK_USE);
 }
 
+TEST_CASE("a lance cast on the step onto the portal ends its use with the step") {
+    constexpr u64 LANCE_USE = game::CastUse(1, core::Slot::Spender);
+    game::Host host(test::TestManifest());
+    const core::Vec2 foxPlace = FootOf(host, Foxes(host).front());
+    const std::array<core::Action, 1> cast{
+        { { .kind = core::ActionKind::Cast, .slot = core::Slot::Spender, .point = foxPlace } }
+    };
+    std::vector<core::Event> events;
+    StepTo(host, 1, PortalOf(game::ARENA_SCENE), events, cast);
+    REQUIRE(host.Requested().has_value());
+    REQUIRE(events.size() == 1);
+    CHECK(events.front().kind == core::EventKind::UseEnded);
+    CHECK(events.front().use == LANCE_USE);
+    CHECK(host.StateHash() != 0); // hashing asserts on a strike still queued
+}
+
 TEST_CASE("a step beside the portal asks for nothing") {
     constexpr f32 BESIDE = 1.5F * game::PORTAL_RADIUS;
     // Straight up or down, past the drawn seal's rim (PORTAL_DEPTH_RATIO of its size, twice the radius) but within the radius.

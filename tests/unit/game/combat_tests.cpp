@@ -1650,6 +1650,37 @@ TEST_CASE("the data's combat rules set the lance's burst and its poison's period
     CHECK(ticked >= 1);
 }
 
+TEST_CASE("ending the uses ends a volley of no swords cast that tick") {
+    constexpr u64 TICK = 5;
+    constexpr core::Slot SLOT = core::Slot::Special1;
+    constexpr u64 SEED = 7;
+    core::GameData data = game::BuiltInData();
+    data.abilities.qiStart = data.abilities.qiMax;
+    data.abilities.table.at(FLYING_SWORDS).volley.count = 0; // the data's parser refuses it, so only C++ builds it
+    core::State state{ game::DOMAINS, SEED };
+    const auto [player, entity] = state.Create(game::ACTIVE, core::IdRange::Scene);
+    core::Registry& entities = state[game::ACTIVE].Entities();
+    entities.emplace<game::Body>(entity); // the volley leaves from its chest
+    entities.emplace<game::Look>(entity, game::Look{ .sprite = SpriteId::Fox });
+    entities.emplace<game::Caster>(entity, data.abilities.qiStart);
+    game::Combat combat;
+    std::vector<core::Event> events;
+    combat.Cast(
+        state,
+        *test::TestManifest(),
+        data.abilities,
+        player,
+        { .kind = core::ActionKind::Cast, .slot = SLOT, .point = {} },
+        At(TICK),
+        events
+    );
+    events.clear();
+    combat.EndUses(state, TICK, events);
+    REQUIRE(events.size() == 1);
+    CHECK(events.front().kind == core::EventKind::UseEnded);
+    CHECK(events.front().use == game::CastUse(TICK, SLOT));
+}
+
 // Whether a fresh Combat takes the save `bytes` whole.
 bool CombatLoads(const std::vector<std::byte>& bytes) {
     game::Combat combat;
