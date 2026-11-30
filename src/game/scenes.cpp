@@ -101,4 +101,92 @@ std::expected<void, core::Error> CheckScenes(const core::Manifest& manifest, con
     return {};
 }
 
+namespace {
+
+/// The first sprite of the seal `key` that `loaded` lacks, if `seals` has a look of it; `owner` says in refusals whose seal
+/// it is. A seal's key is a hash of its name, so the refusal gives it in hex.
+std::expected<void, core::Error> CheckSealSprites(
+    std::string_view scene,
+    std::span<const core::atlas::SpriteId> loaded,
+    const core::Seals& seals,
+    core::SealKey key,
+    std::string_view owner
+) {
+    const core::SealLook* const look = seals.Find(key);
+    if (look == nullptr) {
+        return {};
+    }
+    const auto refuse = [&](core::atlas::SpriteId sprite) {
+        return std::unexpected{ core::Error{ std::format(
+            "the scene {} doesn't load {}, which {} seal {:016x} draws: add it to art/scenes.toml and run `./dev atlas`",
+            scene,
+            core::atlas::SPRITE_NAMES.at(std::to_underlying(sprite)),
+            owner,
+            key
+        ) } };
+    };
+    const auto firstMissing = [&](std::span<const core::atlas::SpriteId> drawn) -> std::expected<void, core::Error> {
+        for (const core::atlas::SpriteId sprite : drawn) {
+            if (!std::ranges::contains(loaded, sprite)) {
+                return refuse(sprite);
+            }
+        }
+        return {};
+    };
+    for (const core::SealLayer& layer : look->layers) {
+        for (const core::SealPart& part : layer.parts) {
+            std::span<const core::atlas::SpriteId> drawn;
+            if (part.kind == core::SealPartKind::Flourish) {
+                drawn = part.sprites;
+            }
+            else if (part.kind == core::SealPartKind::Script && part.glyphSet < seals.glyphSets.size()) {
+                drawn = seals.glyphSets[part.glyphSet];
+            }
+            if (auto checked = firstMissing(drawn); !checked) {
+                return checked;
+            }
+        }
+    }
+    return {};
+}
+
+} // namespace
+
+std::expected<void, core::Error> CheckSeals(
+    const core::Manifest& manifest,
+    const core::GameData& data,
+    const core::Seals& seals
+) {
+    for (const Scene* const entry : Scenes()) {
+        const SceneTraits& traits = entry->Traits();
+        const std::optional<core::SceneId> scene = manifest.SceneNamed(traits.name);
+        if (!scene) {
+            continue; // CheckScenes() refuses a manifest without it
+        }
+        const std::vector<core::atlas::SpriteId>& sprites = manifest.Scene(*scene).sprites;
+        for (const core::SealKey key : traits.seals) {
+            if (auto checked = CheckSealSprites(traits.name, sprites, seals, key, "the scene's own"); !checked) {
+                return checked;
+            }
+        }
+        if (traits.portal || traits.portalFromMap) {
+            if (auto checked = CheckSealSprites(traits.name, sprites, seals, PORTAL_SEAL, "the portal's"); !checked) {
+                return checked;
+            }
+        }
+        if (!traits.combat) {
+            continue;
+        }
+        for (const core::AbilityData& ability : data.abilities.table) {
+            if (!ability.seal) {
+                continue;
+            }
+            if (auto checked = CheckSealSprites(traits.name, sprites, seals, ability.seal->key, "an ability's"); !checked) {
+                return checked;
+            }
+        }
+    }
+    return {};
+}
+
 } // namespace game

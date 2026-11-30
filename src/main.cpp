@@ -108,6 +108,10 @@ i32 Run(const core::Settings& settings, app::Options options, bool fullscreen, s
         return FailToStart("the game's data couldn't be read", seals.error());
     }
     options.seals = std::move(*seals);
+    if (const std::expected<void, core::Error> loaded = game::CheckSeals(*options.manifest, options.data, options.seals);
+        !loaded) {
+        return FailToStart("the game's files are damaged", loaded.error());
+    }
     std::expected<core::Animations, core::Error> animations = data::LoadAnimations(dataFolder, *options.manifest);
     if (!animations) {
         return FailToStart("the game's data couldn't be read", animations.error());

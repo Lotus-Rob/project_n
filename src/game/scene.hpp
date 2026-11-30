@@ -96,6 +96,10 @@ struct SceneTraits {
     /// Whether Scene::View() takes its view from the game data, rather than `view`: the world's, which is the map's size.
     /// Such a scene leaves `view` empty.
     bool viewFromMap = false;
+    /// The seals it raises of its own, whichever the game's play adds (the arena's showcases): CheckSeals() checks that it
+    /// loads their sprites. Empty for a scene without any.
+    // NOLINTNEXTLINE(readability-redundant-member-init): designated initializers omit it; Clang warns without one
+    std::span<const core::SealKey> seals{};
 };
 
 /// The host as a scene sees it: the state, what it draws with, and the spawns every scene shares.

@@ -13,19 +13,6 @@ namespace game {
 
 namespace {
 
-constexpr SceneTraits ARENA_TRAITS{
-    .name = "arena",
-    .view = GROUND,
-    .home = ARENA_START,
-    .combat = true,
-    .creatures = true,
-    .demoGlows = ARENA_DEMO_GLOWS,
-    .camera = core::CameraKind::Follow,
-    .devScene = true,
-    .worldNpcs = 5'000,
-    .portal = ARENA_PORTAL,
-};
-
 constexpr u32 USE_AURA = 1; // the aura's ability use source (core::AbilityUse)
 
 /// The showcase seals: between them every part and placement seals.yaml can
@@ -52,6 +39,27 @@ constexpr std::array SHOWCASE{
     // The low end, one above the other between the shrine's rock and the fox spirit.
     ShowcaseSeal{ .key = core::SealKeyOf("showcase_small_1"), .point = { .x = 1300.0F, .y = 140.0F }, .size = 40.0F },
     ShowcaseSeal{ .key = core::SealKeyOf("showcase_small_3"), .point = { .x = 1300.0F, .y = 290.0F }, .size = 55.0F },
+};
+
+/// The showcase's seal keys, for the traits: a scene loads the sprites of the seals it raises.
+constexpr std::array SHOWCASE_KEYS = [] {
+    std::array<core::SealKey, SHOWCASE.size()> keys{};
+    std::ranges::transform(SHOWCASE, keys.begin(), &ShowcaseSeal::key);
+    return keys;
+}();
+
+constexpr SceneTraits ARENA_TRAITS{
+    .name = "arena",
+    .view = GROUND,
+    .home = ARENA_START,
+    .combat = true,
+    .creatures = true,
+    .demoGlows = ARENA_DEMO_GLOWS,
+    .camera = core::CameraKind::Follow,
+    .devScene = true,
+    .worldNpcs = 5'000,
+    .portal = ARENA_PORTAL,
+    .seals = SHOWCASE_KEYS,
 };
 
 void Aura(SceneContext& context, const core::TickCounters& counters, std::vector<core::Event>& events) {
