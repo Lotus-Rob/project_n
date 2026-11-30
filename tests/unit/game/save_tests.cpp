@@ -1249,10 +1249,11 @@ TEST_CASE("a game's world set aside paused or keeping a place on the map is refu
 }
 
 TEST_CASE("a kept place on the map that isn't a finite point, or that lies on the portal, is refused") {
-    // Tiles large enough that the portal, west and north of the start, lies on the map.
+    // Tiles large enough that the portal, set off from the start, lies on the map.
     const core::GameData withMap = test::SmallData(false, 5.0F * test::small::TILE);
     const core::Vec2 start = withMap.world->StartCentre();
     const core::Vec2 portal = start + game::WORLD_PORTAL_OFFSET;
+    REQUIRE(core::Contains(test::MapArea(*withMap.world), portal));
     constexpr f32 NOT_A_NUMBER = std::numeric_limits<f32>::quiet_NaN();
     constexpr f32 INFINITE = std::numeric_limits<f32>::infinity();
     const auto keeping = [&withMap](core::Vec2 place) { return ArenaSetAside({ .place = place }, &withMap); };
@@ -1276,22 +1277,20 @@ TEST_CASE("a kept place on the map that isn't a finite point, or that lies on th
 TEST_CASE("a save with a place kept off the world map is refused") {
     const core::GameData withMap = test::SmallData();
     const core::WorldMap& map = *withMap.world;
-    const f32 width = static_cast<f32>(map.Columns()) * map.TileSize();
-    const f32 height = static_cast<f32>(map.Rows()) * map.TileSize();
+    const core::Rect area = test::MapArea(map);
     const core::Vec2 start = map.StartCentre();
     const auto keeping = [&withMap](core::Vec2 place) { return ArenaSetAside({ .place = place }, &withMap); };
     const std::pair<game::SaveSection, game::Refused> offMap{ game::SaveSection::World, game::Refused::OffMap };
     CHECK(RefusedAsWithMap(keeping({ .x = -1.0F, .y = start.y })) == offMap);
     CHECK(RefusedAsWithMap(keeping({ .x = start.x, .y = -1.0F })) == offMap);
-    CHECK(RefusedAsWithMap(keeping({ .x = width + 1.0F, .y = start.y })) == offMap);
-    CHECK(RefusedAsWithMap(keeping({ .x = start.x, .y = height + 1.0F })) == offMap);
+    CHECK(RefusedAsWithMap(keeping({ .x = area.max.x + 1.0F, .y = start.y })) == offMap);
+    CHECK(RefusedAsWithMap(keeping({ .x = start.x, .y = area.max.y + 1.0F })) == offMap);
 }
 
 TEST_CASE("a place kept on the map's last row and column loads") {
     const core::GameData withMap = test::SmallData();
     const core::WorldMap& map = *withMap.world;
-    const core::Vec2 corner{ .x = static_cast<f32>(map.Columns()) * map.TileSize(),
-                             .y = static_cast<f32>(map.Rows()) * map.TileSize() };
+    const core::Vec2 corner = test::MapArea(map).max;
     const core::Vec2 inside = map.TileCentre(map.TileIndex({ .column = map.Columns() - 1, .row = map.Rows() - 1 }));
     CHECK(LoadsWithMap(ArenaSetAside({ .place = inside }, &withMap)));
     CHECK(LoadsWithMap(ArenaSetAside({ .place = corner }, &withMap)));
@@ -1301,7 +1300,7 @@ TEST_CASE("a save whose world-map scene has the player off the map is refused") 
     const std::shared_ptr<const core::WorldMap> held = test::SmallWorld();
     const core::WorldMap& map = *held;
     const core::Vec2 start = map.StartCentre();
-    const f32 height = static_cast<f32>(map.Rows()) * map.TileSize();
+    const f32 height = test::MapArea(map).max.y;
     const auto standingAt = [&](core::Vec2 foot) {
         core::State state{ game::DOMAINS, STATE_SEED };
         const auto [player, entity] = state.Create(game::ACTIVE, core::IdRange::Scene);

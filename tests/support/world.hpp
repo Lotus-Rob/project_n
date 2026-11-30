@@ -196,6 +196,13 @@ inline constexpr core::TravelRules TRAVEL{ .sharePerMille = 60,
     return std::make_shared<const core::WorldMap>(SmallWorldMap(secondProfile, travel, tileSize));
 }
 
+/// The world `map` covers, in world units, from its top-left tile's corner to its bottom-right tile's.
+[[nodiscard]] inline core::Rect MapArea(const core::WorldMap& map) {
+    return { .min = {},
+             .max = { .x = static_cast<f32>(map.Columns()) * map.TileSize(),
+                      .y = static_cast<f32>(map.Rows()) * map.TileSize() } };
+}
+
 /// A names table of one surname and one given character.
 [[nodiscard]] inline std::shared_ptr<const core::Names> SmallNames() {
     core::Names names;
