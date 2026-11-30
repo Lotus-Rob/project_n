@@ -181,6 +181,21 @@ std::expected<core::SealCast, core::Error> SealAt(
     return cast;
 }
 
+/// The required count at `key` of the swords `name`, from 1 to core::MAX_VOLLEY_COUNT: 0 is refused with `why`.
+std::expected<u32, core::Error> CountAboveZero(
+    const YAML::Node& node,
+    const std::string& name,
+    const char* key,
+    std::string_view why
+) {
+    return Count(node, name, key, true, core::MAX_VOLLEY_COUNT).and_then([&](u32 value) -> std::expected<u32, core::Error> {
+        if (value == 0) {
+            return Refuse(node[key], std::format("{}'s {} is 0; {}", name, key, why));
+        }
+        return value;
+    });
+}
+
 std::expected<core::VolleyShape, core::Error> Swords(
     const YAML::Node& node,
     const std::string& name,
@@ -211,20 +226,8 @@ std::expected<core::VolleyShape, core::Error> Swords(
           "fade" },
         warnings
     );
-    const std::expected<u32, core::Error> count =
-        Count(node, name, "count", true, core::MAX_VOLLEY_COUNT).and_then([&](u32 value) -> std::expected<u32, core::Error> {
-            if (value == 0) {
-                return Refuse(node["count"], std::format("{}'s count is 0; a volley flies at least one sword", name));
-            }
-            return value;
-        });
-    const std::expected<u32, core::Error> waves =
-        Count(node, name, "waves", true, core::MAX_VOLLEY_COUNT).and_then([&](u32 value) -> std::expected<u32, core::Error> {
-            if (value == 0) {
-                return Refuse(node["waves"], std::format("{}'s waves is 0; a volley forms at least one", name));
-            }
-            return value;
-        });
+    const std::expected<u32, core::Error> count = CountAboveZero(node, name, "count", "a volley flies at least one sword");
+    const std::expected<u32, core::Error> waves = CountAboveZero(node, name, "waves", "a volley forms at least one");
     const std::expected<u32, core::Error> waveGap = internal::RequiredTicks("abilities", node, name, "wave_gap", 0);
     const std::expected<f32, core::Error> ring = NonNegative(node, name, "ring_radius");
     const std::expected<f32, core::Error> ringStep = NonNegative(node, name, "ring_step", true);
@@ -330,7 +333,7 @@ std::expected<void, core::Error> Element(const YAML::Node& node, const std::stri
     const auto elementName = element.as<std::string>();
     const std::optional<std::size_t> hit = IndexOf(ELEMENT_NAMES, elementName);
     if (!hit) {
-        return Refuse(element, std::format("{}'s element {} isn't damage, healing, poison or burn", name, elementName));
+        return Refuse(element, std::format("{}'s element {} isn't damage, poison or burn", name, elementName));
     }
     data.hit = static_cast<core::HitKind>(*hit);
     if (data.hit == core::HitKind::Healing) {

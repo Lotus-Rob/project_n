@@ -567,6 +567,9 @@ TEST_CASE("a speed on the flying swords is refused") {
 
 TEST_CASE("flying swords with a count of 0 are refused") {
     CheckRefused(With("count: 1000", "count: 0"), "abilities line 9", "flying_swords's swords's count is 0");
+}
+
+TEST_CASE("flying swords without swords are refused") {
     // Without a swords block there is nothing to fly, as with a count of 0.
     constexpr std::string_view SWORDS_BLOCK =
         "swords: { count: 1000, waves: 10, wave_gap: 0.15, ring_radius: 160, ring_step: 38, scatter: 0,\n"
@@ -582,6 +585,12 @@ TEST_CASE("a healing element is refused") {
     );
     CheckRefused(
         WithSwordsField("element: healing,"), "abilities line 8", "flying_swords hits enemies, so its element can't be healing"
+    );
+}
+
+TEST_CASE("an unknown element is refused, naming only the elements an ability may have") {
+    CheckRefused(
+        With("element: burn", "element: fire"), "abilities line 3", "fire_bolt's element fire isn't damage, poison or burn"
     );
 }
 
