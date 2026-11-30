@@ -11,7 +11,7 @@
 #include "core/types.hpp"
 #include "gfx/camera.hpp"
 #include "gfx/generated/shaders.hpp" // by `project_n shaders`
-#include "gfx/internal/features/meshes.hpp"
+#include "gfx/internal/features/quad_indices.hpp"
 #include "gfx/internal/gpu.hpp"
 #include "gfx/ribbon.hpp"
 

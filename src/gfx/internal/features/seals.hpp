@@ -12,10 +12,9 @@
 #include "core/seals.hpp"
 #include "core/types.hpp"
 #include "gfx/camera.hpp"
-#include "gfx/internal/features/meshes.hpp"
+#include "gfx/internal/features/quad_indices.hpp"
 #include "gfx/internal/gpu.hpp"
 #include "gfx/internal/resources/sprite_array.hpp"
-#include "gfx/mesh_vertex.hpp"
 #include "gfx/seal_draw.hpp"
 
 #include <SDL3/SDL.h>

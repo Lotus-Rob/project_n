@@ -1291,15 +1291,6 @@ TEST_CASE("the swords' seal mid-formation, under their rings") {
     CompareWithReference(Captured(renderer, snapshot, view, jobs), "seal_swords");
 }
 
-// How many pixels differ between two pictures of one size, anywhere.
-std::size_t DifferingPixels(const gfx::Image& first, const gfx::Image& second) {
-    return DifferingPixelsIn(
-        first,
-        second,
-        { .min = { .x = 0.0F, .y = 0.0F }, .max = { .x = static_cast<f32>(first.width), .y = static_cast<f32>(first.height) } }
-    );
-}
-
 TEST_CASE("a first capture cancelled after its uploads leaves text, sword trails and seals drawing") {
     constexpr u64 SINCE_SWORDS = 30; // a ring stands and its first swords leave: trails, the seal and labels all show
     constexpr i64 NUMBER = 42;
@@ -1323,7 +1314,7 @@ TEST_CASE("a first capture cancelled after its uploads leaves text, sword trails
     cancelled.CancelNextCapture();
     CHECK_FALSE(cancelled.Capture(snapshot, view, jobs, WIDTH, HEIGHT, number).has_value());
     const gfx::Image retried = Captured(cancelled, snapshot, view, jobs, WIDTH, HEIGHT, number);
-    CHECK(DifferingPixels(retried, expected) == 0);
+    CHECK(gfx::DifferingPixels(retried, expected, 0) == 0);
 }
 
 /// A text width below the date line's least box, whatever the text: the picture takes no click.

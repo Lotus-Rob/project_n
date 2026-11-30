@@ -9,9 +9,9 @@
 #include "core/error.hpp"
 #include "core/types.hpp"
 #include "gfx/camera.hpp"
+#include "gfx/internal/features/quad_indices.hpp"
 #include "gfx/internal/gpu.hpp"
 #include "gfx/mesh_vertex.hpp"
-#include "gfx/uploads.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -19,8 +19,6 @@
 #include <cstddef>
 #include <expected>
 #include <span>
-#include <string>
-#include <string_view>
 
 namespace gfx::internal {
 
@@ -42,9 +40,6 @@ struct TextStyle {
 /// `packed` (a core::UiColours value: linear, premultiplied, red in the low byte) as TextStyle::ink.
 [[nodiscard]] std::array<f32, 4> InkOf(u32 packed);
 
-/// The indices of a quad: two triangles over its QUAD_VERTICES corners, both clockwise on screen.
-inline constexpr u32 QUAD_INDICES = 6;
-
 /// A GPU buffer of `bytes` for `usage`, named `name` for graphics debuggers; null when it can't be made.
 [[nodiscard]] Gpu<SDL_GPUBuffer> CreateMeshBuffer(
     SDL_GPUDevice* device,
@@ -63,38 +58,6 @@ inline constexpr u32 QUAD_INDICES = 6;
     std::span<const std::byte> bytes,
     bool cycle
 );
-
-/// An index buffer of QUAD_INDICES indices for each of its quads, QUAD_VERTICES vertices apart, filled once: the fill
-/// counts only once its command buffer is submitted, so a cancelled or failed first frame fills it again.
-class QuadIndexBuffer {
-public:
-    /// A buffer for `quads` quads, named "`name` quad indices" for graphics debuggers, or why it couldn't be made.
-    [[nodiscard]] static std::expected<QuadIndexBuffer, core::Error> Create(
-        SDL_GPUDevice* device,
-        u32 quads,
-        std::string_view name
-    );
-
-    /// Records filling it in `copy`, unless a submitted frame already did.
-    [[nodiscard]] std::expected<void, core::Error> Upload(SDL_GPUCopyPass* copy);
-
-    /// The command buffer of the last Upload() was `submitted`, or failed to be.
-    void Submitted(bool submitted) {
-        m_filled.Submitted(submitted);
-    }
-
-    /// Its binding for SDL_BindGPUIndexBuffer.
-    [[nodiscard]] SDL_GPUBufferBinding Binding() const {
-        return { .buffer = m_buffer.get(), .offset = 0 };
-    }
-
-private:
-    SDL_GPUDevice* m_device = nullptr;
-    std::string m_name;
-    Gpu<SDL_GPUBuffer> m_buffer = nullptr;
-    u32 m_quads = 0;
-    HeldUpload<u32> m_filled{}; // keyed on the quad count the buffer was filled for
-};
 
 /// A run of consecutive uploaded quads on one page: one draw.
 struct MeshRun {
