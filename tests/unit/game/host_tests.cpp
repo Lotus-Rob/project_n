@@ -770,6 +770,65 @@ TEST_CASE("a satellite on the portal seal drawing sprites the stress scene doesn
     CHECK(checked.error().message.contains("portal"));
 }
 
+namespace {
+
+/// The shipped seals with a chain of satellites from the portal seal down: each of `names` is a one-layer seal that sits on
+/// the layer 0 of the one before it (the first on the portal's), and the last draws cloud_0, which no scene with the portal
+/// loads.
+core::Seals SatelliteChainFromPortal(std::span<const std::string_view> names) {
+    core::Seals seals = test::ShippedSeals();
+    core::SealKey parent = game::PORTAL_SEAL;
+    for (const std::string_view name : names) {
+        const auto above = std::ranges::find(seals.looks, parent, &std::pair<core::SealKey, core::SealLook>::first);
+        REQUIRE(above != seals.looks.end());
+        above->second.satellites.push_back({ .seal = core::SealKeyOf(name), .layer = 0, .size = 0.2F });
+        core::SealLook look;
+        look.layers.emplace_back();
+        seals.looks.emplace_back(core::SealKeyOf(name), std::move(look));
+        std::ranges::sort(seals.looks, {}, &std::pair<core::SealKey, core::SealLook>::first);
+        parent = core::SealKeyOf(name);
+    }
+    return test::WithScriptOf(std::move(seals), parent, SpriteId::Cloud0);
+}
+
+std::expected<void, core::Error> CheckedInStress(const core::Seals& seals) {
+    return game::CheckSeals(*test::TestManifest(), test::ShippedData(), seals);
+}
+
+} // namespace
+
+TEST_CASE("a sprite two satellite levels down that a scene with the portal doesn't load is refused") {
+    constexpr std::array<std::string_view, 2> CHAIN{ "probe_a", "probe_b" };
+    const std::expected<void, core::Error> checked = CheckedInStress(SatelliteChainFromPortal(CHAIN));
+    REQUIRE_FALSE(checked.has_value());
+    CHECK(checked.error().message.contains("cloud_0"));
+    CHECK(checked.error().message.contains("a satellite on layer 0 of a satellite on layer 0 of the seal portal"));
+}
+
+TEST_CASE("a sprite three satellite levels down is past the nesting the seals table allows, so it isn't checked") {
+    constexpr std::array<std::string_view, 3> CHAIN{ "probe_a", "probe_b", "probe_c" };
+    const std::expected<void, core::Error> checked = CheckedInStress(SatelliteChainFromPortal(CHAIN));
+    CHECK(checked.has_value());
+}
+
+TEST_CASE("a satellite on a layer its seal lacks is skipped, as drawing skips it") {
+    core::Seals seals = test::ShippedSeals();
+    const auto portal = std::ranges::find(seals.looks, game::PORTAL_SEAL, &std::pair<core::SealKey, core::SealLook>::first);
+    REQUIRE(portal != seals.looks.end());
+    portal->second.satellites.push_back(
+        { .seal = core::SealKeyOf("showcase_grand"), .layer = static_cast<u32>(portal->second.layers.size()), .size = 0.2F }
+    );
+    CHECK(CheckedInStress(seals).has_value());
+}
+
+TEST_CASE("a satellite naming a seal the table lacks is skipped, as drawing skips it") {
+    core::Seals seals = test::ShippedSeals();
+    const auto portal = std::ranges::find(seals.looks, game::PORTAL_SEAL, &std::pair<core::SealKey, core::SealLook>::first);
+    REQUIRE(portal != seals.looks.end());
+    portal->second.satellites.push_back({ .seal = core::SealKeyOf("no_such_seal"), .layer = 0, .size = 0.2F });
+    CHECK(CheckedInStress(seals).has_value());
+}
+
 // Hits: the aura and the debug burst.
 
 constexpr u64 AURA_TICK = 60;
