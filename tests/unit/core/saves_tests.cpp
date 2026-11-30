@@ -327,7 +327,9 @@ TEST_CASE("a write rotates normally once a read has found the slot good again") 
     saves.Write(State(SIZE, 2));
     REQUIRE(jobs.WaitForBackground());
     std::filesystem::resize_file(folder.Slot(), CUT);
-    REQUIRE(saves.Read()->fromBackup);
+    const auto fallback = saves.Read();
+    REQUIRE(fallback.has_value());
+    REQUIRE(fallback->fromBackup);
     const std::vector<std::byte> repaired = State(SIZE, REPAIRED);
     REQUIRE(core::WriteSaveFile(folder.Slot(), repaired, core::Backup::None).has_value());
     const auto read = saves.Read();
@@ -352,7 +354,9 @@ TEST_CASE("two writes queued after a fallback read: the first skips the rotation
     }
     REQUIRE(jobs.WaitForBackground());
     std::filesystem::resize_file(folder.Slot(), CUT);
-    REQUIRE(saves.Read()->fromBackup);
+    const auto fallback = saves.Read();
+    REQUIRE(fallback.has_value());
+    REQUIRE(fallback->fromBackup);
 
     saves.Write(State(SIZE, 4));
     saves.Write(State(SIZE, 5));
@@ -376,9 +380,11 @@ TEST_CASE("a write that fails after a fallback read leaves the next write still 
     }
     REQUIRE(jobs.WaitForBackground());
     std::filesystem::resize_file(folder.Slot(), CUT);
-    REQUIRE(saves.Read()->fromBackup);
+    const auto fallback = saves.Read();
+    REQUIRE(fallback.has_value());
+    REQUIRE(fallback->fromBackup);
 
-    // A folder where the temporary file goes: this write can't even start.
+    // A folder where the temporary file goes: the temporary file can't be written, so this write fails.
     const std::filesystem::path temporary = std::filesystem::path{ folder.Slot() } += ".tmp";
     std::filesystem::create_directories(temporary);
     saves.Write(State(SIZE, 4));
@@ -390,7 +396,7 @@ TEST_CASE("a write that fails after a fallback read leaves the next write still 
     }
     const std::expected<void, core::SaveFailure> outcome = *failed;
     REQUIRE_FALSE(outcome.has_value());
-    std::filesystem::remove(temporary);
+    CHECK_FALSE(std::filesystem::exists(temporary));
 
     saves.Write(State(SIZE, 5));
     REQUIRE(jobs.WaitForBackground());
