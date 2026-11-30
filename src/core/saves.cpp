@@ -17,11 +17,19 @@ void Saves::Write(std::vector<std::byte> state) {
         return;
     }
     // A slot the last read found missing or damaged isn't rotated over the backup that stood in for it.
-    const Backup backup = std::exchange(m_slotLost, false) ? Backup::None : m_backup;
-    m_jobs->Background([slot = m_slot, bytes = std::move(state), outcome = m_outcome, backup] {
-        const auto keep = [&outcome](std::expected<void, SaveFailure> result) {
+    bool slotLost = false;
+    {
+        const std::scoped_lock lock{ m_outcome->mutex };
+        slotLost = m_outcome->slotLost;
+    }
+    const Backup backup = slotLost ? Backup::None : m_backup;
+    m_jobs->Background([slot = m_slot, bytes = std::move(state), outcome = m_outcome, backup, slotLost] {
+        const auto keep = [&outcome, slotLost](std::expected<void, SaveFailure> result) {
             const std::scoped_lock lock{ outcome->mutex };
             outcome->written = result;
+            if (slotLost && result) {
+                outcome->slotLost = false;
+            }
         };
         try {
             const std::expected<void, SaveFileError> written = WriteSaveFile(slot, bytes, backup);
@@ -55,7 +63,12 @@ std::expected<SavedState, LoadRefusal> Saves::Read() {
         PN_LOG_WARNING("the last save failed, so the one before it is read");
     }
     std::expected<std::vector<std::byte>, LoadRefusal> slot = ReadSaveFile(m_slot);
+    const auto setSlotLost = [this](bool lost) {
+        const std::scoped_lock lock{ m_outcome->mutex };
+        m_outcome->slotLost = lost;
+    };
     if (slot) {
+        setSlotLost(false);
         return SavedState{ .bytes = std::move(*slot) };
     }
     if (slot.error().kind != LoadFailure::Damaged && slot.error().kind != LoadFailure::NoSave) {
@@ -69,7 +82,7 @@ std::expected<SavedState, LoadRefusal> Saves::Read() {
         slot.error().message += std::format("; its backup: {}", backup.error().message);
         return std::unexpected{ std::move(slot.error()) };
     }
-    m_slotLost = true;
+    setSlotLost(true);
     PN_LOG_WARNING(
         "the save at {} is {}; reading its backup",
         PathText(m_slot),
