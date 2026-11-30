@@ -52,7 +52,6 @@ TEST_CASE("WORLD_BUSIEST lies in the port's tile") {
     CHECK(port->tile.row == static_cast<u32>(game::WORLD_BUSIEST.y / map->TileSize()));
 }
 
-// ShippedData() is what every host that builds the world scene takes: the built-in data with the shipped map.
 TEST_CASE("the world portal lies on the shipped map, outside the start's step area") {
     game::Host host(test::TestManifest(), game::WORLD_SCENE, test::ShippedData());
     const std::optional<core::Vec2> portal = host.Portal();
@@ -64,6 +63,7 @@ TEST_CASE("the world portal lies on the shipped map, outside the start's step ar
     CHECK(std::hypot(away.x, away.y) > game::PORTAL_RADIUS);
 }
 
+// ShippedData() is what every host that builds the world scene takes: the built-in data with the shipped map.
 TEST_CASE("the shipped data carries the shipped world map") {
     const core::GameData data = test::ShippedData();
     REQUIRE(data.world != nullptr);
