@@ -416,8 +416,8 @@ bool Logic::Load() {
         Announce({ .kind = NoticeKind::LoadRefused, .loadFailure = state.error().kind });
         return false;
     }
+    const std::filesystem::path read = state->fromBackup ? BackupOf(m_saves->Slot()) : m_saves->Slot();
     if (const std::expected<void, LoadRefusal> restored = Restore(state->bytes, false); !restored) {
-        const std::filesystem::path read = state->fromBackup ? BackupOf(m_saves->Slot()) : m_saves->Slot();
         PN_LOG_WARNING("save not loaded: {}: {}", PathText(read), restored.error().message);
         Announce({ .kind = NoticeKind::LoadRefused, .loadFailure = restored.error().kind });
         return false;
@@ -427,7 +427,7 @@ bool Logic::Load() {
     }
     PN_LOG_INFO(
         "loaded the game from {} at tick {}; timeline {} begins once the scene shown is left",
-        PathText(m_saves->Slot()),
+        PathText(read),
         m_counters.wall,
         m_epoch + 1
     );
