@@ -7,4 +7,4 @@
 - The world map's walking and fog live in `core/journey.hpp`, `core/leg_walk_cache.hpp`, `core/road_curve.hpp`, `core/fog.hpp` and `core/calendar.hpp`; the world scene is `game/scenes/world.hpp`.
 - Scenes are stateless classes in `game/scenes/` behind `game/scene.hpp`, listed in `game/scenes.cpp` in F2's order → `game/scenes.hpp`.
 - The host owns all state and never checks which scene it runs: the game's world outlives scene changes, a dev scene runs on a scratch world made afresh → `game/host.hpp`, `game/world_state.hpp`.
-- A save: a header (scene, the session's scene-ID counter), the world as its difference from its base (identity: seed, `GENERATOR_VERSION`, `BaseHash`, base world hash, layout), a scratch world, the scene (layout first); never sorted, a load restores each order → `Host::Save`, `game/host.hpp`.
+- A save: a header (scene, the session's scene-ID counter), the world as its difference from its base (identity: seed, `GENERATOR_VERSION`, `BaseHash`, base hash, layout), a scratch world, the scene (layout after version); never sorted, a load restores each order → `Host::Save`, `game/host.hpp`.
