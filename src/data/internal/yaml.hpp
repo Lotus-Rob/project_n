@@ -60,6 +60,9 @@ struct Range {
 /// `range` in words for a refusal: "a number above 0 and up to 4".
 [[nodiscard]] std::string DescribeRange(const Range& range);
 
+/// Every finite number.
+inline constexpr Range ANY{ .low = std::numeric_limits<f64>::lowest() };
+
 /// A fraction: from 0 to 1, both included.
 inline constexpr Range FRACTION{ .low = 0.0, .lowOpen = false, .high = 1.0 };
 
