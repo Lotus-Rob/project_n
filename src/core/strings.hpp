@@ -85,12 +85,13 @@ enum class StringId : u16 {     // NOLINT(performance-enum-size): data strings n
     ReasonSaveOther,            ///< A failed save's reason: any other.
     ReasonNoSave,               ///< A refused load's reason: there is no save.
     ReasonDamaged,              ///< A refused load's reason: the save is damaged.
+    ReasonUnreadable,           ///< A refused load's reason: the save couldn't be read.
     ReasonOtherVersion,         ///< A refused load's reason: the save is from another version of the game.
     ReasonOtherWorld,           ///< A refused load's reason: the save's world doesn't match this game's.
     ReasonMalformed,            ///< A refused load's reason: the save is malformed.
 };
 /// How many strings StringId names.
-inline constexpr std::size_t STRINGS = 63;
+inline constexpr std::size_t STRINGS = 64;
 /// The most strings a table holds, named and data together: StringId is 16 bits.
 inline constexpr std::size_t MOST_STRINGS = 0xFFFF;
 /// Each StringId's name in strings.yaml, in StringId's order.
@@ -154,6 +155,7 @@ inline constexpr std::array<std::string_view, STRINGS> STRING_NAMES{ { "cultivat
                                                                        "reason_save_other",
                                                                        "reason_no_save",
                                                                        "reason_damaged",
+                                                                       "reason_unreadable",
                                                                        "reason_other_version",
                                                                        "reason_other_world",
                                                                        "reason_malformed" } };

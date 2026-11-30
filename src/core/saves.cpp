@@ -16,7 +16,9 @@ void Saves::Write(std::vector<std::byte> state) {
         m_outcome->written = std::unexpected{ SaveFailure::NoFolder };
         return;
     }
-    m_jobs->Background([slot = m_slot, bytes = std::move(state), outcome = m_outcome, backup = m_backup] {
+    // A slot the last read found missing or damaged isn't rotated over the backup that stood in for it.
+    const Backup backup = std::exchange(m_slotLost, false) ? Backup::None : m_backup;
+    m_jobs->Background([slot = m_slot, bytes = std::move(state), outcome = m_outcome, backup] {
         const auto keep = [&outcome](std::expected<void, SaveFailure> result) {
             const std::scoped_lock lock{ outcome->mutex };
             outcome->written = result;
@@ -64,8 +66,10 @@ std::expected<SavedState, LoadRefusal> Saves::Read() {
     }
     std::expected<std::vector<std::byte>, LoadRefusal> backup = ReadSaveFile(BackupOf(m_slot));
     if (!backup) {
+        slot.error().message += std::format("; its backup: {}", backup.error().message);
         return std::unexpected{ std::move(slot.error()) };
     }
+    m_slotLost = true;
     PN_LOG_WARNING(
         "the save at {} is {}; reading its backup",
         PathText(m_slot),

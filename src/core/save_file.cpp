@@ -2,6 +2,7 @@
 
 #include "core/archive.hpp"
 #include "core/cxx23.hpp" // IWYU pragma: keep
+#include "core/log.hpp"
 #include "core/path_text.hpp"
 #include "core/profile.hpp"
 
@@ -55,6 +56,14 @@ std::error_code LastError() {
     return { static_cast<i32>(GetLastError()), std::system_category() };
 }
 
+/// Renames `source` to `target`, replacing a file there, and returns once the move is on the disk.
+std::error_code Rename(const std::filesystem::path& source, const std::filesystem::path& target) {
+    if (MoveFileExW(source.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) == 0) {
+        return LastError();
+    }
+    return {};
+}
+
 /// Writes `bytes` to a new file at `path` and flushes it to the disk before returning.
 std::expected<void, SaveFileError> WriteDurably(const std::filesystem::path& path, std::span<const std::byte> bytes) {
     const HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -96,6 +105,24 @@ std::error_code LastError() {
     return { errno, std::generic_category() };
 }
 
+/// Flushes a file or folder to the disk. macOS's fsync only reaches the drive's cache, so it asks for a full flush
+/// first and falls back to fsync where the filesystem can't.
+bool Flush(i32 descriptor) {
+#ifdef __APPLE__
+    if (fcntl(descriptor, F_FULLFSYNC) == 0) {
+        return true;
+    }
+#endif
+    return fsync(descriptor) == 0;
+}
+
+/// Renames `source` to `target`, replacing a file there.
+std::error_code Rename(const std::filesystem::path& source, const std::filesystem::path& target) {
+    std::error_code error;
+    std::filesystem::rename(source, target, error);
+    return error;
+}
+
 /// Writes `bytes` to a new file at `path` and flushes it to the disk before returning.
 std::expected<void, SaveFileError> WriteDurably(const std::filesystem::path& path, std::span<const std::byte> bytes) {
     constexpr mode_t FILE_MODE = 0644;
@@ -122,7 +149,7 @@ std::expected<void, SaveFileError> WriteDurably(const std::filesystem::path& pat
         }
         bytes = bytes.subspan(static_cast<std::size_t>(written));
     }
-    if (!failure && fsync(file) != 0) {
+    if (!failure && !Flush(file)) {
         failure = LastError();
         step = "couldn't flush";
     }
@@ -136,21 +163,25 @@ std::expected<void, SaveFileError> WriteDurably(const std::filesystem::path& pat
     return {};
 }
 
-/// Flushes a folder's entries (a rename in it) to the disk.
-std::expected<void, SaveFileError> FlushFolder(const std::filesystem::path& folder) {
+/// Flushes a folder's entries (a rename or a new folder in it) to the disk. A filesystem that can't flush a folder is
+/// no failure; any other failure is logged, since the save itself is already in place.
+void FlushFolder(const std::filesystem::path& folder) {
     const i32 handle = open(folder.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (handle < 0) {
-        return std::unexpected{ WriteFailure("couldn't open the folder", folder, LastError()) };
+        PN_LOG_WARNING("couldn't flush the folder {}: {}", PathText(folder), LastError().message());
+        return;
     }
-    std::error_code failure;
-    if (fsync(handle) != 0) {
-        failure = LastError();
-    }
+    const bool flushed = Flush(handle);
+    const std::error_code failure = flushed ? std::error_code{} : LastError();
     close(handle);
-    if (failure) {
-        return std::unexpected{ WriteFailure("couldn't flush the folder", folder, failure) };
+    if (!failure) {
+        return;
     }
-    return {};
+    const bool unsupported = failure == std::errc::invalid_argument || failure == std::errc::not_supported ||
+                             failure == std::errc::operation_not_supported || failure == std::errc::function_not_supported;
+    if (!unsupported) {
+        PN_LOG_WARNING("couldn't flush the folder {}: {}", PathText(folder), failure.message());
+    }
 }
 #endif
 
@@ -215,10 +246,21 @@ std::expected<void, SaveFileError> WriteSaveFile(
 
     std::error_code error;
     const std::filesystem::path folder = path.parent_path();
+    // The topmost folder this write creates: its entry in its parent is flushed once they exist.
+    std::filesystem::path topmost;
+    for (std::filesystem::path made = folder; !made.empty() && !std::filesystem::exists(made, error);
+         made = made.parent_path()) {
+        topmost = made;
+    }
     std::filesystem::create_directories(folder, error);
     if (error) {
         return std::unexpected{ WriteFailure("couldn't create the folder for", path, error) };
     }
+#ifndef _WIN32
+    if (!topmost.empty()) {
+        FlushFolder(topmost.parent_path().empty() ? std::filesystem::path{ "." } : topmost.parent_path());
+    }
+#endif
     std::filesystem::path temporary = path;
     temporary += ".tmp";
     const auto fail = [&temporary](SaveFileError failure) {
@@ -230,20 +272,24 @@ std::expected<void, SaveFileError> WriteSaveFile(
         return fail(written.error());
     }
     // Only a file is a save: whatever else sits at the slot is left for the final rename to refuse.
+    bool keptBackup = false;
     if (backup == Backup::Keep && std::filesystem::is_regular_file(path, error)) {
-        std::filesystem::rename(path, BackupOf(path), error);
+        error = Rename(path, BackupOf(path));
         if (error) {
             return fail(WriteFailure("couldn't keep the backup of", path, error));
         }
+        keptBackup = true;
     }
-    std::filesystem::rename(temporary, path, error);
+    error = Rename(temporary, path);
     if (error) {
+        if (keptBackup) {
+            // Best effort: with the slot back, the previous save stays where a load looks first.
+            std::ignore = Rename(BackupOf(path), path);
+        }
         return fail(WriteFailure("couldn't replace", path, error));
     }
 #ifndef _WIN32
-    if (const auto flushed = FlushFolder(folder.empty() ? std::filesystem::path{ "." } : folder); !flushed) {
-        return std::unexpected{ flushed.error() };
-    }
+    FlushFolder(folder.empty() ? std::filesystem::path{ "." } : folder);
 #endif
     return {};
 }
@@ -253,8 +299,12 @@ std::expected<std::vector<std::byte>, LoadRefusal> ReadSaveFile(const std::files
     std::error_code error;
     const auto size = std::filesystem::file_size(path, error);
     if (error) {
-        const LoadFailure kind = error == std::errc::no_such_file_or_directory ? LoadFailure::NoSave : LoadFailure::Damaged;
+        const LoadFailure kind = error == std::errc::no_such_file_or_directory ? LoadFailure::NoSave : LoadFailure::Unreadable;
         return std::unexpected{ Refusal(kind, "couldn't read", path, error.message()) };
+    }
+    // Some platforms give a folder a size: it is there, but nothing a save can be read from.
+    if (!std::filesystem::is_regular_file(path, error)) {
+        return std::unexpected{ Refusal(LoadFailure::Unreadable, "couldn't read", path, "it is not a file") };
     }
     const u64 bound = ZSTD_compressBound(MAX_SAVE_BYTES);
     if (size < HEADER_BYTES || size > HEADER_BYTES + bound) {
@@ -265,7 +315,7 @@ std::expected<std::vector<std::byte>, LoadRefusal> ReadSaveFile(const std::files
         std::ifstream input{ path, std::ios::binary };
         input.read(WritableChars(file), static_cast<std::streamsize>(file.size()));
         if (!input) {
-            return std::unexpected{ Refusal(LoadFailure::Damaged, "couldn't read", path, "the read failed") };
+            return std::unexpected{ Refusal(LoadFailure::Unreadable, "couldn't read", path, "the read failed") };
         }
     }
 

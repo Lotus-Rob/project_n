@@ -56,7 +56,9 @@ public:
 
     /// Waits for a write in progress, then reads the slot (core::ReadSaveFile); a slot that is
     /// missing or damaged is read from its backup (core::BackupOf), logged as a warning; a slot
-    /// kept with Backup::None has none.
+    /// kept with Backup::None has none. A slot that is there but can't be read (LoadFailure::Unreadable) or is
+    /// of another version is refused without reading the backup. The next Write() after a read from the backup
+    /// replaces the slot without rotating it over that backup.
     /// With no slot: LoadFailure::NoFolder. On the thread that created the job system.
     [[nodiscard]] std::expected<SavedState, LoadRefusal> Read();
 
@@ -69,6 +71,7 @@ private:
     std::filesystem::path m_slot;
     Jobs* m_jobs;
     Backup m_backup;
+    bool m_slotLost = false; ///< Whether the last Read() took the backup because the slot was missing or damaged.
 
     /// The last finished write's outcome, shared with the job that sets it, which may outlive a call.
     struct Outcome {
