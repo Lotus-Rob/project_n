@@ -470,9 +470,10 @@ struct SealDrawing {
 /// particles cut to core::MAX_SEAL_PARTICLES, the rest counted in `out.droppedParticles`). Seals past MAX_SEALS_DRAWN are
 /// counted in `out.droppedSeals`, not drawn; a seal whose size isn't a normal f32 in `out.tinySeals`, with its satellites. A
 /// colour slot naming `element` takes the record's element's effect colour, which for a seal without one (`hasElement` false:
-/// the showcase's) is its default element's, Damage. Everything runs on the seals' time, scaled by core::Seals::spinScale:
-/// spins, particle motion and life, and the appear and fade; at 0 (still) the appear and fade are instant, so the seal shows
-/// whole from its start to its end. Its wash is the table's text ink, so it recolours with the palette.
+/// the showcase's) is its default element's, Damage. Spins and particle motion run on the seals' time, scaled by
+/// core::Seals::spinScale; the appear and fade are real seconds, shortened (never lengthened) below 1 by SealLifeAt(), and at
+/// 0 (still) instant, so the seal shows whole from its start to its end. Its wash is the table's text ink, so it recolours with
+/// the palette.
 void DrawSeals(
     std::span<const core::Seal> seals,
     const core::Seals& looks,
