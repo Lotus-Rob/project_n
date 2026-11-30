@@ -108,4 +108,33 @@ TEST_CASE("opaque neighbours stay opaque and their own colour across their edges
     }
 }
 
+TEST_CASE("a sprite's upload is its colour block, its field from the next 512 bytes, refused past a u32") {
+    const auto block = [](u32 width, u32 height) {
+        return gfx::SpriteBlock{ .x = 0, .y = 0, .width = width, .height = height };
+    };
+    const gfx::SpriteBlock field = block(4, 4);
+
+    // 10 * 20 * 4 = 800 colour bytes round up to 1024; the field's 16 bytes follow.
+    const std::expected<gfx::SpriteUpload, core::Error> padded = gfx::SpriteUploadOf(block(10, 20), field);
+    REQUIRE(padded.has_value());
+    CHECK(padded->fieldOffset == 1024);
+    CHECK(padded->bytes == 1040);
+
+    // 8 * 16 * 4 = 512: already aligned, so no padding.
+    const std::expected<gfx::SpriteUpload, core::Error> aligned = gfx::SpriteUploadOf(block(8, 16), field);
+    REQUIRE(aligned.has_value());
+    CHECK(aligned->fieldOffset == 512);
+    CHECK(aligned->bytes == 528);
+
+    // 16384 * 16384 * 4 = 2^30 bytes, the most a page allows, fits.
+    const std::expected<gfx::SpriteUpload, core::Error> largest = gfx::SpriteUploadOf(block(16384, 16384), field);
+    REQUIRE(largest.has_value());
+    CHECK(largest->fieldOffset == 1U << 30);
+    CHECK(largest->bytes == (1U << 30) + 16);
+
+    // 2^32 bytes of colour don't fit a u32, and 65535 * 65535 * 4 mustn't wrap into one that does.
+    CHECK_FALSE(gfx::SpriteUploadOf(block(32768, 32768), field).has_value());
+    CHECK_FALSE(gfx::SpriteUploadOf(block(65535, 65535), field).has_value());
+}
+
 } // namespace

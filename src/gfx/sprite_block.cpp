@@ -10,6 +10,16 @@ SpriteBlock BlockOf(const core::SpriteInfo& sprite, u32 edge) {
     };
 }
 
+std::expected<SpriteUpload, core::Error> SpriteUploadOf(const SpriteBlock& colour, const SpriteBlock& field) {
+    const u64 colourBytes = u64{ colour.width } * colour.height * BYTES_PER_TEXEL;
+    const u64 fieldOffset = (colourBytes + UPLOAD_ALIGNMENT - 1) / UPLOAD_ALIGNMENT * UPLOAD_ALIGNMENT;
+    const u64 bytes = fieldOffset + (u64{ field.width } * field.height);
+    if (bytes > std::numeric_limits<u32>::max()) {
+        return std::unexpected{ core::Error{ std::format("an upload of {} bytes, past what a u32 counts", bytes) } };
+    }
+    return SpriteUpload{ .fieldOffset = static_cast<u32>(fieldOffset), .bytes = static_cast<u32>(bytes) };
+}
+
 void WriteBlock(
     const core::SpriteInfo& sprite,
     u32 edge,

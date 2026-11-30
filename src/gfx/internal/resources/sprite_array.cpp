@@ -11,8 +11,6 @@ namespace gfx::internal {
 namespace {
 
 constexpr SDL_GPUTextureFormat FIELD_FORMAT = SDL_GPU_TEXTUREFORMAT_R8_UNORM;
-/// D3D12 wants a texture upload's offset into its buffer to be a multiple of this.
-constexpr std::size_t UPLOAD_ALIGNMENT = 512;
 constexpr SDL_GPUTextureUsageFlags ARRAY_USAGE = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
 
 Gpu<SDL_GPUTexture> CreateArray(
@@ -169,8 +167,12 @@ std::expected<void, core::Error> UploadSprite(
     const SpriteBlock colourBlock = BlockOf(sprite, edge);
     // The field covers the region and its reach, not the gutter's whole edge: a wider gutter keeps the clear.
     const SpriteBlock fieldBlock = FieldBlockOf(sprite);
+    const std::expected<SpriteUpload, core::Error> upload = SpriteUploadOf(colourBlock, fieldBlock);
+    if (!upload) {
+        return std::unexpected{ core::Error{ std::format("{}: {}", sprite.file, upload.error().message) } };
+    }
     const std::size_t colourBytes = static_cast<std::size_t>(colourBlock.width) * colourBlock.height * BYTES_PER_TEXEL;
-    const std::size_t fieldOffset = (colourBytes + UPLOAD_ALIGNMENT - 1) / UPLOAD_ALIGNMENT * UPLOAD_ALIGNMENT;
+    const std::size_t fieldOffset = upload->fieldOffset;
     const std::size_t fieldBytes = static_cast<std::size_t>(fieldBlock.width) * fieldBlock.height;
     if (decoded.field.size() != fieldBytes) {
         return std::unexpected{ core::Error{ std::format(
@@ -179,7 +181,7 @@ std::expected<void, core::Error> UploadSprite(
     }
     SDL_GPUTransferBufferCreateInfo transferInfo{};
     transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-    transferInfo.size = static_cast<u32>(fieldOffset + fieldBytes);
+    transferInfo.size = upload->bytes;
     const Gpu<SDL_GPUTransferBuffer> transfer{ SDL_CreateGPUTransferBuffer(device, &transferInfo), { device } };
     void* mapped = transfer == nullptr ? nullptr : SDL_MapGPUTransferBuffer(device, transfer.get(), false);
     if (mapped == nullptr) {
@@ -200,7 +202,7 @@ std::expected<void, core::Error> UploadSprite(
     }
     SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(commands);
     QueueBlock(copy, transfer.get(), 0, array.texture.get(), sprite.page, colourBlock);
-    QueueBlock(copy, transfer.get(), static_cast<u32>(fieldOffset), array.field.get(), sprite.page, fieldBlock);
+    QueueBlock(copy, transfer.get(), upload->fieldOffset, array.field.get(), sprite.page, fieldBlock);
     SDL_EndGPUCopyPass(copy);
     if (!SDL_SubmitGPUCommandBuffer(commands)) {
         return std::unexpected{ core::Error{ std::format("{} wasn't uploaded: {}", sprite.file, SDL_GetError()) } };
