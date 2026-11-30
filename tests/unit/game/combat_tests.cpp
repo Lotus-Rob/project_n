@@ -1683,6 +1683,26 @@ TEST_CASE("a volley claiming more targets than a volley can have is refused") {
     CHECK_FALSE(loads(core::MAX_VOLLEY_COUNT + 1));
 }
 
+TEST_CASE("a seal count the bytes left can't hold is refused before any seal is read") {
+    constexpr u64 SEALS = 2;
+    const core::Seal seal{ .key = 1, .size = 1.0F, .startTick = 0, .endTick = 10 };
+    std::vector<std::byte> bytes;
+    core::Writer writer{ bytes };
+    writer(u64{ 0 }, u64{ 0 }, u64{ 0 }, SEALS); // no respawns, flights or flashes
+    const std::size_t countEnd = bytes.size();
+    writer(seal); // room for one seal, where two are claimed
+    const std::size_t sealBytes = bytes.size() - countEnd;
+    // Past the old bound of a u64 per seal, which two seals' count passed.
+    REQUIRE(sealBytes > sizeof(u64));
+    REQUIRE(sealBytes / sizeof(u64) >= SEALS);
+
+    game::Combat combat;
+    core::Reader reader{ bytes };
+    combat.Load(reader);
+    CHECK(reader.Failed());
+    CHECK(reader.Remaining() == sealBytes);
+}
+
 TEST_CASE("a save with more volleys in flight than the game allows is refused") {
     const auto loads = [](u64 flights) { return CombatLoads(VolleysSave(flights, 1)); };
     CHECK(loads(core::MAX_FLIGHTS));
