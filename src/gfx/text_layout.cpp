@@ -342,10 +342,13 @@ std::optional<Layout> TextLayout::Impl::Shape(std::string_view text, core::TextD
 }
 
 void TextLayout::Impl::WarnMissing(std::string_view text) {
-    const char* next = text.data();
-    std::size_t left = text.size();
-    while (left > 0) {
+    std::string_view rest = text;
+    while (!rest.empty()) {
+        const char* next = rest.data();
+        std::size_t left = rest.size();
         const u32 character = SDL_StepUTF8(&next, &left);
+        // A NUL is a character the font lacks, but SDL returns it without stepping past it: step one byte, or this never ends.
+        rest.remove_prefix(std::max<std::size_t>(rest.size() - left, 1));
         if (!TTF_FontHasGlyph(fonts->shaping.get(), character) && !std::ranges::contains(missing, character)) {
             missing.push_back(character);
             PN_LOG_WARNING("the font has no U+{:04X} (in \"{}\"), so it isn't drawn", character, text);
