@@ -267,7 +267,8 @@ struct Seals {
     f32 viewRatio = shipped::SEAL_VIEW_RATIO;
     /// The most opacity an upright or overhead seal reaches, over the creatures, 0 to 1.
     f32 aboveOpacity = shipped::SEAL_ABOVE_OPACITY;
-    /// Scales the seals' time: spins, particle motion and life, and the appear and fade (reduce motion lowers it), 0 or more.
+    /// Scales the seals' spins and particle motion (reduce motion lowers it), 0 or more; below 1 it also shortens the appear
+    /// and fade (gfx::SealLifeAt()), never lengthens them; at 0 seals appear and go at once.
     f32 spinScale = 1.0F;
     /// Multiplies every line and light (reduce flashing lowers it), 0 or more.
     f32 brightness = 1.0F;
