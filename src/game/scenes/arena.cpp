@@ -20,32 +20,34 @@ constexpr u32 USE_AURA = 1; // the aura's ability use source (core::AbilityUse)
 /// which seal stands where, and how large (its outer radius). Each has a clearing of its own: none reaches another, nor the
 /// swords' seal a cast at the player's start raises (app's showcase_tests holds this), so no seal hides another.
 struct ShowcaseSeal {
-    core::SealKey key = 0;
+    std::string_view name;
     core::Vec2 point{};
     f32 size = 0.0F;
 };
 
 constexpr std::array SHOWCASE{
     // The largest, about a third of the arena across, in the open lower left below the fight: nothing stands on it.
-    ShowcaseSeal{ .key = core::SealKeyOf("showcase_grand"), .point = { .x = 402.0F, .y = 935.0F }, .size = 290.0F },
+    ShowcaseSeal{ .name = "showcase_grand", .point = { .x = 402.0F, .y = 935.0F }, .size = 290.0F },
     // Standing between the dead tree and the crystal.
-    ShowcaseSeal{ .key = core::SealKeyOf("showcase_upright"), .point = { .x = 275.0F, .y = 700.0F }, .size = 70.0F },
+    ShowcaseSeal{ .name = "showcase_upright", .point = { .x = 275.0F, .y = 700.0F }, .size = 70.0F },
     // Hung over the open ground between the hut and the shrine, its pillars reaching down into its shadow.
-    ShowcaseSeal{ .key = core::SealKeyOf("showcase_overhead"), .point = { .x = 715.0F, .y = 340.0F }, .size = 120.0F },
+    ShowcaseSeal{ .name = "showcase_overhead", .point = { .x = 715.0F, .y = 340.0F }, .size = 120.0F },
     // Below the fight, between the tablet and the crane.
-    ShowcaseSeal{ .key = core::SealKeyOf("showcase_tiers"), .point = { .x = 975.0F, .y = 890.0F }, .size = 100.0F },
+    ShowcaseSeal{ .name = "showcase_tiers", .point = { .x = 975.0F, .y = 890.0F }, .size = 100.0F },
     // In the open ground under the blighted treant, right of the lower right pine's trunk, its shards drifting round it.
-    ShowcaseSeal{ .key = core::SealKeyOf("showcase_flame"), .point = { .x = 1650.0F, .y = 968.0F }, .size = 105.0F },
+    ShowcaseSeal{ .name = "showcase_flame", .point = { .x = 1650.0F, .y = 968.0F }, .size = 105.0F },
     // The low end, one above the other between the shrine's rock and the fox spirit.
-    ShowcaseSeal{ .key = core::SealKeyOf("showcase_small_1"), .point = { .x = 1300.0F, .y = 140.0F }, .size = 40.0F },
-    ShowcaseSeal{ .key = core::SealKeyOf("showcase_small_3"), .point = { .x = 1300.0F, .y = 290.0F }, .size = 55.0F },
+    ShowcaseSeal{ .name = "showcase_small_1", .point = { .x = 1300.0F, .y = 140.0F }, .size = 40.0F },
+    ShowcaseSeal{ .name = "showcase_small_3", .point = { .x = 1300.0F, .y = 290.0F }, .size = 55.0F },
 };
 
-/// The showcase's seal keys, for the traits: a scene loads the sprites of the seals it raises.
-constexpr std::array SHOWCASE_KEYS = [] {
-    std::array<core::SealKey, SHOWCASE.size()> keys{};
-    std::ranges::transform(SHOWCASE, keys.begin(), &ShowcaseSeal::key);
-    return keys;
+/// The showcase's seals, for the traits: a scene loads the sprites of the seals it raises.
+constexpr std::array SHOWCASE_SEALS = [] {
+    std::array<SceneSeal, SHOWCASE.size()> seals{};
+    std::ranges::transform(SHOWCASE, seals.begin(), [](const ShowcaseSeal& seal) {
+        return SceneSeal{ .name = seal.name, .key = core::SealKeyOf(seal.name) };
+    });
+    return seals;
 }();
 
 constexpr SceneTraits ARENA_TRAITS{
@@ -59,7 +61,7 @@ constexpr SceneTraits ARENA_TRAITS{
     .devScene = true,
     .worldNpcs = 5'000,
     .portal = ARENA_PORTAL,
-    .seals = SHOWCASE_KEYS,
+    .seals = SHOWCASE_SEALS,
 };
 
 void Aura(SceneContext& context, const core::TickCounters& counters, std::vector<core::Event>& events) {
@@ -125,9 +127,9 @@ void ArenaScene::Respawn(SceneContext& context, const core::TickCounters& counte
 void ArenaScene::Publish(const SceneContext& context, core::Rect /*view*/, core::Snapshot& snapshot) const {
     PN_PROFILE_ZONE();
     PublishCaption(context, snapshot);
-    for (const ShowcaseSeal& seal : SHOWCASE) {
+    for (const auto [seal, own] : std::views::zip(SHOWCASE, SHOWCASE_SEALS)) {
         snapshot.seals.push_back(
-            { .key = seal.key, .point = seal.point, .size = seal.size, .endTick = core::NEVER_ENDS, .showcase = true }
+            { .key = own.key, .point = seal.point, .size = seal.size, .endTick = core::NEVER_ENDS, .showcase = true }
         );
     }
 }

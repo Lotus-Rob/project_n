@@ -191,6 +191,18 @@ void KeepWorld(const core::GameData& running, std::expected<core::GameData, core
 /// `current` as it is, as the reader hands back no part of a broken one.
 [[nodiscard]] bool KeepSeals(core::Seals& current, std::expected<core::Seals, core::Error> read);
 
+/// Checks the game data and the seals `read` after an edit against the scenes and each other, turning what a scene would
+/// draw unloaded into an error in the one that can't be used: the data must pass game::CheckScenes(); the seals must pass
+/// game::CheckSeals() with the new data when it reads (else with `running`); the data must pass it with the new seals
+/// when they read (else with `current`, the seals running). A part that couldn't be read is left as it is.
+void CheckReload(
+    const core::Manifest& manifest,
+    const core::GameData& running,
+    const core::Seals& current,
+    std::expected<core::Seals, core::Error>& seals,
+    std::expected<core::GameData, core::Error>& data
+);
+
 /// Makes `current` the animations table `read` after an edit, and says whether it did: a table that couldn't be read leaves
 /// `current` as it is. A new table is a new pointer, so what holds the old one keeps it unchanged.
 [[nodiscard]] bool KeepAnimations(

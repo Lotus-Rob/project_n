@@ -717,46 +717,57 @@ TEST_CASE("the shipped scenes load their seals' sprites") {
     REQUIRE_MESSAGE(checked.has_value(), checked.error().message);
 }
 
-namespace {
-
-/// `seals` with a script on the first layer of the seal `key` drawing `sprite`.
-core::Seals WithScriptOf(core::Seals seals, core::SealKey key, SpriteId sprite) {
-    seals.glyphSets.push_back({ sprite });
-    const auto look = std::ranges::find(seals.looks, key, &std::pair<core::SealKey, core::SealLook>::first);
-    REQUIRE(look != seals.looks.end());
-    look->second.layers.front().parts.push_back(
-        { .kind = core::SealPartKind::Script, .glyphSet = static_cast<u32>(seals.glyphSets.size() - 1) }
-    );
-    return seals;
-}
-
-} // namespace
-
 TEST_CASE("a showcase seal drawing a sprite the arena doesn't load is refused") {
-    const core::Seals seals = WithScriptOf(test::ShippedSeals(), core::SealKeyOf("showcase_grand"), SpriteId::Cloud0);
+    const core::Seals seals = test::WithScriptOf(test::ShippedSeals(), core::SealKeyOf("showcase_grand"), SpriteId::Cloud0);
     const std::expected<void, core::Error> checked = game::CheckSeals(*test::TestManifest(), test::ShippedData(), seals);
     REQUIRE_FALSE(checked.has_value());
     CHECK(checked.error().message.contains("arena"));
     CHECK(checked.error().message.contains("cloud_0"));
-    CHECK(checked.error().message.contains(std::format("{:016x}", core::SealKeyOf("showcase_grand"))));
+    CHECK(checked.error().message.contains("showcase_grand"));
 }
 
 TEST_CASE("an ability's seal drawing a sprite a combat scene doesn't load is refused") {
-    const core::Seals seals = WithScriptOf(test::ShippedSeals(), core::SealKeyOf("sword_formation"), SpriteId::Cloud0);
+    const core::Seals seals = test::WithScriptOf(test::ShippedSeals(), core::SealKeyOf("sword_formation"), SpriteId::Cloud0);
     const std::expected<void, core::Error> checked = game::CheckSeals(*test::TestManifest(), test::ShippedData(), seals);
     REQUIRE_FALSE(checked.has_value());
     CHECK(checked.error().message.contains("arena"));
     CHECK(checked.error().message.contains("cloud_0"));
-    CHECK(checked.error().message.contains(std::format("{:016x}", core::SealKeyOf("sword_formation"))));
+    CHECK(checked.error().message.contains("flying_swords"));
 }
 
 TEST_CASE("a portal seal drawing a sprite the stress scene doesn't load is refused") {
-    const core::Seals seals = WithScriptOf(test::ShippedSeals(), game::PORTAL_SEAL, SpriteId::Rune00);
+    const core::Seals seals = test::WithScriptOf(test::ShippedSeals(), game::PORTAL_SEAL, SpriteId::Rune00);
     const std::expected<void, core::Error> checked = game::CheckSeals(*test::TestManifest(), test::ShippedData(), seals);
     REQUIRE_FALSE(checked.has_value());
     CHECK(checked.error().message.contains("stress"));
     CHECK(checked.error().message.contains("rune_00"));
-    CHECK(checked.error().message.contains(std::format("{:016x}", game::PORTAL_SEAL)));
+    CHECK(checked.error().message.contains("portal"));
+}
+
+TEST_CASE("a showcase seal whose emblem the arena doesn't load is refused") {
+    core::Seals seals = test::ShippedSeals();
+    const auto look =
+        std::ranges::find(seals.looks, core::SealKeyOf("showcase_grand"), &std::pair<core::SealKey, core::SealLook>::first);
+    REQUIRE(look != seals.looks.end());
+    look->second.emblem = core::SealEmblem{ .sprite = SpriteId::Cloud0, .size = 0.2F };
+    const std::expected<void, core::Error> checked = game::CheckSeals(*test::TestManifest(), test::ShippedData(), seals);
+    REQUIRE_FALSE(checked.has_value());
+    CHECK(checked.error().message.contains("arena"));
+    CHECK(checked.error().message.contains("cloud_0"));
+    CHECK(checked.error().message.contains("showcase_grand"));
+}
+
+TEST_CASE("a satellite on the portal seal drawing sprites the stress scene doesn't load is refused") {
+    core::Seals seals = test::ShippedSeals();
+    const auto portal = std::ranges::find(seals.looks, game::PORTAL_SEAL, &std::pair<core::SealKey, core::SealLook>::first);
+    REQUIRE(portal != seals.looks.end());
+    portal->second.satellites.push_back({ .seal = core::SealKeyOf("showcase_grand"), .layer = 0, .size = 0.2F });
+    const std::expected<void, core::Error> checked = game::CheckSeals(*test::TestManifest(), test::ShippedData(), seals);
+    REQUIRE_FALSE(checked.has_value());
+    CHECK(checked.error().message.contains("stress"));
+    CHECK(checked.error().message.contains("emblem_lotus"));
+    CHECK(checked.error().message.contains("satellite"));
+    CHECK(checked.error().message.contains("portal"));
 }
 
 // Hits: the aura and the debug burst.

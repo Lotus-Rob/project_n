@@ -222,6 +222,32 @@ bool KeepSeals(core::Seals& current, std::expected<core::Seals, core::Error> rea
     return true;
 }
 
+void CheckReload(
+    const core::Manifest& manifest,
+    const core::GameData& running,
+    const core::Seals& current,
+    std::expected<core::Seals, core::Error>& seals,
+    std::expected<core::GameData, core::Error>& data
+) {
+    if (data) {
+        if (const std::expected<void, core::Error> runs = game::CheckScenes(manifest, *data); !runs) {
+            data = std::unexpected{ runs.error() };
+        }
+    }
+    if (seals) {
+        if (const std::expected<void, core::Error> loaded = game::CheckSeals(manifest, data ? *data : running, *seals);
+            !loaded) {
+            seals = std::unexpected{ loaded.error() };
+        }
+    }
+    if (data) {
+        if (const std::expected<void, core::Error> loaded = game::CheckSeals(manifest, *data, seals ? *seals : current);
+            !loaded) {
+            data = std::unexpected{ loaded.error() };
+        }
+    }
+}
+
 bool KeepAnimations(std::shared_ptr<const core::Animations>& current, std::expected<core::Animations, core::Error> read) {
     if (!read) {
         return false;
@@ -517,21 +543,6 @@ void App::WatchData(u64 nowNs) {
     if (!effects) {
         PN_LOG_ERROR("the effects changed but weren't reloaded; the old effects stay: {}", effects.error().message);
     }
-    // The seals are drawn only, as the effects: a new table shows the next frame and the simulation never knows.
-    std::expected<core::Seals, core::Error> seals = data::LoadSeals(m_options.dataFolder, *m_options.manifest);
-    if (seals) {
-        if (const std::expected<void, core::Error> loaded = game::CheckSeals(*m_options.manifest, m_options.data, *seals);
-            !loaded) {
-            seals = std::unexpected{ loaded.error() };
-        }
-    }
-    if (!seals) {
-        PN_LOG_ERROR("the seals changed but weren't reloaded; the old seals stay: {}", seals.error().message);
-    }
-    else if (KeepSeals(m_options.seals, std::move(seals))) {
-        m_renderer.SetSeals(m_options.seals);
-        PN_LOG_INFO("the seals were read again: {} looks", m_options.seals.looks.size());
-    }
     // The animations reach the logic thread with the next view, which picks the frames; they are never part of its state.
     std::expected<core::Animations, core::Error> animations = data::LoadAnimations(m_options.dataFolder, *m_options.manifest);
     if (!animations) {
@@ -554,16 +565,16 @@ void App::WatchData(u64 nowNs) {
     }
     std::expected<core::GameData, core::Error> gameData = data::LoadGameData(m_options.dataFolder);
     KeepWorld(m_options.data, gameData);
-    if (gameData) {
-        if (const std::expected<void, core::Error> runs = game::CheckScenes(*m_options.manifest, *gameData); !runs) {
-            gameData = std::unexpected{ runs.error() };
-        }
-        else if (
-            const std::expected<void, core::Error> sealed = game::CheckSeals(*m_options.manifest, *gameData, m_options.seals);
-            !sealed
-        ) {
-            gameData = std::unexpected{ sealed.error() };
-        }
+    // The seals are drawn only, as the effects: a new table shows the next frame and the simulation never knows. They are
+    // checked with the game data read in the same pass, as the scenes load what both draw.
+    std::expected<core::Seals, core::Error> seals = data::LoadSeals(m_options.dataFolder, *m_options.manifest);
+    CheckReload(*m_options.manifest, m_options.data, m_options.seals, seals, gameData);
+    if (!seals) {
+        PN_LOG_ERROR("the seals changed but weren't reloaded; the old seals stay: {}", seals.error().message);
+    }
+    else if (KeepSeals(m_options.seals, std::move(seals))) {
+        m_renderer.SetSeals(m_options.seals);
+        PN_LOG_INFO("the seals were read again: {} looks", m_options.seals.looks.size());
     }
     if (!gameData) {
         PN_LOG_ERROR("the game data changed but wasn't reloaded; the old data stays: {}", gameData.error().message);
