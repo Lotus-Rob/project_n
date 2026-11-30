@@ -376,7 +376,7 @@ struct Renderer::Impl {
     TextFrame textFrame{};
     /// Per-frame state: the frame in flight, what its uploads hold, and the failures being counted.
     std::optional<internal::Frame> frame = std::nullopt; // acquired by Acquire(), submitted by Draw()
-    UploadedSnapshot uploaded{};
+    HeldUpload<u64> uploaded{};                          // the publish whose instances the storage buffer holds
     /// The glow table's versions: the latest (effects and palette), the one on the GPU, and one recorded but not yet submitted.
     u64 glowVersion = 0;
     u64 glowHeld = 0;
@@ -460,8 +460,7 @@ struct Renderer::Impl {
 std::expected<void, core::Error> Renderer::Impl::Upload(SDL_GPUCommandBuffer* commands, const Shown& shown, core::Jobs& jobs) {
     PN_PROFILE_ZONE();
     const core::Snapshot& snapshot = *shown.snapshot;
-    const SnapshotId shownId{ .epoch = snapshot.epoch, .wallTick = snapshot.wallTick };
-    const bool newInstances = !uploaded.Holds(shownId) && Holds(snapshot.scene);
+    const bool newInstances = !uploaded.Holds(snapshot.sequence) && Holds(snapshot.scene);
     std::expected<void, core::Error> glyphs = MakeGlyphPages();
     meshVertices.clear();
     meshRuns.clear();
@@ -554,7 +553,7 @@ std::expected<void, core::Error> Renderer::Impl::Upload(SDL_GPUCommandBuffer* co
     }
     std::expected<void, core::Error> instancesCopied{};
     if (newInstances && dropped) {
-        uploaded.Recorded(shownId);
+        uploaded.Recorded(snapshot.sequence);
         ReportOverflow(overflows, *dropped, "sprite instances", internal::MAX_INSTANCES);
     }
     else if (newInstances) {

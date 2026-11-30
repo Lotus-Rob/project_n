@@ -252,6 +252,7 @@ private:
     SceneChange m_change; // the scene change under way, or the last one, now running: never hashed or saved
     TickCounters m_counters{};
     u64 m_epoch = 0;
+    u64 m_publishes = 0;         // the snapshots published so far: Snapshot::sequence, never hashed or saved
     Notice m_notice{};           // the latest save or load outcome, published with every snapshot: never hashed or saved
     bool m_paused = false;       // the simulation's pausing: live input's, or the replay's while one plays
     bool m_windowPaused = false; // the last Pause or Resume live input sent, also while a replay plays

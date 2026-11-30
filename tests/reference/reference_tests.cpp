@@ -889,15 +889,15 @@ std::size_t DifferingPixelsIn(const gfx::Image& first, const gfx::Image& second,
     return differing;
 }
 
-/// `snapshot` with `walker` taken out: its villager and shadow drawn clear and its label gone. `wallTick` is one no other
+/// `snapshot` with `walker` taken out: its villager and shadow drawn clear and its label gone. `sequence` is one no other
 /// snapshot the renderer drew carried, so it uploads the changed instances rather than keep the last ones.
-core::Snapshot Without(const core::Snapshot& snapshot, const Walker& walker, u64 wallTick) {
+core::Snapshot Without(const core::Snapshot& snapshot, const Walker& walker, u64 sequence) {
     core::Snapshot without = snapshot;
     // Premultiplied, a clear colour adds nothing, and the batches stay as they were.
     without.instances.at(walker.body).colour = 0;
     without.instances.at(walker.shadow).colour = 0;
     without.texts.erase(without.texts.begin() + static_cast<std::ptrdiff_t>(walker.label));
-    without.wallTick = wallTick;
+    without.sequence = sequence;
     return without;
 }
 
@@ -934,10 +934,10 @@ TEST_CASE("the debug sight past the explored land: walkers there and their names
             REQUIRE_MESSAGE(hidden != walkers.end(), "no walker in the picture stands wholly on land never explored");
             REQUIRE_MESSAGE(seen != walkers.end(), "no walker in the picture stands wholly on explored land");
             const gfx::Image withoutHidden =
-                Captured(renderer, Without(snapshot, *hidden, snapshot.wallTick + 1), shown, jobs, drawn.width, drawn.height);
+                Captured(renderer, Without(snapshot, *hidden, snapshot.sequence + 1), shown, jobs, drawn.width, drawn.height);
             CHECK(gfx::DifferingPixels(drawn, withoutHidden, 0) == 0);
             const gfx::Image withoutSeen =
-                Captured(renderer, Without(snapshot, *seen, snapshot.wallTick + 2), shown, jobs, drawn.width, drawn.height);
+                Captured(renderer, Without(snapshot, *seen, snapshot.sequence + 2), shown, jobs, drawn.width, drawn.height);
             const std::optional<core::Rect> seenBox = PixelsOf(seen->area, shown.camera, drawn.width, drawn.height);
             CHECK(DifferingPixelsIn(drawn, withoutSeen, seenBox.value_or(core::Rect{})) > 0);
         }
@@ -1600,7 +1600,7 @@ LabelScene PlayerLabel(core::Jobs& jobs, Ground ground) {
         scene.with.batches.push_back({ .first = 0, .count = 1, .pipeline = core::Pipeline::Normal });
         scene.with.ids.emplace_back();
     }
-    scene.with.wallTick = u64{ std::to_underlying(ground) } + 1U; // each ground's instances are uploaded
+    scene.with.sequence = u64{ std::to_underlying(ground) } + 1U; // each ground's instances are uploaded
     scene.without = scene.with;
     scene.without.texts.erase(scene.without.texts.begin() + (label - scene.with.texts.begin()));
     std::expected<gfx::TextLayout, core::Error> layout = gfx::TextLayout::Open(Assets() / "fonts");
@@ -1760,13 +1760,35 @@ core::Instance GlowingProp(game::Host& host, core::Jobs& jobs, const GlowShot& s
     return found;
 }
 
-// A snapshot at `tick` of `instances` alone, in one batch; `wallTick` tells it apart, so the renderer uploads it.
-core::Snapshot SnapshotOf(std::span<const core::Instance> instances, u64 tick, u64 wallTick) {
-    core::Snapshot snapshot{ .wallTick = wallTick, .simulationTick = tick, .scene = ArenaScene() };
+// A snapshot at `tick` of `instances` alone, in one batch; `sequence` tells it apart, so the renderer uploads it.
+core::Snapshot SnapshotOf(std::span<const core::Instance> instances, u64 tick, u64 sequence) {
+    core::Snapshot snapshot{ .simulationTick = tick, .sequence = sequence, .scene = ArenaScene() };
     snapshot.instances.assign(instances.begin(), instances.end());
     snapshot.ids.resize(instances.size());
     snapshot.batches.push_back({ .first = 0, .count = static_cast<u32>(instances.size()), .pipeline = core::Pipeline::Normal });
     return snapshot;
+}
+
+TEST_CASE("a new scene published at the old one's wall tick draws its own sprites") {
+    constexpr u64 WALL_TICK = 5;
+    constexpr u64 TICK = 1;
+    core::math::SetFloatingPointEnvironment();
+    core::Jobs jobs{ ReferenceWorkers() };
+    platform::Window window = OpenWindow();
+    const game::Host host(test::TestManifest(), game::ARENA_SCENE, test::ShippedData());
+    gfx::Renderer renderer = RendererFor(window, host.Scene(), jobs);
+    const core::Instance sprite = core::MakeInstance(*test::TestManifest(), { .sprite = core::atlas::SpriteId::Ground });
+    core::Snapshot old = SnapshotOf({}, TICK, 1);
+    core::Snapshot fresh = SnapshotOf(std::span{ &sprite, 1 }, TICK, 2);
+    old.wallTick = WALL_TICK;
+    fresh.wallTick = WALL_TICK;
+    const gfx::View view{ .showcase = false };
+    static_cast<void>(Captured(renderer, old, view, jobs));
+    const gfx::Image first = Captured(renderer, fresh, view, jobs);
+    fresh.wallTick = WALL_TICK + 1;
+    fresh.sequence = 3;
+    const gfx::Image again = Captured(renderer, fresh, view, jobs);
+    CHECK(gfx::DifferingPixels(first, again, 0) == 0);
 }
 
 // A packed colour's channels from 0 to 1, as the shader unpacks them (linear, premultiplied).
@@ -2092,7 +2114,7 @@ TEST_CASE("a screen-wide seal at the smallest zoom: no shimmer") {
         core::Snapshot without = SnapshotOf(under, SEAL_TICK, ++uploads);
         without.groundBatches = static_cast<u32>(without.batches.size());
         core::Snapshot with = without;
-        with.wallTick = ++uploads;
+        with.sequence = ++uploads;
         with.seals.push_back(SwordSeal(gfx::REFERENCE_CENTRE, SCREEN_WIDE, SEAL_TICK - SINCE_RAISED));
         const gfx::View seen{ .camera = { .zoom = gfx::MIN_ZOOM } };
         const TileChange change = WorstTileChange(QuarterPixelApart(renderer, with, without, seen, seen, jobs));
@@ -2124,8 +2146,8 @@ TEST_CASE("the world's painted ground and travellers at the smallest zoom: shimm
     const WorldFog look;
     app::FogFade fade;
     fade.Update(world, *look.map, 0.0F, look.fadeSeconds);
-    const core::Snapshot backdrop{ .wallTick = world.wallTick + 1,
-                                   .simulationTick = world.simulationTick,
+    const core::Snapshot backdrop{ .simulationTick = world.simulationTick,
+                                   .sequence = world.sequence + 1,
                                    .scene = world.scene };
     platform::Window window = OpenWindow();
     gfx::Renderer renderer = RendererFor(window, world.scene, jobs);
