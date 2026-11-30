@@ -11,6 +11,7 @@
 #include "core/types.hpp"
 #include "gfx/camera.hpp"
 #include "gfx/generated/shaders.hpp" // by `project_n shaders`
+#include "gfx/internal/features/meshes.hpp"
 #include "gfx/internal/gpu.hpp"
 #include "gfx/ribbon.hpp"
 
@@ -40,14 +41,12 @@ namespace gfx::internal {
 struct RibbonBuffers {
     /// Room for the quads' vertices.
     Gpu<SDL_GPUBuffer> vertices = nullptr;
-    /// Room for the quads' indices, filled by UploadQuadIndices().
-    Gpu<SDL_GPUBuffer> indices = nullptr;
     /// The upload buffer, the vertices' size.
     Gpu<SDL_GPUTransferBuffer> transfer = nullptr;
 };
 
-/// The buffers for `quads` quads of RibbonVertex, named "`name` vertices" and "`name` quad indices" for graphics debuggers,
-/// or the reason one couldn't be made, naming `name`.
+/// The buffers for `quads` quads of RibbonVertex, named "`name` vertices" for graphics debuggers, or the reason one
+/// couldn't be made, naming `name`.
 [[nodiscard]] std::expected<RibbonBuffers, core::Error> CreateRibbonBuffers(
     SDL_GPUDevice* device,
     u32 quads,
@@ -61,9 +60,14 @@ public:
     [[nodiscard]] static std::expected<RibbonRenderer, core::Error> Create(SDL_GPUDevice* device, SDL_GPUTextureFormat format);
 
     /// Copies `vertices` (whole quads, QUAD_VERTICES each) into the vertex buffer in `copy`, cycling it, and the quad
-    /// indices too the first time. Returns how many quads didn't fit (past MAX_RIBBON_QUADS) and aren't drawn.
-    /// Fails when a transfer buffer can't be mapped; then nothing is drawn until an upload succeeds.
+    /// indices too until a submitted frame holds them. Returns how many quads didn't fit (past MAX_RIBBON_QUADS) and aren't
+    /// drawn. Fails when a transfer buffer can't be mapped; then nothing is drawn until an upload succeeds.
     [[nodiscard]] std::expected<std::size_t, core::Error> Upload(SDL_GPUCopyPass* copy, std::span<const RibbonVertex> vertices);
+
+    /// The command buffer holding the last Upload() was `submitted`, or failed to be, or was cancelled.
+    void Submitted(bool submitted) {
+        m_indices.Submitted(submitted);
+    }
 
     /// Draws the uploaded quads in `pass`, placed by `worldToClip`.
     void Draw(SDL_GPUCommandBuffer* commands, SDL_GPURenderPass* pass, const ClipTransform& worldToClip) const;
@@ -72,7 +76,7 @@ private:
     SDL_GPUDevice* m_device = nullptr;
     Gpu<SDL_GPUGraphicsPipeline> m_pipeline = nullptr;
     RibbonBuffers m_buffers{};
-    bool m_indicesUploaded = false;
+    QuadIndexBuffer m_indices{};
     u32 m_quads = 0;
 };
 

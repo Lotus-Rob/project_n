@@ -75,17 +75,14 @@ Gpu<SDL_GPUGraphicsPipeline> CreateRibbonPipeline(
 
 std::expected<RibbonBuffers, core::Error> CreateRibbonBuffers(SDL_GPUDevice* device, u32 quads, std::string_view name) {
     const u32 vertexBytes = quads * QUAD_VERTICES * static_cast<u32>(sizeof(RibbonVertex));
-    const u32 indexBytes = quads * QUAD_INDICES * static_cast<u32>(sizeof(u32));
     RibbonBuffers buffers;
     buffers.vertices =
         CreateMeshBuffer(device, SDL_GPU_BUFFERUSAGE_VERTEX, vertexBytes, std::format("{} vertices", name).c_str());
-    buffers.indices =
-        CreateMeshBuffer(device, SDL_GPU_BUFFERUSAGE_INDEX, indexBytes, std::format("{} quad indices", name).c_str());
     SDL_GPUTransferBufferCreateInfo transferInfo{};
     transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
     transferInfo.size = vertexBytes;
     buffers.transfer = Gpu<SDL_GPUTransferBuffer>{ SDL_CreateGPUTransferBuffer(device, &transferInfo), { device } };
-    if (buffers.vertices == nullptr || buffers.indices == nullptr || buffers.transfer == nullptr) {
+    if (buffers.vertices == nullptr || buffers.transfer == nullptr) {
         return std::unexpected{ core::Error{ std::format("the {} buffers weren't created: {}", name, SDL_GetError()) } };
     }
     return buffers;
@@ -103,17 +100,18 @@ std::expected<RibbonRenderer, core::Error> RibbonRenderer::Create(SDL_GPUDevice*
         return std::unexpected{ std::move(buffers.error()) };
     }
     renderer.m_buffers = std::move(*buffers);
+    std::expected<QuadIndexBuffer, core::Error> indices = QuadIndexBuffer::Create(device, MAX_RIBBON_QUADS, "ribbon");
+    if (!indices) {
+        return std::unexpected{ std::move(indices.error()) };
+    }
+    renderer.m_indices = std::move(*indices);
     return renderer;
 }
 
 std::expected<std::size_t, core::Error> RibbonRenderer::Upload(SDL_GPUCopyPass* copy, std::span<const RibbonVertex> vertices) {
     PN_PROFILE_ZONE();
-    if (!m_indicesUploaded) {
-        if (!UploadQuadIndices(m_device, copy, m_buffers.indices.get(), MAX_RIBBON_QUADS)) {
-            return std::unexpected{ core::Error{
-                std::format("the ribbon quad indices weren't uploaded: {}", SDL_GetError()) } };
-        }
-        m_indicesUploaded = true;
+    if (std::expected<void, core::Error> filled = m_indices.Upload(copy); !filled) {
+        return std::unexpected{ std::move(filled.error()) };
     }
     const std::size_t quads = vertices.size() / QUAD_VERTICES;
     m_quads = static_cast<u32>(std::min<std::size_t>(quads, MAX_RIBBON_QUADS));
@@ -138,7 +136,7 @@ void RibbonRenderer::Draw(SDL_GPUCommandBuffer* commands, SDL_GPURenderPass* pas
     SDL_BindGPUGraphicsPipeline(pass, m_pipeline.get());
     const SDL_GPUBufferBinding vertices{ .buffer = m_buffers.vertices.get(), .offset = 0 };
     SDL_BindGPUVertexBuffers(pass, 0, &vertices, 1);
-    const SDL_GPUBufferBinding indices{ .buffer = m_buffers.indices.get(), .offset = 0 };
+    const SDL_GPUBufferBinding indices = m_indices.Binding();
     SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_32BIT);
     const std::array<f32, 4> uniforms{ worldToClip.scaleX, worldToClip.scaleY, worldToClip.offsetX, worldToClip.offsetY };
     SDL_PushGPUVertexUniformData(commands, 0, uniforms.data(), sizeof(uniforms));

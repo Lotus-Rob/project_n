@@ -1291,6 +1291,41 @@ TEST_CASE("the swords' seal mid-formation, under their rings") {
     CompareWithReference(Captured(renderer, snapshot, view, jobs), "seal_swords");
 }
 
+// How many pixels differ between two pictures of one size, anywhere.
+std::size_t DifferingPixels(const gfx::Image& first, const gfx::Image& second) {
+    return DifferingPixelsIn(
+        first,
+        second,
+        { .min = { .x = 0.0F, .y = 0.0F }, .max = { .x = static_cast<f32>(first.width), .y = static_cast<f32>(first.height) } }
+    );
+}
+
+TEST_CASE("a first capture cancelled after its uploads leaves text, sword trails and seals drawing") {
+    constexpr u64 SINCE_SWORDS = 30; // a ring stands and its first swords leave: trails, the seal and labels all show
+    constexpr i64 NUMBER = 42;
+    core::math::SetFloatingPointEnvironment();
+    core::Jobs jobs{ ReferenceWorkers() };
+    const core::Snapshot snapshot = CastAndWait(core::Slot::Special1, SINCE_SWORDS, jobs);
+    REQUIRE_FALSE(snapshot.seals.empty());
+    const std::array<core::TextItem, 1> number{
+        { { .kind = core::TextKind::Number, .value = NUMBER, .previous = AMONG_THE_FOXES, .current = AMONG_THE_FOXES } }
+    };
+    const gfx::View view{ .camera = { .centre = AMONG_THE_FOXES, .zoom = gfx::MAX_ZOOM }, .showcase = false };
+    platform::Window window = OpenWindow();
+    // One renderer holds the window at a time: the untouched one is gone before the cancelled one is made.
+    const gfx::Image expected = [&] {
+        gfx::Renderer untouched = RendererFor(window, snapshot.scene, jobs);
+        return Captured(untouched, snapshot, view, jobs, WIDTH, HEIGHT, number);
+    }();
+    // The same frame from a renderer whose first capture is cancelled after recording every upload: its quad index
+    // buffers were never submitted filled, so the second capture must fill them again.
+    gfx::Renderer cancelled = RendererFor(window, snapshot.scene, jobs);
+    cancelled.CancelNextCapture();
+    CHECK_FALSE(cancelled.Capture(snapshot, view, jobs, WIDTH, HEIGHT, number).has_value());
+    const gfx::Image retried = Captured(cancelled, snapshot, view, jobs, WIDTH, HEIGHT, number);
+    CHECK(DifferingPixels(retried, expected) == 0);
+}
+
 /// A text width below the date line's least box, whatever the text: the picture takes no click.
 f32 Narrow(std::string_view /*text*/) {
     return 0.0F;
