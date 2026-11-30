@@ -316,4 +316,29 @@ TEST_CASE("a slot of another file version is refused as its version, though its 
     CHECK(read.error().kind == core::LoadFailure::OtherVersion);
 }
 
+TEST_CASE("a write rotates normally once a read has found the slot good again") {
+    constexpr std::size_t SIZE = 1'000;
+    constexpr std::uintmax_t CUT = 10;
+    constexpr u8 REPAIRED = 9;
+    const Folder folder{ "rotates_again" };
+    core::Jobs jobs{ 2 };
+    core::Saves saves(folder.Slot(), jobs);
+    saves.Write(State(SIZE, 1));
+    saves.Write(State(SIZE, 2));
+    REQUIRE(jobs.WaitForBackground());
+    std::filesystem::resize_file(folder.Slot(), CUT);
+    REQUIRE(saves.Read()->fromBackup);
+    const std::vector<std::byte> repaired = State(SIZE, REPAIRED);
+    REQUIRE(core::WriteSaveFile(folder.Slot(), repaired, core::Backup::None).has_value());
+    const auto read = saves.Read();
+    REQUIRE(read.has_value());
+    REQUIRE_FALSE(read->fromBackup);
+
+    saves.Write(State(SIZE, 3));
+    REQUIRE(jobs.WaitForBackground());
+    const auto backup = core::ReadSaveFile(core::BackupOf(folder.Slot()));
+    REQUIRE(backup.has_value());
+    CHECK(*backup == repaired);
+}
+
 } // namespace
