@@ -49,6 +49,12 @@ TEST_CASE("the seals reader refuses a value its f32 can't hold above 0, with its
     }
 }
 
+TEST_CASE("a seal's lift that narrows to a denormal is refused") {
+    const core::Error error =
+        ErrorFor("seals:\n  a:\n    colours: [element]\n    layers: [{ inner: 0, outer: 1 }]\n    lift: 1e-40\n");
+    CHECK(error.message == "seals line 5: a's lift is too small for an f32");
+}
+
 TEST_CASE("the seals reader refuses a table past its caps, with its line") {
     // Aliases make each entry cheap to write, so only a cap on the count keeps the table and its pack small.
     const auto repeated = [](std::string_view first, std::string_view rest, u32 count) {

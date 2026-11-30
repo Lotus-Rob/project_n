@@ -14,10 +14,8 @@ constexpr i64 MAX_WHOLE = 9'007'199'254'740'992;
 constexpr i64 MAX_AFFLICTION_TICKS = 1'000'000;
 constexpr f64 TICKS = static_cast<f64>(core::TICKS_PER_SECOND);
 
-// Named for its file: game_data.cpp and manifest.cpp have helpers of the same job, and the name says whose message
-// this one writes.
-std::unexpected<core::Error> RefuseAbilities(const YAML::Node& node, std::string_view why) {
-    return std::unexpected{ core::Error{ std::format("abilities line {}: {}", node.Mark().line + 1, why) } };
+std::unexpected<core::Error> Refuse(const YAML::Node& node, std::string_view why) {
+    return std::unexpected{ internal::RefusalAt("abilities", node, why) };
 }
 
 /// The first error among `results`, if any.
@@ -51,17 +49,16 @@ std::expected<f32, core::Error> NonNegative(
     const char* key,
     bool required = false
 ) {
-    const std::expected<f64, core::Error> value = required
-                                                      ? internal::RequiredNumber("abilities", map, name, key, { .low = 0.0 })
-                                                      : internal::TunedNumber("abilities", map, name, key, 0.0, { .low = 0.0 });
-    return value.transform([](f64 number) { return static_cast<f32>(number); });
+    constexpr internal::Range NOT_NEGATIVE{ .low = 0.0 };
+    return required ? internal::RequiredF32("abilities", map, name, key, NOT_NEGATIVE)
+                    : internal::TunedF32("abilities", map, name, key, 0.0F, NOT_NEGATIVE);
 }
 
 /// A required fraction from 0 to below 1.
 std::expected<f32, core::Error> Fraction(const YAML::Node& map, std::string_view name, const char* key) {
     return NonNegative(map, name, key, true).and_then([&](f32 value) -> std::expected<f32, core::Error> {
         if (value >= 1.0F) {
-            return RefuseAbilities(map[key], std::format("{}'s {} isn't below 1", name, key));
+            return Refuse(map[key], std::format("{}'s {} isn't below 1", name, key));
         }
         return value;
     });
@@ -83,7 +80,7 @@ std::expected<void, core::Error> Motion(
     core::VolleyShape& shape
 ) {
     if (!node.IsMap()) {
-        return RefuseAbilities(node, std::format("{} isn't a map", name));
+        return Refuse(node, std::format("{} isn't a map", name));
     }
     internal::NoteUnknownKeys(
         "abilities",
@@ -93,40 +90,35 @@ std::expected<void, core::Error> Motion(
         { "aim_scatter", "short_bend", "turn", "arrival_speed", "retarget", "retarget_speed" },
         warnings
     );
-    const std::expected<f64, core::Error> aimScatter =
-        internal::TunedNumber("abilities", node, name, "aim_scatter", static_cast<f64>(shape.aimScatter), { .low = 0.0 });
-    const std::expected<f64, core::Error> shortBend = internal::TunedNumber(
-        "abilities", node, name, "short_bend", static_cast<f64>(shape.shortBend), { .low = 0.0, .lowOpen = true }
-    );
+    const std::expected<f32, core::Error> aimScatter =
+        internal::TunedF32("abilities", node, name, "aim_scatter", shape.aimScatter, { .low = 0.0 });
+    const std::expected<f32, core::Error> shortBend =
+        internal::TunedF32("abilities", node, name, "short_bend", shape.shortBend, { .low = 0.0, .lowOpen = true });
     const std::expected<u32, core::Error> turn = internal::TunedTicks("abilities", node, name, "turn", shape.turnTicks, 0);
-    const std::expected<f64, core::Error> arrivalSpeed = internal::TunedNumber(
+    const std::expected<f32, core::Error> arrivalSpeed = internal::TunedF32(
         "abilities",
         node,
         name,
         "arrival_speed",
-        static_cast<f64>(shape.arrivalSpeed),
+        shape.arrivalSpeed,
         { .low = 0.0, .lowOpen = false, .high = static_cast<f64>(core::MAX_ARRIVAL_SPEED) }
     );
     const std::expected<u32, core::Error> retarget =
         internal::TunedTicks("abilities", node, name, "retarget", shape.retargetTicks, 1);
-    const std::expected<f64, core::Error> retargetSpeed = internal::TunedNumber(
-        "abilities",
-        node,
-        name,
-        "retarget_speed",
-        static_cast<f64>(shape.retargetSpeed) * TICKS,
-        { .low = 0.0, .lowOpen = true }
+    // The file gives units a second; the shape holds them a tick.
+    const std::expected<f32, core::Error> retargetSpeed = internal::TunedF32(
+        "abilities", node, name, "retarget_speed", shape.retargetSpeed, { .low = 0.0, .lowOpen = true }, 1.0 / TICKS
     );
     if (const std::optional<core::Error> error =
             FirstError(aimScatter, shortBend, turn, arrivalSpeed, retarget, retargetSpeed)) {
         return std::unexpected{ *error };
     }
-    shape.aimScatter = static_cast<f32>(*aimScatter);
-    shape.shortBend = static_cast<f32>(*shortBend);
+    shape.aimScatter = *aimScatter;
+    shape.shortBend = *shortBend;
     shape.turnTicks = *turn;
-    shape.arrivalSpeed = static_cast<f32>(*arrivalSpeed);
+    shape.arrivalSpeed = *arrivalSpeed;
     shape.retargetTicks = *retarget;
-    shape.retargetSpeed = static_cast<f32>(*retargetSpeed / TICKS);
+    shape.retargetSpeed = *retargetSpeed;
     return {};
 }
 
@@ -136,7 +128,7 @@ std::expected<core::Affliction, core::Error> AfflictionAt(
     std::vector<std::string>* warnings
 ) {
     if (!node.IsMap()) {
-        return RefuseAbilities(node, std::format("{} isn't a map", name));
+        return Refuse(node, std::format("{} isn't a map", name));
     }
     internal::NoteUnknownKeys("abilities", node, name, "key", { "ticks", "damage" }, warnings);
     const std::expected<u32, core::Error> ticks = Count(node, name, "ticks", true, MAX_AFFLICTION_TICKS);
@@ -154,26 +146,23 @@ std::expected<core::SealCast, core::Error> SealAt(
     std::vector<std::string>* warnings
 ) {
     if (!node.IsMap()) {
-        return RefuseAbilities(node, std::format("{} isn't a map", name));
+        return Refuse(node, std::format("{} isn't a map", name));
     }
     internal::NoteUnknownKeys("abilities", node, name, "key", { "name", "size" }, warnings);
     const YAML::Node sealName = node["name"];
     // A null (`name:` or `~`) reads as the text "null", and a list or a map isn't a name: only a scalar's text counts.
     const std::string text = sealName && sealName.IsScalar() ? sealName.Scalar() : std::string{};
     if (text.empty()) {
-        return RefuseAbilities(sealName ? sealName : node, std::format("{} has no name", name));
+        return Refuse(sealName ? sealName : node, std::format("{} has no name", name));
     }
     constexpr internal::Range ABOVE_ZERO{ .low = 0.0,
                                           .lowOpen = true,
                                           .high = static_cast<f64>(std::numeric_limits<f32>::max()) };
-    const std::expected<f64, core::Error> size = internal::RequiredNumber("abilities", node, name, "size", ABOVE_ZERO);
+    const std::expected<f32, core::Error> size = internal::RequiredF32("abilities", node, name, "size", ABOVE_ZERO);
     if (!size) {
         return std::unexpected{ size.error() };
     }
-    const core::SealCast cast{ .key = core::SealKeyOf(text), .size = static_cast<f32>(*size) };
-    if (!cast.Valid()) { // a size above 0 too small for an f32
-        return RefuseAbilities(node["size"], std::format("{}'s size is too small", name));
-    }
+    const core::SealCast cast{ .key = core::SealKeyOf(text), .size = *size };
     return cast;
 }
 
@@ -183,7 +172,7 @@ std::expected<core::VolleyShape, core::Error> Swords(
     std::vector<std::string>* warnings
 ) {
     if (!node.IsMap()) {
-        return RefuseAbilities(node, std::format("{} isn't a map", name));
+        return Refuse(node, std::format("{} isn't a map", name));
     }
     internal::NoteUnknownKeys(
         "abilities",
@@ -211,7 +200,7 @@ std::expected<core::VolleyShape, core::Error> Swords(
     const std::expected<u32, core::Error> waves =
         Count(node, name, "waves", true, core::MAX_VOLLEY_COUNT).and_then([&](u32 value) -> std::expected<u32, core::Error> {
             if (value == 0) {
-                return RefuseAbilities(node["waves"], std::format("{}'s waves is 0; a volley forms at least one", name));
+                return Refuse(node["waves"], std::format("{}'s waves is 0; a volley forms at least one", name));
             }
             return value;
         });
@@ -281,7 +270,7 @@ std::expected<void, core::Error> Flight(
     if (const YAML::Node motion = node["motion"]) {
         // A known key where nothing reads it is refused, as a dash without its distance is; an unknown one only warns.
         if (!node["swords"] && data.speed <= 0.0F) {
-            return RefuseAbilities(motion, std::format("{} has a motion but flies nothing: it needs swords or a speed", name));
+            return Refuse(motion, std::format("{} has a motion but flies nothing: it needs swords or a speed", name));
         }
         if (const std::expected<void, core::Error> read =
                 Motion(motion, std::format("{}'s motion", name), warnings, data.volley);
@@ -298,7 +287,7 @@ std::expected<core::AbilityData, core::Error> Ability(
     std::vector<std::string>* warnings
 ) {
     if (!node.IsMap()) {
-        return RefuseAbilities(node, std::format("{} isn't a map", name));
+        return Refuse(node, std::format("{} isn't a map", name));
     }
     internal::NoteUnknownKeys(
         "abilities",
@@ -325,12 +314,12 @@ std::expected<core::AbilityData, core::Error> Ability(
     core::AbilityData data;
     const YAML::Node slot = node["slot"];
     if (!slot) {
-        return RefuseAbilities(node, std::format("{} has no slot", name));
+        return Refuse(node, std::format("{} has no slot", name));
     }
     const auto slotName = slot.as<std::string>();
     const std::optional<std::size_t> kind = IndexOf(core::SLOT_KIND_NAMES, slotName);
     if (!kind) {
-        return RefuseAbilities(
+        return Refuse(
             slot, std::format("{}'s slot {} isn't generator, spender, movement, special or ultimate", name, slotName)
         );
     }
@@ -339,9 +328,7 @@ std::expected<core::AbilityData, core::Error> Ability(
         const auto elementName = element.as<std::string>();
         const std::optional<std::size_t> hit = IndexOf(ELEMENT_NAMES, elementName);
         if (!hit) {
-            return RefuseAbilities(
-                element, std::format("{}'s element {} isn't damage, healing, poison or burn", name, elementName)
-            );
+            return Refuse(element, std::format("{}'s element {} isn't damage, healing, poison or burn", name, elementName));
         }
         data.hit = static_cast<core::HitKind>(*hit);
     }
@@ -352,7 +339,9 @@ std::expected<core::AbilityData, core::Error> Ability(
     const std::expected<i64, core::Error> damage = Amount(node, name, "damage", false);
     const std::expected<f32, core::Error> radius = NonNegative(node, name, "radius");
     const std::expected<f32, core::Error> distance = NonNegative(node, name, "distance");
-    const std::expected<f32, core::Error> speed = NonNegative(node, name, "speed");
+    // The file gives units a second; the ability holds them a tick.
+    const std::expected<f32, core::Error> speed =
+        internal::TunedF32("abilities", node, name, "speed", 0.0F, { .low = 0.0 }, 1.0 / TICKS);
     if (const std::optional<core::Error> error =
             FirstError(cooldown, duration, qiCost, qiGain, damage, radius, distance, speed)) {
         return std::unexpected{ *error };
@@ -365,13 +354,13 @@ std::expected<core::AbilityData, core::Error> Ability(
     data.radius = *radius;
     data.distance = *distance;
     if (data.slot == core::SlotKind::Movement && (data.distance <= 0.0F || data.durationTicks == 0)) {
-        return RefuseAbilities(node, std::format("{} is a movement ability and needs a distance and a duration above 0", name));
+        return Refuse(node, std::format("{} is a movement ability and needs a distance and a duration above 0", name));
     }
-    data.speed = *speed / static_cast<f32>(core::TICKS_PER_SECOND);
+    data.speed = *speed;
     const YAML::Node burn = node["burn"];
     const YAML::Node poison = node["poison"];
     if (burn && poison) {
-        return RefuseAbilities(poison, std::format("{} has both burn and poison", name));
+        return Refuse(poison, std::format("{} has both burn and poison", name));
     }
     if (const YAML::Node over = burn ? burn : poison) {
         const std::expected<core::Affliction, core::Error> affliction =
@@ -387,7 +376,7 @@ std::expected<core::AbilityData, core::Error> Ability(
     if (const YAML::Node seal = node["seal"]) {
         // Only a volley raises its seal: one anywhere else would never show, so it is refused, as a motion there is.
         if (!node["swords"] && data.speed <= 0.0F) {
-            return RefuseAbilities(seal, std::format("{} has a seal but flies nothing: it needs swords or a speed", name));
+            return Refuse(seal, std::format("{} has a seal but flies nothing: it needs swords or a speed", name));
         }
         const std::expected<core::SealCast, core::Error> cast = SealAt(seal, std::format("{}'s seal", name), warnings);
         if (!cast) {
@@ -404,26 +393,26 @@ std::expected<void, core::Error> Loadout(
     core::Abilities& abilities
 ) {
     if (!node.IsMap()) {
-        return RefuseAbilities(node, "the loadout isn't a map");
+        return Refuse(node, "the loadout isn't a map");
     }
     for (const auto& entry : node) {
         const auto slotName = entry.first.as<std::string>();
         const std::optional<std::size_t> slot = IndexOf(core::SLOT_NAMES, slotName);
         if (!slot) {
-            return RefuseAbilities(entry.first, std::format("the loadout has no slot {}", slotName));
+            return Refuse(entry.first, std::format("the loadout has no slot {}", slotName));
         }
         const auto abilityName = entry.second.as<std::string>();
         const std::optional<std::size_t> ability = IndexOf(core::ABILITY_NAMES, abilityName);
         if (!ability || *ability == 0) {
-            return RefuseAbilities(entry.second, std::format("{} in the loadout isn't an ability", abilityName));
+            return Refuse(entry.second, std::format("{} in the loadout isn't an ability", abilityName));
         }
         if (!defined.at(*ability)) {
-            return RefuseAbilities(entry.second, std::format("{} in the loadout isn't defined in the abilities", abilityName));
+            return Refuse(entry.second, std::format("{} in the loadout isn't defined in the abilities", abilityName));
         }
         const core::SlotKind slotKind = core::KindOf(static_cast<core::Slot>(*slot));
         const core::SlotKind abilityKind = abilities.table.at(*ability).slot;
         if (slotKind != abilityKind) {
-            return RefuseAbilities(
+            return Refuse(
                 entry.second,
                 std::format(
                     "slot {} takes a {} ability, but {} is a {} ability",
@@ -441,13 +430,13 @@ std::expected<void, core::Error> Loadout(
 
 std::expected<core::Abilities, core::Error> Read(const YAML::Node& root, std::vector<std::string>* warnings) {
     if (!root.IsMap()) {
-        return RefuseAbilities(root, "not a map of abilities");
+        return Refuse(root, "not a map of abilities");
     }
     internal::NoteUnknownKeys("abilities", root, "", "section", { "qi", "abilities", "loadout", "combat" }, warnings);
     core::Abilities abilities;
     const YAML::Node qiNode = root["qi"];
     if (!qiNode || !qiNode.IsMap()) {
-        return RefuseAbilities(qiNode ? qiNode : root, "there is no qi");
+        return Refuse(qiNode ? qiNode : root, "there is no qi");
     }
     internal::NoteUnknownKeys("abilities", qiNode, "qi", "key", { "max", "start" }, warnings);
     const std::expected<i64, core::Error> qiMax = Amount(qiNode, "qi", "max", true);
@@ -456,20 +445,20 @@ std::expected<core::Abilities, core::Error> Read(const YAML::Node& root, std::ve
         return std::unexpected{ *error };
     }
     if (*qiStart > *qiMax) {
-        return RefuseAbilities(qiNode, "qi's start is more than its max");
+        return Refuse(qiNode, "qi's start is more than its max");
     }
     abilities.qiMax = *qiMax;
     abilities.qiStart = *qiStart;
     std::array<bool, core::ABILITY_KINDS> defined{};
     if (const YAML::Node list = root["abilities"]) {
         if (!list.IsMap()) {
-            return RefuseAbilities(list, "the abilities aren't a map");
+            return Refuse(list, "the abilities aren't a map");
         }
         for (const auto& entry : list) {
             const auto name = entry.first.as<std::string>();
             const std::optional<std::size_t> kind = IndexOf(core::ABILITY_NAMES, name);
             if (!kind || *kind == 0) {
-                return RefuseAbilities(entry.first, std::format("{} isn't an ability", name));
+                return Refuse(entry.first, std::format("{} isn't an ability", name));
             }
             const std::expected<core::AbilityData, core::Error> data = Ability(entry.second, name, warnings);
             if (!data) {
@@ -490,7 +479,7 @@ std::expected<core::Abilities, core::Error> Read(const YAML::Node& root, std::ve
 /// Reads the `combat:` section; each key it leaves out keeps the shipped default of core::CombatRules.
 std::expected<core::CombatRules, core::Error> Combat(const YAML::Node& node, std::vector<std::string>* warnings) {
     if (!node.IsMap()) {
-        return RefuseAbilities(node, "the combat rules aren't a map");
+        return Refuse(node, "the combat rules aren't a map");
     }
     internal::NoteUnknownKeys(
         "abilities", node, "combat", "key", { "dying", "respawn", "arrive", "affliction_period", "flash", "aura" }, warnings
@@ -517,7 +506,7 @@ std::expected<core::CombatRules, core::Error> Combat(const YAML::Node& node, std
         return rules;
     }
     if (!aura.IsMap()) {
-        return RefuseAbilities(aura, "the combat's aura isn't a map");
+        return Refuse(aura, "the combat's aura isn't a map");
     }
     internal::NoteUnknownKeys(
         "abilities",
@@ -530,8 +519,8 @@ std::expected<core::CombatRules, core::Error> Combat(const YAML::Node& node, std
     constexpr std::string_view AURA = "combat's aura";
     constexpr i64 MOST_AMOUNT = std::numeric_limits<u32>::max();
     const std::expected<u32, core::Error> auraPeriod = ticks(aura, AURA, "period", rules.auraPeriod, 1);
-    const std::expected<f64, core::Error> reach =
-        internal::TunedNumber("abilities", aura, AURA, "reach", static_cast<f64>(rules.auraReach), { .low = 0.0 });
+    const std::expected<f32, core::Error> reach =
+        internal::TunedF32("abilities", aura, AURA, "reach", rules.auraReach, { .low = 0.0 });
     const auto amount = [&](const char* key, u32 fallback) {
         return internal::TunedWhole("abilities", aura, AURA, key, fallback, MOST_AMOUNT).transform([](i64 value) {
             return static_cast<u32>(value);
@@ -545,13 +534,13 @@ std::expected<core::CombatRules, core::Error> Combat(const YAML::Node& node, std
         return std::unexpected{ *error };
     }
     if (*damageMin > *damageMax) {
-        return RefuseAbilities(aura, "the combat's aura has a damage_min above its damage_max");
+        return Refuse(aura, "the combat's aura has a damage_min above its damage_max");
     }
     if (*healingMin > *healingMax) {
-        return RefuseAbilities(aura, "the combat's aura has a healing_min above its healing_max");
+        return Refuse(aura, "the combat's aura has a healing_min above its healing_max");
     }
     rules.auraPeriod = *auraPeriod;
-    rules.auraReach = static_cast<f32>(*reach);
+    rules.auraReach = *reach;
     rules.auraDamageMin = *damageMin;
     rules.auraDamageMax = *damageMax;
     rules.auraHealingMin = *healingMin;
@@ -566,7 +555,7 @@ namespace {
 /// The combat rules in `root`'s `combat:` section, or the shipped ones with none.
 std::expected<core::CombatRules, core::Error> RulesOf(const YAML::Node& root, std::vector<std::string>* warnings) {
     if (!root.IsMap()) {
-        return RefuseAbilities(root, "not a map of abilities");
+        return Refuse(root, "not a map of abilities");
     }
     const YAML::Node combat = root["combat"];
     if (!combat) {

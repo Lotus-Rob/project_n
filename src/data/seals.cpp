@@ -87,22 +87,22 @@ public:
         if (m_error || !Present(key, required)) {
             return;
         }
-        const std::expected<f64, core::Error> value = internal::TunedNumber(WHAT, m_map, m_owner, key, 0.0, range);
-        if (!value) {
-            m_error = value.error();
-            return;
+        if constexpr (std::is_same_v<Number, f32>) {
+            const std::expected<f32, core::Error> value = internal::TunedF32(WHAT, m_map, m_owner, key, field, range);
+            if (!value) {
+                m_error = value.error();
+                return;
+            }
+            field = *value;
         }
-        // A number in range can leave it as it narrows: 1e-50 is above 0, but an f32 holds it as 0.
-        if (std::abs(*value) > static_cast<f64>(std::numeric_limits<Number>::max())) {
-            Fail(m_map[key], std::format("{}'s {} is too large for an f32", m_owner, key));
-            return;
+        else {
+            const std::expected<f64, core::Error> value = internal::TunedNumber(WHAT, m_map, m_owner, key, field, range);
+            if (!value) {
+                m_error = value.error();
+                return;
+            }
+            field = *value;
         }
-        const auto narrowed = static_cast<Number>(*value);
-        if (range.lowOpen && !(std::isnormal(narrowed) && static_cast<f64>(narrowed) > range.low)) {
-            Fail(m_map[key], std::format("{}'s {} is too small for an f32", m_owner, key));
-            return;
-        }
-        field = narrowed;
     }
 
     void Whole(const char* key, u32& field, i64 least, i64 most, bool required = false) {

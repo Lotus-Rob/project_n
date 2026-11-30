@@ -267,4 +267,20 @@ TEST_CASE("effects are loaded from a folder's effects.yaml, and a missing file i
     std::filesystem::remove_all(folder, ignored);
 }
 
+TEST_CASE("an effect's number too large for an f32 is refused") {
+    for (const std::string_view text :
+         { "abilities:\n  flying_swords: { trail: 1e300 }", "abilities:\n  fire_bolt: { sword_scale: 1e300 }" }) {
+        CAPTURE(text);
+        const core::Error error = ErrorFor(text);
+        CHECK(error.message.contains("effects line 2"));
+        CHECK(error.message.contains("too large for an f32"));
+    }
+}
+
+TEST_CASE("an effect's size above 0 that an f32 holds as 0 is refused") {
+    const core::Error error = ErrorFor("glows:\n  a: { size: 1e-50 }\n");
+    CHECK(error.message.contains("effects line 2"));
+    CHECK(error.message.contains("a's size is too small for an f32"));
+}
+
 } // namespace

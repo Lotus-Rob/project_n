@@ -123,6 +123,59 @@ std::expected<f64, core::Error> RequiredNumber(
     return TunedNumber(what, map, name, key, 0.0, range);
 }
 
+std::expected<f32, core::Error> NarrowedF32(
+    std::string_view what,
+    const YAML::Node& map,
+    std::string_view name,
+    const char* key,
+    f64 value,
+    f64 scale,
+    bool lowOpen
+) {
+    const f64 scaled = value * scale;
+    if (std::abs(scaled) > static_cast<f64>(std::numeric_limits<f32>::max())) {
+        return Refuse(what, map[key], std::format("{}'s {} is too large for an f32", name, key));
+    }
+    const auto narrowed = static_cast<f32>(scaled);
+    // 1e-50 is above 0 in the file, but an f32 holds it as 0, and 1e-40 as a denormal.
+    const bool lost = scaled != 0.0 ? !std::isnormal(narrowed) : lowOpen;
+    if (lost) {
+        return Refuse(what, map[key], std::format("{}'s {} is too small for an f32", name, key));
+    }
+    return narrowed;
+}
+
+std::expected<f32, core::Error> TunedF32(
+    std::string_view what,
+    const YAML::Node& map,
+    std::string_view name,
+    const char* key,
+    f32 fallback,
+    const Range& range,
+    f64 scale
+) {
+    if (!map[key]) {
+        return fallback;
+    }
+    return TunedNumber(what, map, name, key, static_cast<f64>(fallback) / scale, range).and_then([&](f64 value) {
+        return NarrowedF32(what, map, name, key, value, scale, range.lowOpen);
+    });
+}
+
+std::expected<f32, core::Error> RequiredF32(
+    std::string_view what,
+    const YAML::Node& map,
+    std::string_view name,
+    const char* key,
+    const Range& range,
+    f64 scale
+) {
+    if (!map[key]) {
+        return Refuse(what, map, std::format("{} has no {}", name, key));
+    }
+    return TunedF32(what, map, name, key, 0.0F, range, scale);
+}
+
 std::expected<i64, core::Error> TunedWhole(
     std::string_view what,
     const YAML::Node& map,

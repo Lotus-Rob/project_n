@@ -464,4 +464,29 @@ TEST_CASE("the abilities reader leaves the combat section to the combat reader, 
     CHECK(warnings.empty());
 }
 
+// A refusal at a line, naming the key.
+void CheckRefusedAt(const std::string& text, std::string_view key, std::string_view says) {
+    const std::expected<core::Abilities, core::Error> parsed = data::ParseAbilities(text);
+    CHECK_FALSE(parsed);
+    if (!parsed) {
+        CHECK(parsed.error().message.contains("line "));
+        CHECK(parsed.error().message.contains(key));
+        CHECK(parsed.error().message.contains(says));
+    }
+}
+
+TEST_CASE("an ability's number too large for an f32 is refused") {
+    CheckRefusedAt(With("radius: 120", "radius: 1e300"), "radius", "too large for an f32");
+    CheckRefusedAt(WithMotion("short_bend: 1e300"), "short_bend", "too large for an f32");
+}
+
+TEST_CASE("an ability's number above 0 that an f32 holds as 0 is refused") {
+    CheckRefusedAt(WithMotion("retarget_speed: 1e-50"), "retarget_speed", "too small for an f32");
+    CheckRefusedAt(WithMotion("short_bend: 1e-50"), "short_bend", "too small for an f32");
+}
+
+TEST_CASE("a nonzero number that narrows to a denormal is refused") {
+    CheckRefusedAt(With("radius: 120", "radius: 1e-40"), "radius", "too small for an f32");
+}
+
 } // namespace
