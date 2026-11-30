@@ -110,8 +110,8 @@ public:
     /// run ends (a frame drawn, or ForgetFailures()).
     [[nodiscard]] const core::Error& FirstFailure() const;
     /// Draws `snapshot` into the frame Acquire() acquired as `view` shows it, and presents it. Uploads its instances only when
-    /// it isn't the snapshot drawn last; a snapshot of a scene it doesn't hold draws the backdrop only. The seals on the
-    /// ground, with their light, draw over its ground and decals (Snapshot::groundBatches), under the rest
+    /// its Snapshot::sequence isn't the one uploaded last; a snapshot of a scene it doesn't hold draws the backdrop only. The
+    /// seals on the ground, with their light, draw over its ground and decals (Snapshot::groundBatches), under the rest
     /// (gfx/seal_draw.hpp, at the render time, as SetSeals() describes them). The view's outlined instance gets a pale outline
     /// drawn over everything, and the snapshot's selected instance a gold one; the gold wins where both fall on one. Over them
     /// go the upright and overhead seals, capped in opacity, then the swords' trails and the overlay, placed every frame at the

@@ -397,7 +397,8 @@ struct Snapshot {
     u64 simulationTick = 0;
     /// The timeline it belongs to; it changes when a save is loaded, a new game or a replay starts.
     u64 epoch = 0;
-    /// Counts the logic's publishes, so no two snapshots share one; never saved, recorded or hashed.
+    /// Counts the logic's publishes, so no two snapshots share one; never saved, recorded or hashed. 0 in a snapshot no
+    /// logic published: one built by hand needs its own to be uploaded.
     u64 sequence = 0;
     /// Its tick's scheduled time on the shared clock (TickBurst::scheduledNs).
     u64 scheduledNs = 0;
