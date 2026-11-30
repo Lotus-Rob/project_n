@@ -341,4 +341,58 @@ TEST_CASE("a write rotates normally once a read has found the slot good again") 
     CHECK(*backup == repaired);
 }
 
+TEST_CASE("two writes queued after a fallback read: the first skips the rotation, the second rotates it") {
+    constexpr std::size_t SIZE = 1'000;
+    constexpr std::uintmax_t CUT = 10;
+    const Folder folder{ "queued_after_fallback" };
+    core::Jobs jobs{ 2 };
+    core::Saves saves(folder.Slot(), jobs);
+    for (const u8 fill : std::to_array<u8>({ 1, 2, 3 })) {
+        saves.Write(State(SIZE, fill));
+    }
+    REQUIRE(jobs.WaitForBackground());
+    std::filesystem::resize_file(folder.Slot(), CUT);
+    REQUIRE(saves.Read()->fromBackup);
+
+    saves.Write(State(SIZE, 4));
+    saves.Write(State(SIZE, 5));
+    REQUIRE(jobs.WaitForBackground());
+    const auto backup = core::ReadSaveFile(core::BackupOf(folder.Slot()));
+    REQUIRE(backup.has_value());
+    CHECK(*backup == State(SIZE, 4));
+    const auto slot = core::ReadSaveFile(folder.Slot());
+    REQUIRE(slot.has_value());
+    CHECK(*slot == State(SIZE, 5));
+}
+
+TEST_CASE("a write that fails after a fallback read leaves the next write still sparing the backup") {
+    constexpr std::size_t SIZE = 1'000;
+    constexpr std::uintmax_t CUT = 10;
+    const Folder folder{ "failed_after_fallback" };
+    core::Jobs jobs{ 2 };
+    core::Saves saves(folder.Slot(), jobs);
+    for (const u8 fill : std::to_array<u8>({ 1, 2, 3 })) {
+        saves.Write(State(SIZE, fill));
+    }
+    REQUIRE(jobs.WaitForBackground());
+    std::filesystem::resize_file(folder.Slot(), CUT);
+    REQUIRE(saves.Read()->fromBackup);
+
+    // A folder where the temporary file goes: this write can't even start.
+    const std::filesystem::path temporary = std::filesystem::path{ folder.Slot() } += ".tmp";
+    std::filesystem::create_directories(temporary);
+    saves.Write(State(SIZE, 4));
+    REQUIRE(jobs.WaitForBackground());
+    const auto failed = saves.TakeWritten();
+    REQUIRE(failed.has_value());
+    REQUIRE_FALSE(failed->has_value());
+    std::filesystem::remove(temporary);
+
+    saves.Write(State(SIZE, 5));
+    REQUIRE(jobs.WaitForBackground());
+    const auto backup = core::ReadSaveFile(core::BackupOf(folder.Slot()));
+    REQUIRE(backup.has_value());
+    CHECK(*backup == State(SIZE, 2));
+}
+
 } // namespace

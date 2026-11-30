@@ -16,14 +16,15 @@ void Saves::Write(std::vector<std::byte> state) {
         m_outcome->written = std::unexpected{ SaveFailure::NoFolder };
         return;
     }
-    // A slot the last read found missing or damaged isn't rotated over the backup that stood in for it.
-    bool slotLost = false;
-    {
-        const std::scoped_lock lock{ m_outcome->mutex };
-        slotLost = m_outcome->slotLost;
-    }
-    const Backup backup = slotLost ? Backup::None : m_backup;
-    m_jobs->Background([slot = m_slot, bytes = std::move(state), outcome = m_outcome, backup, slotLost] {
+    m_jobs->Background([slot = m_slot, bytes = std::move(state), outcome = m_outcome, kept = m_backup] {
+        // Decided here, once the writes before this one have finished: a slot the last read found missing or damaged
+        // isn't rotated over the backup that stood in for it, until a write replaces it.
+        bool slotLost = false;
+        {
+            const std::scoped_lock lock{ outcome->mutex };
+            slotLost = outcome->slotLost;
+        }
+        const Backup backup = slotLost ? Backup::None : kept;
         const auto keep = [&outcome, slotLost](std::expected<void, SaveFailure> result) {
             const std::scoped_lock lock{ outcome->mutex };
             outcome->written = result;
