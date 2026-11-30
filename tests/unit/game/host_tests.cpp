@@ -711,6 +711,54 @@ TEST_CASE("a scene with creatures that doesn't load their data's sprites is refu
     CHECK(checked.error().message.contains("cell_city"));
 }
 
+TEST_CASE("the shipped scenes load their seals' sprites") {
+    const std::expected<void, core::Error> checked =
+        game::CheckSeals(*test::TestManifest(), test::ShippedData(), test::ShippedSeals());
+    REQUIRE_MESSAGE(checked.has_value(), checked.error().message);
+}
+
+namespace {
+
+/// `seals` with a script on the first layer of the seal `key` drawing `sprite`.
+core::Seals WithScriptOf(core::Seals seals, core::SealKey key, SpriteId sprite) {
+    seals.glyphSets.push_back({ sprite });
+    const auto look = std::ranges::find(seals.looks, key, &std::pair<core::SealKey, core::SealLook>::first);
+    REQUIRE(look != seals.looks.end());
+    look->second.layers.front().parts.push_back(
+        { .kind = core::SealPartKind::Script, .glyphSet = static_cast<u32>(seals.glyphSets.size() - 1) }
+    );
+    return seals;
+}
+
+} // namespace
+
+TEST_CASE("a showcase seal drawing a sprite the arena doesn't load is refused") {
+    const core::Seals seals = WithScriptOf(test::ShippedSeals(), core::SealKeyOf("showcase_grand"), SpriteId::Cloud0);
+    const std::expected<void, core::Error> checked = game::CheckSeals(*test::TestManifest(), test::ShippedData(), seals);
+    REQUIRE_FALSE(checked.has_value());
+    CHECK(checked.error().message.contains("arena"));
+    CHECK(checked.error().message.contains("cloud_0"));
+    CHECK(checked.error().message.contains(std::format("{:016x}", core::SealKeyOf("showcase_grand"))));
+}
+
+TEST_CASE("an ability's seal drawing a sprite a combat scene doesn't load is refused") {
+    const core::Seals seals = WithScriptOf(test::ShippedSeals(), core::SealKeyOf("sword_formation"), SpriteId::Cloud0);
+    const std::expected<void, core::Error> checked = game::CheckSeals(*test::TestManifest(), test::ShippedData(), seals);
+    REQUIRE_FALSE(checked.has_value());
+    CHECK(checked.error().message.contains("arena"));
+    CHECK(checked.error().message.contains("cloud_0"));
+    CHECK(checked.error().message.contains(std::format("{:016x}", core::SealKeyOf("sword_formation"))));
+}
+
+TEST_CASE("a portal seal drawing a sprite the stress scene doesn't load is refused") {
+    const core::Seals seals = WithScriptOf(test::ShippedSeals(), game::PORTAL_SEAL, SpriteId::Rune00);
+    const std::expected<void, core::Error> checked = game::CheckSeals(*test::TestManifest(), test::ShippedData(), seals);
+    REQUIRE_FALSE(checked.has_value());
+    CHECK(checked.error().message.contains("stress"));
+    CHECK(checked.error().message.contains("rune_00"));
+    CHECK(checked.error().message.contains(std::format("{:016x}", game::PORTAL_SEAL)));
+}
+
 // Hits: the aura and the debug burst.
 
 constexpr u64 AURA_TICK = 60;

@@ -519,6 +519,12 @@ void App::WatchData(u64 nowNs) {
     }
     // The seals are drawn only, as the effects: a new table shows the next frame and the simulation never knows.
     std::expected<core::Seals, core::Error> seals = data::LoadSeals(m_options.dataFolder, *m_options.manifest);
+    if (seals) {
+        if (const std::expected<void, core::Error> loaded = game::CheckSeals(*m_options.manifest, m_options.data, *seals);
+            !loaded) {
+            seals = std::unexpected{ loaded.error() };
+        }
+    }
     if (!seals) {
         PN_LOG_ERROR("the seals changed but weren't reloaded; the old seals stay: {}", seals.error().message);
     }
@@ -551,6 +557,12 @@ void App::WatchData(u64 nowNs) {
     if (gameData) {
         if (const std::expected<void, core::Error> runs = game::CheckScenes(*m_options.manifest, *gameData); !runs) {
             gameData = std::unexpected{ runs.error() };
+        }
+        else if (
+            const std::expected<void, core::Error> sealed = game::CheckSeals(*m_options.manifest, *gameData, m_options.seals);
+            !sealed
+        ) {
+            gameData = std::unexpected{ sealed.error() };
         }
     }
     if (!gameData) {

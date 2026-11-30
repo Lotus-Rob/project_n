@@ -10,6 +10,7 @@
 #include "core/frame.hpp"
 #include "core/game_data.hpp"
 #include "core/manifest.hpp"
+#include "core/seals.hpp"
 #include "game/scene.hpp"
 
 #include <expected>
@@ -54,5 +55,14 @@ inline constexpr core::SceneKey WORLD_SCENE{ 4 };
 /// and the scenes with creatures load the sprites `data` gives them, without which they would be invisible.
 /// Otherwise, which scene is short of what.
 [[nodiscard]] std::expected<void, core::Error> CheckScenes(const core::Manifest& manifest, const core::GameData& data);
+
+/// Whether every scene loads the sprites of the seals it raises, drawn by `seals`: the seals of its own (SceneTraits::seals),
+/// the portal's when it has a portal, and every ability's when it is a combat scene (`data`'s abilities). A seal `seals`
+/// has no look of is skipped, as drawing skips it. Otherwise, which scene is short of which sprite, for which seal.
+[[nodiscard]] std::expected<void, core::Error> CheckSeals(
+    const core::Manifest& manifest,
+    const core::GameData& data,
+    const core::Seals& seals
+);
 
 } // namespace game
