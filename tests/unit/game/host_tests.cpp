@@ -1235,7 +1235,7 @@ TEST_CASE("glows leave the state hash alone") {
     CHECK(published.StateHash() == plain.StateHash());
 }
 
-// Tiles large enough that the world's portal, 560 units west and 200 north of the start tile's centre, lies on the map.
+// Tiles large enough that the world's portal, set off from the start tile's centre, lies on the map.
 constexpr f32 PORTAL_TILE = 5.0F * test::small::TILE;
 
 // The small test data on tiles of PORTAL_TILE: the data the portal tests walk on.
@@ -1248,6 +1248,9 @@ core::Vec2 PortalOf(core::SceneKey scene) {
     game::Host host(test::TestManifest(), scene, PortalData());
     const std::optional<core::Vec2> portal = host.Portal();
     REQUIRE(portal.has_value());
+    if (scene == game::WORLD_SCENE) {
+        REQUIRE(core::Contains(test::MapArea(*PortalData().world), portal.value_or(core::Vec2{})));
+    }
     return portal.value_or(core::Vec2{});
 }
 
@@ -3819,15 +3822,6 @@ std::unique_ptr<game::Host> HostStandingAt(core::Vec2 foot) {
     return host;
 }
 
-// The area the small test map covers.
-core::Rect SmallMapArea() {
-    const std::shared_ptr<const core::WorldMap> held = test::SmallWorld();
-    const core::WorldMap& map = *held;
-    return { .min = {},
-             .max = { .x = static_cast<f32>(map.Columns()) * map.TileSize(),
-                      .y = static_cast<f32>(map.Rows()) * map.TileSize() } };
-}
-
 // Where the cultivator stands after `held` for ten ticks from `foot` on the world scene.
 core::Vec2 HeldTenTicksFrom(core::Vec2 foot, core::Vec2 held) {
     constexpr u64 TICKS = 10;
@@ -3839,7 +3833,7 @@ core::Vec2 HeldTenTicksFrom(core::Vec2 foot, core::Vec2 held) {
 }
 
 TEST_CASE("held movement stops at each edge of the world map") {
-    const core::Rect area = SmallMapArea();
+    const core::Rect area = test::MapArea(*test::SmallWorld());
     const f32 half = game::BuiltInData().cultivator.walkSpeed / 2.0F; // inside by less than a step
     const core::Vec2 middle{ .x = area.max.x / 2.0F, .y = area.max.y / 2.0F };
     const core::Vec2 west = HeldTenTicksFrom({ .x = area.min.x + half, .y = middle.y }, { .x = -1.0F, .y = 0.0F });
@@ -3857,14 +3851,14 @@ TEST_CASE("held movement stops at each edge of the world map") {
 }
 
 TEST_CASE("held movement into a corner stops at the corner") {
-    const core::Rect area = SmallMapArea();
+    const core::Rect area = test::MapArea(*test::SmallWorld());
     const f32 half = game::BuiltInData().cultivator.walkSpeed / 2.0F;
     const core::Vec2 foot = HeldTenTicksFrom({ .x = area.max.x - half, .y = area.max.y - half }, { .x = 1.0F, .y = 1.0F });
     CHECK(SamePoint(foot, area.max));
 }
 
 TEST_CASE("held movement on the arena isn't clamped to the world map") {
-    const core::Rect area = SmallMapArea();
+    const core::Rect area = test::MapArea(*test::SmallWorld());
     core::GameData data = test::SmallData();
     data.cultivator.walkSpeed = area.max.x; // one step crosses the whole map
     game::Host host(test::TestManifest(), game::ARENA_SCENE, data);
