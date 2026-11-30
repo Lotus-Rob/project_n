@@ -551,7 +551,7 @@ private:
     void StepPlayerWalk(bool dashing);
     void CastAction(const core::Action& action, const core::TickCounters& counters, std::vector<core::Event>& events);
     void DebugBurst(const core::TickCounters& counters, std::vector<core::Event>& events) const;
-    void Leave(core::SceneKey next, bool throughPortal, std::vector<core::Event>& events);
+    void Leave(core::SceneKey next, bool throughPortal, u64 tick, std::vector<core::Event>& events);
     [[nodiscard]] bool OnPortal();
     // Whether `point` lies in the step area of a scene showing the world map: no place the cultivator comes back to may.
     [[nodiscard]] bool OnMapPortal(core::Vec2 point);

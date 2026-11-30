@@ -685,10 +685,11 @@ void Combat::MarkDeaths(const core::State& state, u64 tick) {
     }
 }
 
-void Combat::EndUses(const core::State& state, std::vector<core::Event>& events) const {
+void Combat::EndUses(const core::State& state, u64 tick, std::vector<core::Event>& events) {
     std::vector<u64> open;
     for (const Flight& flight : m_flights) {
-        if (flight.Pending()) {
+        // One cast this tick with no swords has none to arrive, so only this ends its use.
+        if (flight.Pending() || flight.volley.startTick == tick) {
             open.push_back(flight.volley.use);
         }
     }
@@ -699,6 +700,10 @@ void Combat::EndUses(const core::State& state, std::vector<core::Event>& events)
             }
         }
     }
+    for (const LanceStrike& strike : m_strikes) {
+        open.push_back(strike.use);
+    }
+    m_strikes.clear(); // the scene they were cast in is gone, so no Strike() deals them
     std::ranges::sort(open);
     const auto [last, end] = std::ranges::unique(open);
     open.erase(last, end);

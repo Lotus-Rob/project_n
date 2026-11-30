@@ -261,9 +261,11 @@ public:
     /// - a volley whose last sword has faded is dropped, a flash its `ticks` after its start, and a seal at its end tick.
     void Strike(core::State& state, const core::Manifest& manifest, u64 tick, std::vector<core::Event>& events);
 
-    /// Appends a UseEnded event for each use still open in `state`'s active domain (a volley with swords still to
-    /// arrive, an affliction with ticks left), in use order: before a scene change throws them away.
-    void EndUses(const core::State& state, std::vector<core::Event>& events) const;
+    /// Appends a UseEnded event, each use once, in use order, for each use still open in `state`'s active domain at
+    /// `tick`, before a scene change throws them away: a volley with swords still to arrive, a volley cast on `tick`
+    /// whatever its swords, a lance cast on `tick` that Strike() hasn't dealt (dropped, for none is left to deal it) and an
+    /// affliction with ticks left.
+    void EndUses(const core::State& state, u64 tick, std::vector<core::Event>& events);
 
     /// Adds each volley in flight, and its targets, to `snapshot`'s volleys and volley targets, each flash showing to its
     /// flashes, and each seal in play to its seals.

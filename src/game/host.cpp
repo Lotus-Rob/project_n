@@ -1076,7 +1076,7 @@ void Host::Tick(const core::TickCounters& counters, const core::TickInput& input
     if (std::ranges::contains(input.actions, core::ActionKind::CycleScene, &core::Action::kind)) {
         const core::SceneKey next = NextScene(m_scene);
         PN_LOG_INFO("tick {}: the scene changes to {}", counters.simulation, SceneName(next));
-        Leave(next, false, events);
+        Leave(next, false, counters.simulation, events);
         return;
     }
     TakeActions(input.actions, counters, events);
@@ -1091,7 +1091,7 @@ void Host::Tick(const core::TickCounters& counters, const core::TickInput& input
     if (OnPortal()) {
         const core::SceneKey next = NextWalkableScene(m_scene);
         PN_LOG_INFO("tick {}: the cultivator steps through the portal to {}", counters.simulation, SceneName(next));
-        Leave(next, true, events);
+        Leave(next, true, counters.simulation, events);
         return;
     }
     if (clockRuns) {
@@ -1336,8 +1336,8 @@ void Host::StepPlayerWalk(bool dashing) {
     }
 }
 
-void Host::Leave(core::SceneKey next, bool throughPortal, std::vector<core::Event>& events) {
-    m_combat.EndUses(Live().state, events); // nothing of this scene's goes on to hit
+void Host::Leave(core::SceneKey next, bool throughPortal, u64 tick, std::vector<core::Event>& events) {
+    m_combat.EndUses(Live().state, tick, events); // nothing of this scene's goes on to hit
     if (Running().Traits().worldMap && m_player != core::StableId{}) {
         // Where it stood before it touched the portal, so it never comes back onto the portal and straight out again.
         const Body& body = PlayerBody();
