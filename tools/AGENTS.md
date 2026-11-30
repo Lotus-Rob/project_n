@@ -35,8 +35,9 @@
 - MSVC `C1382` ("the PCH file has been rebuilt since ...obj") after a package's include paths change: XMake rebuilt the PCH but not the objects using it. `pixi run project_n clean --preset windows-msvc` and build again.
 - Leave the tree alone while `check` runs: it lints and builds what is on disk at each step, so a file written meanwhile fails clang-tidy falsely and hides the real failures after it → `cmd_check`.
 - `lint` runs one clang-tidy per unit (`tidy_units`), cached by `tidy_key` (cold rule: main and tags read none), and builds nothing: it configures and exports the compile database only when `lint_inputs` changed (`lint_tree`).
-- A diff's `lint` fails on findings on changed lines only (`changed_lines`, `on_changed_lines`), through the changed `.cpp` files and one unit per changed header; `--every-includer` (`check`, CI) takes every unit that includes it → `lint_units`.
-- A finding `lint --all` reports and a diff's `lint` doesn't is on a line the diff left alone (it prints their count): a change elsewhere caused it. Fix it there; nothing but `--all` gates such lines.
+- clang-tidy never runs on `tests/` (unit tests, support headers, fuzz targets), `--all` included, and no test is picked as a header's unit; `fmt` and `lint`'s other checks still cover them → `tidy_lints`.
+- A diff's `lint` (a task's, `check`'s, CI's) fails on findings on changed lines only (`changed_lines`, `on_changed_lines`), through the changed `.cpp` files and one unit per changed header → `lint_units`.
+- `lint --all` (every unit under `src/`, every line) runs only as the release check (release skill). A finding it alone reports is on a line no diff changed, or shows only through another unit that includes a changed header.
 - `reference` runs each case in its own process with its share of the cores and a timeout (`run_references`, `reference_share`, `REFERENCE_CASE_TIMEOUT`); a run with no failed case fails on a committed picture no case drew (`orphan_pictures`).
 - XMake takes an ancestor project over the current directory, and `utils.bin2c` still warns in a worktree's shader step ("we are building the project(<main checkout>)…"): benign → `resolve`.
 - `xmake f -v` is on purpose (it serialises package installs) → `configure`. `doctor` exits 3 for "problems found" → `DOCTOR_PROBLEMS`.

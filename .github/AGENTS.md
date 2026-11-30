@@ -14,9 +14,10 @@
 - Never push or upload Microsoft's files (the MSVC install, anything from `/opt/msvc`): no image contains them, and only `dist/`'s zip archives are uploaded, named by `artifact`.
 - Caching Microsoft's files in the Actions cache is accepted only because no workflow runs on `pull_request` (the repository is public): never add that trigger without keeping the MSVC caches out of it.
 - Three cache layers (setup, packages, objects): see the comments at their steps in `ci.yml`. A save uses the key its restore step computed, never a fresh `hashFiles`; restore and save are separate steps, since `actions/cache` saves only after success.
+- The `lint` job compiles nothing: its third layer is clang-tidy's results (`tidy-linux-clang-<commit>`), each keyed on its content (`tidy_key`), so the key hashes no file.
 - Main and tags compile cold (the cold rule: `cold_ref()`, tools/AGENTS.md). Git LFS comes through `actions/lfs` and Pixi's git-lfs, never `actions/checkout`'s `lfs`.
 - The 10 GB budget: over it GitHub evicts the least recently used entries, main's first (only a new branch's first push reads them), and every first push goes cold. `caches` keeps one entry per family and version on each ref (`cache_family`): ~1.5 GB per ref plus ~3 GB of setup caches.
-- A new cache needs a key `cache_family` parses, or it is never pruned.
+- A new cache needs a key `cache_family` parses, or it is never pruned; a family no job uses any more goes into `RETIRED_CACHE_FAMILIES`, or its newest entry stays.
 
 ## Commands
 - Apply a changed ruleset (the user's say-so; it binds everyone): `pixi run gh api -X PUT repos/Lotus-Rob/project_n/rulesets/<id> --input .github/rulesets/main.json` (`pixi run gh api repos/Lotus-Rob/project_n/rulesets` lists the id)
