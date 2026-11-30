@@ -455,9 +455,10 @@ R4's plan (`docs/superpowers/plans/2026-11-27-review-r4-saves-you-can-trust.md`,
 its nine calls as the user approved them.
 
 - **Saves survive a crash and a power loss:** a save is written to a temporary file, synced, closed and checked, the
-  previous save renamed to `.bak`, the new one renamed into the slot, and the folder synced on POSIX. A load reads the
-  backup when the slot is missing or damaged (never when it is refused for its version or world: the backup would be
-  refused alike), and says so. A failed write is told apart as no folder, a full disk, a folder that can't be written,
+  previous save renamed to `.bak`, the new one renamed into the slot (write-through on Windows), and the folder synced
+  on POSIX (`F_FULLFSYNC` on macOS, every folder the write created included). A load reads the backup when the slot is
+  missing or damaged (never when it is refused for its version or world, nor when it is there but can't be read: the
+  backup would be refused alike, or is older), and says so; the next save then leaves that backup alone. A failed write is told apart as no folder, a full disk, a folder that can't be written,
   or another failure. Replays keep no backup.
 - **A load names the check it failed:** `Host::Read` returns the section (`game::SaveSection`) and the reason
   (`game::Refused`, one per check, counted by `REFUSED_REASONS` beside it, which both of its tables' sizes are checked against);
@@ -482,7 +483,7 @@ its nine calls as the user approved them.
   flight, at cast (a cast at the limit does nothing and spends nothing) and at load.
 - **The player is told:** "Saved", "Couldn't save: …", "Couldn't load: …" and "Loaded the backup save: …" show for
   4 seconds of wall time (so also while paused) on their own row below the date, wrapped at spaces (between CJK
-  characters) rather than cut, so they stay whole at the 320 px minimum window; the reasons are six localised categories
+  characters) rather than cut, so they stay whole at the 320 px minimum window; the reasons are seven localised categories
   from `strings.yaml`, the log has the full reason. The notice reaches the main thread as the snapshot's latest notice
   with a serial, so a dropped snapshot loses none.
 - **0002 §7.6** says what a save promises and when a load refuses one.
@@ -514,6 +515,15 @@ Rulings made while building it:
 - The replay build stamps' length (≤ 255) is asserted in debug only: they come from our own build and every debug test
   run checks them.
 - Each task's reviews and fixes: Minors included; release builds of linux-gcc and windows-msvc passed after every wave.
+- The final review (Opus, and GLM-5.3-Flash, DeepSeek V4.1 Flash, GPT-6 Luna and Qwen3.8 Flash) found no Critical issue.
+  Fixed from it: the power-loss promise now holds on Windows (write-through renames) and macOS (`F_FULLFSYNC`); a
+  damaged slot is never renamed over a good backup after a load fell back to it, and a failed final rename puts the
+  backup back; a save that is there but can't be read is refused as unreadable (a seventh reason shown) rather than
+  damaged, so it never falls back to an older backup; a filesystem that can't flush a folder no longer turns every save
+  into "Couldn't save"; flash and seal counts are bounded by their size on disk; the reason tables are sized by their
+  entries; replay build stamps are cut to 255 characters in every mode. Rejected: GPT-6 Luna's "a tiny damaged save can
+  allocate 1 GiB" (the cap is `MAX_SAVE_BYTES`, reached only by a valid frame stating that size, which damage can't
+  make). Not tested: the backup put back after a failed final rename (no portable way makes only that rename fail).
 
 ## Outcome: R11 (implemented)
 
