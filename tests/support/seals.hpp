@@ -45,4 +45,18 @@ namespace test {
     return std::move(*seals);
 }
 
+/// `seals` with a script on the first layer of the seal `key` drawing `sprite`, which a scene that doesn't load it would
+/// draw unloaded; unchanged when the table has no such seal.
+[[nodiscard]] inline core::Seals WithScriptOf(core::Seals seals, core::SealKey key, core::atlas::SpriteId sprite) {
+    const auto look = std::ranges::find(seals.looks, key, &std::pair<core::SealKey, core::SealLook>::first);
+    if (look == seals.looks.end()) {
+        return seals;
+    }
+    seals.glyphSets.push_back({ sprite });
+    look->second.layers.front().parts.push_back(
+        { .kind = core::SealPartKind::Script, .glyphSet = static_cast<u32>(seals.glyphSets.size() - 1) }
+    );
+    return seals;
+}
+
 } // namespace test

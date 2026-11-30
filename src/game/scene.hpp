@@ -48,7 +48,18 @@ inline constexpr f32 PORTAL_RADIUS = 48.0F;
 inline constexpr f32 PORTAL_DEPTH_RATIO = core::shipped::SEAL_VIEW_RATIO;
 
 /// The look a portal wears: the `portal` seal of `assets/data/seals.yaml`.
-inline constexpr core::SealKey PORTAL_SEAL = core::SealKeyOf("portal");
+inline constexpr std::string_view PORTAL_SEAL_NAME = "portal";
+
+/// The key of that look (PORTAL_SEAL_NAME).
+inline constexpr core::SealKey PORTAL_SEAL = core::SealKeyOf(PORTAL_SEAL_NAME);
+
+/// A seal a scene raises of its own: its name in seals.yaml, which refusals give, and its key.
+struct SceneSeal {
+    /// Its name.
+    std::string_view name;
+    /// Its key (core::SealKeyOf() of `name`).
+    core::SealKey key = 0;
+};
 
 /// A sprite that wears a demo glow (DemoGlow()) in a scene, and which.
 struct DemoGlowSprite {
@@ -99,7 +110,7 @@ struct SceneTraits {
     /// The seals it raises of its own, whichever the game's play adds (the arena's showcases): CheckSeals() checks that it
     /// loads their sprites. Empty for a scene without any.
     // NOLINTNEXTLINE(readability-redundant-member-init): designated initializers omit it; Clang warns without one
-    std::span<const core::SealKey> seals{};
+    std::span<const SceneSeal> seals{};
 };
 
 /// The host as a scene sees it: the state, what it draws with, and the spawns every scene shares.

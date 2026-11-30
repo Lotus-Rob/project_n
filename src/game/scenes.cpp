@@ -103,48 +103,86 @@ std::expected<void, core::Error> CheckScenes(const core::Manifest& manifest, con
 
 namespace {
 
-/// The first sprite of the seal `key` that `loaded` lacks, if `seals` has a look of it; `owner` says in refusals whose seal
-/// it is. A seal's key is a hash of its name, so the refusal gives it in hex.
+/// The first sprite `look` draws itself (its emblem, flourishes and scripts' glyphs) that `loaded` lacks, if any.
+std::optional<core::atlas::SpriteId> FirstUnloaded(
+    const core::SealLook& look,
+    const core::Seals& seals,
+    std::span<const core::atlas::SpriteId> loaded
+) {
+    const auto unloaded = [&](std::span<const core::atlas::SpriteId> drawn) -> std::optional<core::atlas::SpriteId> {
+        const auto found = std::ranges::find_if_not(drawn, [&](core::atlas::SpriteId sprite) {
+            return std::ranges::contains(loaded, sprite);
+        });
+        return found == drawn.end() ? std::nullopt : std::optional{ *found };
+    };
+    if (look.emblem) {
+        const core::atlas::SpriteId emblem = look.emblem->sprite;
+        if (const std::optional<core::atlas::SpriteId> missing = unloaded({ &emblem, 1 })) {
+            return missing;
+        }
+    }
+    for (const core::SealLayer& layer : look.layers) {
+        for (const core::SealPart& part : layer.parts) {
+            std::optional<core::atlas::SpriteId> missing;
+            if (part.kind == core::SealPartKind::Flourish) {
+                missing = unloaded(part.sprites);
+            }
+            else if (part.kind == core::SealPartKind::Script && part.glyphSet < seals.glyphSets.size()) {
+                missing = unloaded(seals.glyphSets[part.glyphSet]);
+            }
+            if (missing) {
+                return missing;
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+/// A seal still to check: its look, and how a refusal words it ("the seal portal", "a satellite on layer 1 of ...").
+struct SealToCheck {
+    const core::SealLook* look = nullptr;
+    std::string subject;
+    /// How many satellites it sits in, which LoadSeals() bounds.
+    u32 depth = 0;
+};
+
+/// Whether the seal `key` of `seals` and the satellites on its rings draw only sprites `loaded` has, if `seals` has a look
+/// of it; else the refusal naming the first that isn't, which `subject` words as the seal drawing it.
 std::expected<void, core::Error> CheckSealSprites(
     std::string_view scene,
     std::span<const core::atlas::SpriteId> loaded,
     const core::Seals& seals,
     core::SealKey key,
-    std::string_view owner
+    std::string subject
 ) {
-    const core::SealLook* const look = seals.Find(key);
-    if (look == nullptr) {
-        return {};
+    std::vector<SealToCheck> pending;
+    if (const core::SealLook* const look = seals.Find(key)) {
+        pending.push_back({ .look = look, .subject = std::move(subject) });
     }
-    const auto refuse = [&](core::atlas::SpriteId sprite) {
-        return std::unexpected{ core::Error{ std::format(
-            "the scene {} doesn't load {}, which {} seal {:016x} draws: add it to art/scenes.toml and run `./dev atlas`",
-            scene,
-            core::atlas::SPRITE_NAMES.at(std::to_underlying(sprite)),
-            owner,
-            key
-        ) } };
-    };
-    const auto firstMissing = [&](std::span<const core::atlas::SpriteId> drawn) -> std::expected<void, core::Error> {
-        for (const core::atlas::SpriteId sprite : drawn) {
-            if (!std::ranges::contains(loaded, sprite)) {
-                return refuse(sprite);
-            }
+    while (!pending.empty()) {
+        const SealToCheck next = std::move(pending.back());
+        pending.pop_back();
+        if (const std::optional<core::atlas::SpriteId> missing = FirstUnloaded(*next.look, seals, loaded)) {
+            return std::unexpected{ core::Error{ std::format(
+                "the scene {} doesn't load {}, which {} draws: add it to art/scenes.toml and run `./dev atlas`",
+                scene,
+                core::atlas::SPRITE_NAMES.at(std::to_underlying(*missing)),
+                next.subject
+            ) } };
         }
-        return {};
-    };
-    for (const core::SealLayer& layer : look->layers) {
-        for (const core::SealPart& part : layer.parts) {
-            std::span<const core::atlas::SpriteId> drawn;
-            if (part.kind == core::SealPartKind::Flourish) {
-                drawn = part.sprites;
+        if (next.depth >= core::MAX_SATELLITE_DEPTH) {
+            continue;
+        }
+        for (const core::SealSatellite& satellite : next.look->satellites) {
+            const core::SealLook* const look = seals.Find(satellite.seal);
+            if (look == nullptr || satellite.layer >= next.look->layers.size()) {
+                continue; // drawing skips it
             }
-            else if (part.kind == core::SealPartKind::Script && part.glyphSet < seals.glyphSets.size()) {
-                drawn = seals.glyphSets[part.glyphSet];
-            }
-            if (auto checked = firstMissing(drawn); !checked) {
-                return checked;
-            }
+            pending.push_back(
+                { .look = look,
+                  .subject = std::format("a satellite on layer {} of {}", satellite.layer, next.subject),
+                  .depth = next.depth + 1 }
+            );
         }
     }
     return {};
@@ -164,24 +202,30 @@ std::expected<void, core::Error> CheckSeals(
             continue; // CheckScenes() refuses a manifest without it
         }
         const std::vector<core::atlas::SpriteId>& sprites = manifest.Scene(*scene).sprites;
-        for (const core::SealKey key : traits.seals) {
-            if (auto checked = CheckSealSprites(traits.name, sprites, seals, key, "the scene's own"); !checked) {
+        for (const SceneSeal& own : traits.seals) {
+            if (auto checked = CheckSealSprites(traits.name, sprites, seals, own.key, std::format("the seal {}", own.name));
+                !checked) {
                 return checked;
             }
         }
         if (traits.portal || traits.portalFromMap) {
-            if (auto checked = CheckSealSprites(traits.name, sprites, seals, PORTAL_SEAL, "the portal's"); !checked) {
+            if (auto checked =
+                    CheckSealSprites(traits.name, sprites, seals, PORTAL_SEAL, std::format("the seal {}", PORTAL_SEAL_NAME));
+                !checked) {
                 return checked;
             }
         }
         if (!traits.combat) {
             continue;
         }
-        for (const core::AbilityData& ability : data.abilities.table) {
+        for (const auto [name, ability] : std::views::zip(core::ABILITY_NAMES, data.abilities.table)) {
             if (!ability.seal) {
                 continue;
             }
-            if (auto checked = CheckSealSprites(traits.name, sprites, seals, ability.seal->key, "an ability's"); !checked) {
+            if (auto checked = CheckSealSprites(
+                    traits.name, sprites, seals, ability.seal->key, std::format("the seal of the ability {}", name)
+                );
+                !checked) {
                 return checked;
             }
         }

@@ -5,6 +5,9 @@
 #include "core/world_look.hpp"
 #include "data/world_look.hpp"
 #include "game/scenes.hpp"
+#include "support/manifest.hpp"
+#include "support/seals.hpp"
+#include "support/world.hpp"
 
 #include <doctest/doctest.h>
 
@@ -223,6 +226,69 @@ TEST_CASE("a seals table that reads replaces the running one, and reports the ch
     const core::SealLook* read = current.Find(core::SealKeyOf("b"));
     CHECK(gone == nullptr);
     CHECK(read != nullptr);
+}
+
+// The shipped seals with the seal `name` also drawing cloud_0, which no scene that raises a seal loads.
+core::Seals DrawingUnloaded(std::string_view name) {
+    return test::WithScriptOf(test::ShippedSeals(), core::SealKeyOf(name), core::atlas::SpriteId::Cloud0);
+}
+
+// Makes the swords ability raise the seal `key`.
+void RaiseSwordsSeal(core::GameData& data, core::SealKey key) {
+    data.abilities.table.at(std::to_underlying(core::AbilityKind::FlyingSwords)).seal =
+        core::SealCast{ .key = key, .size = 420.0F };
+}
+
+TEST_CASE("reloaded seals drawing an unloaded sprite are refused while the game data reloads") {
+    std::expected<core::Seals, core::Error> seals = DrawingUnloaded("showcase_grand");
+    std::expected<core::GameData, core::Error> data = test::ShippedData();
+    app::CheckReload(*test::TestManifest(), test::ShippedData(), test::ShippedSeals(), seals, data);
+    REQUIRE_FALSE(seals.has_value());
+    CHECK(seals.error().message.contains("showcase_grand"));
+    CHECK(data.has_value());
+}
+
+TEST_CASE("reloaded seals that the reloaded data's ability would raise drawing an unloaded sprite are refused") {
+    core::GameData edited = test::ShippedData();
+    RaiseSwordsSeal(edited, core::SealKeyOf("showcase_flame"));
+    std::expected<core::Seals, core::Error> seals = DrawingUnloaded("showcase_flame");
+    std::expected<core::GameData, core::Error> data = edited;
+    app::CheckReload(*test::TestManifest(), test::ShippedData(), test::ShippedSeals(), seals, data);
+    REQUIRE_FALSE(seals.has_value());
+    CHECK(seals.error().message.contains("showcase_flame"));
+    CHECK(data.has_value());
+}
+
+TEST_CASE("reloaded game data that can't be used with the unreadable seals running is refused") {
+    const core::Seals current = DrawingUnloaded("showcase_grand");
+    core::GameData edited = test::ShippedData();
+    RaiseSwordsSeal(edited, core::SealKeyOf("showcase_grand"));
+    std::expected<core::Seals, core::Error> seals = std::unexpected{ core::Error{ "broken" } };
+    std::expected<core::GameData, core::Error> data = edited;
+    app::CheckReload(*test::TestManifest(), test::ShippedData(), current, seals, data);
+    REQUIRE_FALSE(data.has_value());
+    CHECK(data.error().message.contains("showcase_grand"));
+}
+
+TEST_CASE("an edit that stops an ability raising a seal and changes that seal is accepted whole") {
+    core::GameData edited = test::ShippedData();
+    edited.abilities.table.at(std::to_underlying(core::AbilityKind::FlyingSwords)).seal = std::nullopt;
+    std::expected<core::Seals, core::Error> seals = DrawingUnloaded("sword_formation");
+    std::expected<core::GameData, core::Error> data = edited;
+    app::CheckReload(*test::TestManifest(), test::ShippedData(), test::ShippedSeals(), seals, data);
+    CHECK(seals.has_value());
+    CHECK(data.has_value());
+}
+
+TEST_CASE("reloaded game data a scene can't run is refused, the seals kept") {
+    core::GameData edited = test::ShippedData();
+    edited.fox.sprite = core::atlas::SpriteId::CellCity;
+    std::expected<core::Seals, core::Error> seals = test::ShippedSeals();
+    std::expected<core::GameData, core::Error> data = edited;
+    app::CheckReload(*test::TestManifest(), test::ShippedData(), test::ShippedSeals(), seals, data);
+    CHECK(seals.has_value());
+    REQUIRE_FALSE(data.has_value());
+    CHECK(data.error().message.contains("cell_city"));
 }
 
 // An animations table holding one walk, of one frame and the stride `stride`.
