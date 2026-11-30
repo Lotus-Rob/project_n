@@ -1021,6 +1021,19 @@ std::vector<std::byte> WorldSaveOf(u32 cell, u16 home, u32 worldVersion = WORLD_
     return ArenaSave(state, {}, std::nullopt, std::nullopt, std::nullopt, game::WORLD_SCENE, worldVersion, activeVersion);
 }
 
+/// Whether a host on `data` loads `bytes`.
+bool LoadsWith(const core::GameData& data, const std::vector<std::byte>& bytes) {
+    game::Host game(test::TestManifest(), game::ARENA_SCENE, data);
+    core::Reader reader{ bytes };
+    return game.Load(reader, SAVED_TICK).has_value();
+}
+
+/// The section and the check a host on `data` refuses `bytes` by.
+std::pair<game::SaveSection, game::Refused> RefusedAsWith(const core::GameData& data, const std::vector<std::byte>& bytes) {
+    game::Host game(test::TestManifest(), game::ARENA_SCENE, data);
+    return RefusedAsBy(game, bytes, SAVED_TICK);
+}
+
 // Whether a host with the small test map loads `bytes`.
 bool LoadsWithMap(const std::vector<std::byte>& bytes) {
     game::Host game(test::TestManifest(), game::ARENA_SCENE, test::SmallData());
@@ -1236,27 +1249,76 @@ TEST_CASE("a game's world set aside paused or keeping a place on the map is refu
 }
 
 TEST_CASE("a kept place on the map that isn't a finite point, or that lies on the portal, is refused") {
-    const core::GameData withMap = test::SmallData();
+    // Tiles large enough that the portal, west and north of the start, lies on the map.
+    const core::GameData withMap = test::SmallData(false, 5.0F * test::small::TILE);
     const core::Vec2 start = withMap.world->StartCentre();
     const core::Vec2 portal = start + game::WORLD_PORTAL_OFFSET;
     constexpr f32 NOT_A_NUMBER = std::numeric_limits<f32>::quiet_NaN();
     constexpr f32 INFINITE = std::numeric_limits<f32>::infinity();
     const auto keeping = [&withMap](core::Vec2 place) { return ArenaSetAside({ .place = place }, &withMap); };
     CHECK(
-        RefusedAsWithMap(keeping(core::Vec2{ .x = NOT_A_NUMBER, .y = start.y })) ==
+        RefusedAsWith(withMap, keeping(core::Vec2{ .x = NOT_A_NUMBER, .y = start.y })) ==
         std::pair{ game::SaveSection::World, game::Refused::OffMap }
     );
     CHECK(
-        RefusedAsWithMap(keeping(core::Vec2{ .x = start.x, .y = INFINITE })) ==
+        RefusedAsWith(withMap, keeping(core::Vec2{ .x = start.x, .y = INFINITE })) ==
         std::pair{ game::SaveSection::World, game::Refused::OffMap }
     );
-    CHECK(RefusedAsWithMap(keeping(portal)) == std::pair{ game::SaveSection::World, game::Refused::OnPortal });
+    CHECK(RefusedAsWith(withMap, keeping(portal)) == std::pair{ game::SaveSection::World, game::Refused::OnPortal });
     // Either side of the step area's rim, across.
     CHECK(
-        RefusedAsWithMap(keeping(portal + core::Vec2{ .x = 0.9F * game::PORTAL_RADIUS, .y = 0.0F })) ==
+        RefusedAsWith(withMap, keeping(portal + core::Vec2{ .x = 0.9F * game::PORTAL_RADIUS, .y = 0.0F })) ==
         std::pair{ game::SaveSection::World, game::Refused::OnPortal }
     );
-    CHECK(LoadsWithMap(keeping(portal + core::Vec2{ .x = 1.1F * game::PORTAL_RADIUS, .y = 0.0F })));
+    CHECK(LoadsWith(withMap, keeping(portal + core::Vec2{ .x = 1.1F * game::PORTAL_RADIUS, .y = 0.0F })));
+}
+
+TEST_CASE("a save with a place kept off the world map is refused") {
+    const core::GameData withMap = test::SmallData();
+    const core::WorldMap& map = *withMap.world;
+    const f32 width = static_cast<f32>(map.Columns()) * map.TileSize();
+    const f32 height = static_cast<f32>(map.Rows()) * map.TileSize();
+    const core::Vec2 start = map.StartCentre();
+    const auto keeping = [&withMap](core::Vec2 place) { return ArenaSetAside({ .place = place }, &withMap); };
+    const std::pair<game::SaveSection, game::Refused> offMap{ game::SaveSection::World, game::Refused::OffMap };
+    CHECK(RefusedAsWithMap(keeping({ .x = -1.0F, .y = start.y })) == offMap);
+    CHECK(RefusedAsWithMap(keeping({ .x = start.x, .y = -1.0F })) == offMap);
+    CHECK(RefusedAsWithMap(keeping({ .x = width + 1.0F, .y = start.y })) == offMap);
+    CHECK(RefusedAsWithMap(keeping({ .x = start.x, .y = height + 1.0F })) == offMap);
+}
+
+TEST_CASE("a place kept on the map's last row and column loads") {
+    const core::GameData withMap = test::SmallData();
+    const core::WorldMap& map = *withMap.world;
+    const core::Vec2 corner{ .x = static_cast<f32>(map.Columns()) * map.TileSize(),
+                             .y = static_cast<f32>(map.Rows()) * map.TileSize() };
+    const core::Vec2 inside = map.TileCentre(map.TileIndex({ .column = map.Columns() - 1, .row = map.Rows() - 1 }));
+    CHECK(LoadsWithMap(ArenaSetAside({ .place = inside }, &withMap)));
+    CHECK(LoadsWithMap(ArenaSetAside({ .place = corner }, &withMap)));
+}
+
+TEST_CASE("a save whose world-map scene has the player off the map is refused") {
+    const std::shared_ptr<const core::WorldMap> held = test::SmallWorld();
+    const core::WorldMap& map = *held;
+    const core::Vec2 start = map.StartCentre();
+    const f32 height = static_cast<f32>(map.Rows()) * map.TileSize();
+    const auto standingAt = [&](core::Vec2 foot) {
+        core::State state{ game::DOMAINS, STATE_SEED };
+        const auto [player, entity] = state.Create(game::ACTIVE, core::IdRange::Scene);
+        state[game::ACTIVE].Entities().emplace<game::Body>(entity, foot, foot);
+        return ArenaSave(
+            state, player, std::nullopt, std::nullopt, std::nullopt, game::WORLD_SCENE, WORLD_VERSION, ACTIVE_VERSION
+        );
+    };
+    CHECK(LoadsWithMap(standingAt(start)));
+    CHECK(
+        RefusedAsWithMap(standingAt({ .x = -1.0F, .y = start.y })) ==
+        std::pair{ game::SaveSection::Scene, game::Refused::OffMap }
+    );
+    CHECK(
+        RefusedAsWithMap(standingAt({ .x = start.x, .y = height + 1.0F })) ==
+        std::pair{ game::SaveSection::Scene, game::Refused::OffMap }
+    );
 }
 
 TEST_CASE("a save whose relationship names a world NPC brought into the scene loads") {
@@ -1604,19 +1666,6 @@ core::Journey RouteAlong(
         { .stay = false, .leg = core::MakeTileLeg(map, core::WALKING, startTick, map.TileCentre(walked.front()), walked) }
     );
     return route;
-}
-
-/// Whether a host on `data` loads `bytes`.
-bool LoadsWith(const core::GameData& data, const std::vector<std::byte>& bytes) {
-    game::Host game(test::TestManifest(), game::ARENA_SCENE, data);
-    core::Reader reader{ bytes };
-    return game.Load(reader, SAVED_TICK).has_value();
-}
-
-/// The section and the check a host on `data` refuses `bytes` by.
-std::pair<game::SaveSection, game::Refused> RefusedAsWith(const core::GameData& data, const std::vector<std::byte>& bytes) {
-    game::Host game(test::TestManifest(), game::ARENA_SCENE, data);
-    return RefusedAsBy(game, bytes, SAVED_TICK);
 }
 
 std::vector<std::byte> JourneyBytes(const core::Journey& journey) {
