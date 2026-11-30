@@ -1328,13 +1328,50 @@ def scope_range():
     return "main..HEAD" if has_main else "origin/main..HEAD"  # CI's clones have no local main
 
 
+def diff_base(rng):
+    """The commit a range's diff starts at (no range: HEAD, the working tree's changes only); empty when this clone
+    lacks it."""
+    return capture(["git", "merge-base", *rng.split("..")], check=False).strip() if rng else "HEAD"
+
+
 def changed_files(rng):
     """Files changed since the range's base (none: the working tree only), plus uncommitted and new ones."""
-    base = capture(["git", "merge-base", *rng.split("..")], check=False).strip() if rng else "HEAD"
+    base = diff_base(rng)
     if not base:
         return None  # the base isn't in this clone (a force-pushed CI range): cover everything
     # Deleted and renamed-away paths count: deleting a nested .clang-tidy changes other files' results.
     return set(git_names("diff", "--name-only", "--no-renames", base) + git_names("ls-files", "--others", "--exclude-standard"))
+
+
+HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+
+
+def hunk_lines(diff):
+    """Each file of a `git diff -U0` to the (first, last) lines its hunks add or change, numbered as the file is now.
+    A hunk that only deletes counts the lines on either side of the gap: what it removed can leave a finding there (a
+    variable's last use, a block's only statement). A deleted file has none."""
+    lines, path, in_header = {}, None, False
+    for line in diff.splitlines():
+        if line.startswith("diff --git "):
+            path, in_header = None, True
+        elif in_header and line.startswith("+++ "):  # only here: an added line of `++ b/x` reads the same in a hunk
+            path = line[6:].rstrip("\t") if line.startswith("+++ b/") else None
+        elif line.startswith("@@"):
+            in_header = False
+            hunk = HUNK_RE.match(line)
+            if path is not None and hunk:
+                first, count = int(hunk[1]), 1 if hunk[2] is None else int(hunk[2])
+                lines.setdefault(path, []).append((first, first + count - 1) if count else (max(first, 1), first + 1))
+    return lines
+
+
+def changed_lines(rng, sources):
+    """Each of `sources` to the lines changed since the range's base, uncommitted ones included, or to None for all of
+    it: a new file, or one whose name git quotes in a diff."""
+    diff = capture(["git", "-c", "core.quotePath=false", "diff", "-U0", "--inter-hunk-context=0", "--no-renames", "--no-ext-diff", "--no-color",
+                    diff_base(rng), "--", *sources]) if sources else ""
+    lines = hunk_lines(diff)
+    return {f: lines.get(f) for f in sources}
 
 
 def scoped_sources(args):
@@ -1552,18 +1589,50 @@ def jobs():
     return os.process_cpu_count() or 1
 
 
-def tidy_verdict(output, returncode):
+# Where a finding or one of its notes points: "<path>:<line>:<col>: error|warning|note: ".
+TIDY_LOCATION_RE = re.compile(r"^(.+?):(\d+):\d+: (?:error|warning|note): ", re.MULTILINE)
+COMPILER_ERROR = "clang-diagnostic-error"  # clang-tidy's label for an error that stops the unit compiling
+
+
+def repo_path(path):
+    """A path as clang-tidy spells it (relative to ROOT or absolute, with `./` and `..`) as git names the file."""
+    return Path(os.path.relpath(os.path.normpath(os.path.join(ROOT, path)), ROOT)).as_posix()
+
+
+def on_changed_lines(text, checks, lines):
+    """Whether lint reports a finding (`text`: its line, notes and code lines) when only `lines` changed (changed_lines'
+    map; None: everything did). It is reported when it or one of its notes points at a changed line, as clang-tidy's own
+    `--line-filter` decides: an analyzer finding in an unchanged header is this diff's when the call that leads there
+    is. A compiler error is always reported: the unit wasn't analysed, wherever the error is."""
+    if lines is None or checks.split(",")[0] == COMPILER_ERROR:
+        return True
+    for path, line in TIDY_LOCATION_RE.findall(text):
+        name = repo_path(path)
+        if name in lines and (lines[name] is None or any(first <= int(line) <= last for first, last in lines[name])):
+            return True
+    return False
+
+
+def tidy_findings(output):
+    """(text, path, checks) of each finding in a clang-tidy output, the text with its notes and code lines."""
+    return [(text, *TIDY_FINDING_RE.match(text).groups()) for text, is_finding in tidy_blocks(output) if is_finding]
+
+
+def tidy_verdict(output, returncode, lines=None):
     """Whether a clang-tidy run fails lint, and how many listed findings (IGNORED_FINDINGS) it
     ignored. clang-tidy keeps an analyzer finding located in a library when its path starts in our
-    code: usually our misuse, which fails; only the listed ones don't. A crash always fails."""
-    findings = TIDY_FINDING_RE.findall(output)
-    ignored = [f for f in findings if listed_finding(*f)]
-    failed = len(ignored) < len(findings) or returncode not in (0, 1) or (returncode == 1 and not findings)
+    code: usually our misuse, which fails; only the listed ones don't. With `lines`, only the findings
+    on_changed_lines reports count. A crash always fails."""
+    findings = tidy_findings(output)
+    ignored = [f for f in findings if listed_finding(f[1], f[2])]
+    counted = [f for f in findings if not listed_finding(f[1], f[2]) and on_changed_lines(f[0], f[2], lines)]
+    failed = bool(counted) or returncode not in (0, 1) or (returncode == 1 and not findings)
     return failed, len(ignored)
 
 
 def tidy_command(bdir, unit):
-    """clang-tidy on one unit, judging only: fixes come from the serial pass in tidy_fix."""
+    """clang-tidy on one unit, judging only: fixes come from the serial pass in tidy_fix. Every finding of the unit,
+    whatever lines changed: lint filters them afterwards (on_changed_lines), so a kept result serves every range."""
     return ["clang-tidy", "--quiet", "-p", bdir, unit]
 
 
@@ -1703,11 +1772,17 @@ def tidy_one(bdir, unit, cache=None):
     return result.stdout, result.returncode
 
 
-def tidy_fix(bdir, units):
+def line_filter(lines):
+    """clang-tidy's `--line-filter` value for changed_lines' map: it then reports, and fixes, those lines only."""
+    return json.dumps([{"name": f, "lines": [list(r) for r in ranges]} if ranges is not None else {"name": f}
+                       for f, ranges in sorted(lines.items())])
+
+
+def tidy_fix(bdir, units, lines=None):
     """clang-tidy --fix over `units` in one serial process, as lint ran it before the pool: exported fixes applied with
     clang-apply-replacements would also apply note fix-its that only silence a warning, and one process never writes a
-    shared header twice."""
-    fix = ["clang-tidy", "--quiet", "-p", bdir, "--fix", *units]
+    shared header twice. With `lines`, it fixes only what is on them: a diff's fix leaves the rest of a file alone."""
+    fix = ["clang-tidy", "--quiet", "-p", bdir, "--fix", *([f"--line-filter={line_filter(lines)}"] if lines else []), *units]
     print("+", " ".join(str(c) for c in fix), flush=True)
     subprocess.run(resolve(fix), check=False, cwd=ROOT)
 
@@ -1720,11 +1795,12 @@ def tidy_blocks(output):
     return [(output[a:b], a in starts) for a, b in itertools.pairwise(bounds) if a < b]
 
 
-def tidy_units(bdir, units, fix, cache=None):
+def tidy_units(bdir, units, fix, cache=None, lines=None):
     """(failed, ignored findings) of clang-tidy over `units`, one process per unit across all cores, each judged by
     tidy_verdict: run together, one unit's ignored finding would hide another's error. A finding prints once however
     many units report it; a listed one (IGNORED_FINDINGS) never prints, and counts once. `cache` goes to tidy_one. With
-    `fix`, the units that failed get one serial clang-tidy --fix afterwards.
+    `lines` (changed_lines' map), only the findings on_changed_lines reports print and fail; the others are counted in
+    one line. With `fix`, the units that failed get one serial clang-tidy --fix afterwards.
 
     Not one process over every unit (serial, minutes) and not `run-clang-tidy`: its exit code is 1 if any file fails,
     so a file erroring without a finding beside files with only ignored findings would pass."""
@@ -1732,20 +1808,24 @@ def tidy_units(bdir, units, fix, cache=None):
         mark_tidy_run(cache)
     with concurrent.futures.ThreadPoolExecutor(jobs()) as pool:
         results = list(pool.map(lambda unit: tidy_one(bdir, unit, cache), units))
-    printed = set()
+    printed, unchanged = set(), set()
     for output, _ in results:
         for text, is_finding in tidy_blocks(output):
             finding = TIDY_FINDING_RE.match(text) if is_finding else None
             if finding and listed_finding(finding.group(1), finding.group(2)):
                 continue
             key = finding_key(text, finding.group(1) if finding else "")
-            if not (is_finding and key in printed):
+            if finding and not on_changed_lines(text, finding.group(2), lines):
+                unchanged.add(key)
+            elif not (is_finding and key in printed):
                 printed.add(key)
                 print(text, end="", flush=True)
-    verdicts = [tidy_verdict(output, returncode) for output, returncode in results]
+    if unchanged:
+        print(f"lint: {len(unchanged)} finding(s) on unchanged lines not shown (`lint --all` reports them)", flush=True)
+    verdicts = [tidy_verdict(output, returncode, lines) for output, returncode in results]
     failing = [unit for unit, (failed, _) in zip(units, verdicts) if failed]
     if fix and failing:
-        tidy_fix(bdir, failing)
+        tidy_fix(bdir, failing, lines)
     ignored = {finding_key(m.group(0), m.group(1)) for output, _ in results for m in TIDY_FINDING_RE.finditer(output)
                if listed_finding(m.group(1), m.group(2))}
     return any(failed for failed, _ in verdicts), len(ignored)
@@ -2084,48 +2164,123 @@ def cmd_atlas(args):
           f"{MANIFEST} and {ATLAS_HEADER}; commit them with their inputs")
 
 
-DEPFILES_RE = re.compile(r'depfiles\s*=\s*"((?:[^"\\]|\\.)*)"', re.DOTALL)
+def database_units(bdir):
+    """Each unit (a .cpp, repo-relative) to its entries in the build folder's compile database."""
+    root, units = os.path.normpath(ROOT), {}
+    compdb = ROOT / bdir / "compile_commands.json"
+    for entry in json.loads(compdb.read_text(encoding="utf-8")) if compdb.exists() else []:
+        path = os.path.normpath(os.path.join(root, entry["directory"], entry["file"]))
+        units.setdefault(Path(os.path.relpath(path, root)).as_posix(), []).append(entry)
+    return units
 
 
-def unit_dependencies(bdir):
-    """Each unit (a .cpp, repo-relative) to the repo files its XMake record (`.deps/**/*.o.d`, a Lua table holding a
-    Make rule) names, itself included. Paths are spelt relative to ROOT or absolute; files outside ROOT are dropped.
-    XMake never deletes a record, so only units in the build's fresh compile database count: any other is unrecorded."""
-    root = os.path.normpath(ROOT)
-    compdb = Path(bdir) / "compile_commands.json"
-    compiled = {Path(os.path.relpath(os.path.normpath(os.path.join(root, e["directory"], e["file"])), root)).as_posix()
-                for e in (json.loads(compdb.read_text(encoding="utf-8")) if compdb.exists() else [])}
-    dependencies = {}
-    for record in Path(bdir).glob(".deps/**/*.o.d"):
-        m = DEPFILES_RE.search(record.read_text(encoding="utf-8", errors="replace"))
-        if not m:
-            continue
-        rule = re.sub(r"\\(.)", lambda e: {"n": "\n", "t": "\t"}.get(e[1], e[1]), m[1], flags=re.DOTALL)  # Lua's escapes
-        names = []
-        for token in (t.replace("\\ ", " ") for t in re.split(r"(?<!\\)\s+", rule) if t):  # Make's: `\ ` in a path
-            if token.endswith(":"):
-                continue  # the rule's target, the object
-            path = os.path.normpath(os.path.join(root, token))
-            if path.startswith(root + os.sep):
-                names.append(Path(os.path.relpath(path, root)).as_posix())
-        unit = next((n for n in names if n.endswith(".cpp")), None)
-        if unit in compiled:
-            dependencies[unit] = dependencies.get(unit, frozenset()) | frozenset(names)
-    return dependencies
+def dependency_rule(entry):
+    """The Make rule the compiler writes for one compile database entry (`-MM`: the unit and every header it includes
+    but the system's, so none of a package), or None when it fails. Asked of the compiler, not read from XMake's
+    records of the last build: it follows the tree as it is, and takes no build."""
+    result = subprocess.run([*preprocess_command(entry)[0], "-MM", entry["file"]], check=False, cwd=entry["directory"],
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8", errors="replace")
+    return result.stdout if result.returncode == 0 else None
 
 
-def lint_units(sources, dependencies):
-    """The .cpp files clang-tidy runs on: the changed ones, and those whose records name a changed file (a header's
-    findings surface through the units that include it). A unit without a record is always linted."""
-    changed = set(sources)
-    return [f for f in source_files() if f.endswith(".cpp")
-            and (f in changed or f not in dependencies or not dependencies[f].isdisjoint(changed))]
+def unit_reach(entries):
+    """The files of ours (repo-relative) a unit includes, itself among them, over all its compile database entries.
+    None when the compiler fails on one (a missing header, a stale database) or its rule doesn't name the unit under
+    ROOT (ROOT spelt otherwise: a symlink, a bind mount), as then none of our files would be recognised."""
+    root, reached = os.path.normpath(ROOT), set()
+    for entry in entries:
+        rule = dependency_rule(entry)
+        if rule is None:
+            return None
+        # Make's escapes: a backslash continues a line, and one precedes a space in a path.
+        prerequisites = rule.partition(":")[2].replace("\\\n", " ")
+        names = [t.replace("\\ ", " ") for t in re.split(r"(?<!\\)\s+", prerequisites) if t]
+        paths = {os.path.normpath(os.path.join(entry["directory"], n)) for n in names}
+        if os.path.normpath(os.path.join(root, entry["directory"], entry["file"])) not in paths:
+            return None
+        reached.update(Path(os.path.relpath(p, root)).as_posix() for p in paths if p.startswith(root + os.sep))
+    return frozenset(reached)
 
 
-def unreached_headers(sources, dependencies):
-    """Changed headers no unit's record names: no unit lints them."""
-    reached = set().union(*dependencies.values())
-    return sorted(f for f in sources if f.endswith(".hpp") and f not in reached)
+def lint_units(sources, database, every, reach=unit_reach):
+    """(units, unreached headers, units that don't preprocess) for the changed `sources`. The units clang-tidy runs on
+    are the changed .cpp files and, for each changed header none of them includes, one unit that does: the .cpp beside
+    it, else the unit including the fewest of our files (the cheapest to lint). With `every` (the merge gate), every
+    unit that includes it: a finding on a header's line can depend on the unit, as an analyzer path through an inline
+    function starts at one unit's call and a template is checked as one unit instantiates it. What a unit includes
+    comes from `reach` on its `database` entries. A unit without entries (the fuzz targets, which the lint preset
+    doesn't compile) or that doesn't preprocess may include anything: it is linted for every changed header under
+    `every`, else for a header nothing else is known to include. An unreached header is one no unit lints."""
+    every_unit = [f for f in source_files() if f.endswith(".cpp")]
+    changed_units = [f for f in sources if f.endswith(".cpp")]
+    headers = sorted(f for f in sources if f.endswith(".hpp"))
+    reached = {}
+
+    def learn(units):
+        new = [u for u in units if u in database and u not in reached]
+        with concurrent.futures.ThreadPoolExecutor(jobs()) as pool:
+            reached.update(zip(new, pool.map(lambda unit: reach(database[unit]), new), strict=True))
+
+    def including(header, units):
+        return [u for u in units if reached.get(u) and header in reached[u]]
+
+    learn(changed_units)
+    chosen, unreached = set(changed_units), []
+    pending = headers if every else [h for h in headers if not including(h, changed_units)]
+    if not every:
+        learn(h.removesuffix(".hpp") + ".cpp" for h in pending)
+        beside = {h: including(h, [h.removesuffix(".hpp") + ".cpp"]) for h in pending}
+        chosen.update(unit for units in beside.values() for unit in units)
+        pending = [h for h in pending if not beside[h]]
+    if pending:
+        learn(every_unit)
+        unknown = [u for u in every_unit if not reached.get(u)]
+        for header in pending:
+            units = including(header, every_unit)
+            chosen.update(units if every else units and [min(units, key=lambda u: (len(reached[u]), u))])
+            if every or not units:
+                chosen.update(unknown)
+                if not units and not unknown:
+                    unreached.append(header)
+    return [f for f in every_unit if f in chosen], unreached, sorted(u for u, files in reached.items() if files is None)
+
+
+LINT_INPUTS = ".lint-inputs"  # in the lint build folder: lint_inputs() as of its last configure
+
+
+def lint_inputs():
+    """Digest of all that the lint build folder's compile database and generated headers come from: every xmake.lua and
+    `xmake/`, the lock files (packages and toolchain: the include paths), this file (the configure options), the
+    generated headers' sources, which .cpp files exist (XMake globs them) and where the checkout is. A source's content
+    is no input: an edit changes no flag."""
+    listed = set(git_names("ls-files", "--cached", "--others", "--exclude-standard", "--", ":(glob)**/xmake.lua", "xmake",
+                           "pixi.lock", "xmake-requires.lock", "tools/project_n.py", "src/build_info.hpp.in",
+                           SHADER_MANIFEST, ":(glob)**/*.cpp"))
+    present = sorted(f for f in listed if (ROOT / f).is_file())
+    return digest([str(ROOT), *itertools.chain.from_iterable(
+        (f, b"" if f.endswith(".cpp") else (ROOT / f).read_bytes()) for f in present)])
+
+
+def lint_tree(refresh=False):
+    """(the lint preset's build folder, whether this call configured it). lint needs its compile database and the
+    headers XMake generates when it configures and exports one (build_info.hpp, the shader binaries' arrays), never
+    an object: clang-tidy and unit_reach read sources. So nothing is built, and while lint_inputs() is what the folder
+    was last configured from (LINT_INPUTS) no XMake runs at all; `refresh` configures regardless."""
+    bdir = build_dir(LINT_PRESET, "debug")
+    stamp, inputs = ROOT / bdir / LINT_INPUTS, lint_inputs()
+    try:
+        current = not refresh and (ROOT / bdir / "compile_commands.json").is_file() and stamp.read_text(encoding="utf-8") == inputs
+    except OSError:
+        current = False
+    if current:
+        mark_used(ROOT / bdir, time.time())
+        return bdir, False
+    stamp.unlink(missing_ok=True)  # a configure cut short leaves a folder that is refreshed again
+    configure(LINT_PRESET, "debug")
+    run([*COMPDB, bdir], env=xmake_env(bdir))
+    stamp.parent.mkdir(parents=True, exist_ok=True)
+    stamp.write_text(inputs, encoding="utf-8")
+    return bdir, True
 
 
 # The clone's own git config: the commit hooks, and Git LFS's filters run through Pixi, as any git
@@ -2295,10 +2450,33 @@ def cmd_fmt(args):
     run(["clang-format", *(["--dry-run", "-Werror"] if args.check else ["-i"]), *files])
 
 
+def lint_selection(sources, changed, args):
+    """(build folder, units, changed lines) of a lint over `sources`: every unit and every line when everything is in
+    scope (`changed` is None), else lint_units and changed_lines. A unit that doesn't preprocess against a kept build
+    folder gets the folder configured afresh; one that still doesn't may include a header only a build generates, so
+    the build runs, and stops with the compiler's message when the error is the code's."""
+    bdir, made = lint_tree()
+    if changed is None:
+        return bdir, [f for f in sources if f.endswith(".cpp")], None
+    units, unreached, broken = lint_units(sources, database_units(bdir), args.every_includer)
+    if broken and not made:
+        print(f"lint: {broken[0]} doesn't preprocess against {bdir}: configuring it again", flush=True)
+        bdir, _ = lint_tree(refresh=True)
+        units, unreached, broken = lint_units(sources, database_units(bdir), args.every_includer)
+    if broken:
+        print(f"lint: {broken[0]} doesn't preprocess: building, in case a header it includes is generated", flush=True)
+        run(["xmake", "build"], env=xmake_env(bdir))
+        units, unreached, broken = lint_units(sources, database_units(bdir), args.every_includer)
+    for header in unreached:
+        print(f"lint: {header} reaches no unit, not linted")
+    return bdir, units, changed_lines(args.range or scope_range(), sources)
+
+
 def cmd_lint(args):
     if needs_container(LINT_PRESET, args.container):
         rng = args.range or scope_range()  # resolved here: the container may see another upstream
         return reenter(LINT_PRESET, ["lint", *(["--fix"] if args.fix else []), *(["--all"] if args.all else []),
+                                     *(["--every-includer"] if args.every_includer else []),
                                      *(["--range", rng] if rng else [])])
     sources, changed = scoped_sources(args)
     # First: the steps below read files as strict UTF-8 and would fail on a bad one with a traceback.
@@ -2358,19 +2536,13 @@ def cmd_lint(args):
     if not any(f.endswith((".cpp", ".hpp")) for f in sources):
         print("lint: no changed C++ sources (--all covers every file)")
         return
-    bdir = configure(LINT_PRESET, "debug")
-    run(["xmake", "build"], env=xmake_env(bdir))
-    run([*COMPDB, bdir], env=xmake_env(bdir))
-    # The build just refreshed every unit's record of what it includes: lint the units a change reaches.
-    dependencies = unit_dependencies(bdir)
-    units = lint_units(sources, dependencies)
-    for header in unreached_headers(sources, dependencies):
-        print(f"lint: {header} reaches no unit, not linted")
+    bdir, units, lines = lint_selection(sources, changed, args)
     # Lint is a gate: any finding in our own files fails `check`.
     try:
         print(f"+ clang-tidy --quiet -p {bdir} on {len(units)} unit(s), {jobs()} at a time"
+              + ("" if lines is None else ", findings on the changed lines")
               + (", then --fix on the units that fail" if args.fix else ""), flush=True)
-        failed, ignored = tidy_units(bdir, units, args.fix, tidy_cache_dir(bdir))
+        failed, ignored = tidy_units(bdir, units, args.fix, tidy_cache_dir(bdir), lines)
         if failed:
             raise Fail("clang-tidy failed: findings in our code, a compiler error or a crash (above)")
         if ignored:
@@ -2472,7 +2644,7 @@ def check_steps(args, step):
     if rng and step("commit-check", cmd_commit_check, argparse.Namespace(range=rng, message_file=None)):
         raise Fail("commit-check failed")
     step("fmt", cmd_fmt, argparse.Namespace(check=True, staged=False, all=False, range=None))
-    step("lint", cmd_lint, argparse.Namespace(container=args.container, fix=False, all=False, range=None))
+    step("lint", cmd_lint, argparse.Namespace(container=args.container, fix=False, all=False, range=None, every_includer=True))
     skipped = [p for p in PRESETS if not buildable_here(p) or (args.container and not PRESETS[p]["image"])]
     for preset in [p for p in PRESETS if p not in skipped]:
         step(f"test {preset} release", cmd_test, argparse.Namespace(
@@ -3638,9 +3810,11 @@ def make_parser():
     p.add_argument("--check", action="store_true", help="fail instead of rewriting files")
     p.add_argument("--staged", action="store_true", help="check what is staged, as committed (the pre-commit hook)")
     add_scope(p)
-    p = add("lint", cmd_lint, "run the pinned clang-tidy over changed sources (--all: every source); any finding fails",
+    p = add("lint", cmd_lint, "run the pinned clang-tidy over changed sources and report the changed lines (--all: every source and line); any finding fails",
             container=True)
     p.add_argument("--fix", action="store_true", help="apply clang-tidy's fixes, then reformat")
+    p.add_argument("--every-includer", action="store_true",
+                   help="lint a changed header through every unit that includes it, not one (the merge gate: check and CI)")
     add_scope(p)
     add("image", cmd_image, "build or pull container images if missing, and install MSVC for windows-msvc", preset="optional")
     add("shell", cmd_shell, "open a shell in a preset's container (to debug container failures)", preset="required")

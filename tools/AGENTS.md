@@ -34,7 +34,9 @@
 ## Gotchas
 - MSVC `C1382` ("the PCH file has been rebuilt since ...obj") after a package's include paths change: XMake rebuilt the PCH but not the objects using it. `pixi run project_n clean --preset windows-msvc` and build again.
 - Leave the tree alone while `check` runs: it lints and builds what is on disk at each step, so a file written meanwhile fails clang-tidy falsely and hides the real failures after it → `cmd_check`.
-- `lint` runs one clang-tidy per unit (`tidy_units`), cached by `tidy_key` (cold rule: main and tags read none); its units are the changed `.cpp` files and those whose XMake records name a changed file (`lint_units`).
+- `lint` runs one clang-tidy per unit (`tidy_units`), cached by `tidy_key` (cold rule: main and tags read none), and builds nothing: it configures and exports the compile database only when `lint_inputs` changed (`lint_tree`).
+- A diff's `lint` fails on findings on changed lines only (`changed_lines`, `on_changed_lines`), through the changed `.cpp` files and one unit per changed header; `--every-includer` (`check`, CI) takes every unit that includes it → `lint_units`.
+- A finding `lint --all` reports and a diff's `lint` doesn't is on a line the diff left alone (it prints their count): a change elsewhere caused it. Fix it there; nothing but `--all` gates such lines.
 - `reference` runs each case in its own process with its share of the cores and a timeout (`run_references`, `reference_share`, `REFERENCE_CASE_TIMEOUT`); a run with no failed case fails on a committed picture no case drew (`orphan_pictures`).
 - XMake takes an ancestor project over the current directory, and `utils.bin2c` still warns in a worktree's shader step ("we are building the project(<main checkout>)…"): benign → `resolve`.
 - `xmake f -v` is on purpose (it serialises package installs) → `configure`. `doctor` exits 3 for "problems found" → `DOCTOR_PROBLEMS`.
