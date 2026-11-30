@@ -132,7 +132,8 @@ public:
     }
 
     /// Whether the replay being played came from a build that names its code only loosely (local changes, or no
-    /// commit known), so it may diverge though the stamps match.
+    /// commit known), so it may diverge though the stamps match. Playback already logs the same as a warning; this
+    /// is for callers that check, the tests.
     [[nodiscard]] bool Unverified() const {
         return m_unverified;
     }
