@@ -78,8 +78,7 @@ private:
     std::vector<RibbonVertex> m_laid;             // the last layout, kept for its capacity
     std::optional<u64> m_held = std::nullopt;     // the version the buffers hold, once submitted
     std::optional<u64> m_recorded = std::nullopt; // the version copied in the command buffer not yet submitted
-    bool m_indicesHeld = false;
-    bool m_indicesRecorded = false;
+    QuadIndexBuffer m_indices{};
     u32 m_quads = 0;       // in the layout the buffers hold or are being given, both bands
     f32 m_rimStart = 1.0F; // RimStart() of that layout's shape
     bool m_ready = false;  // whether this frame's Update() left lines to draw

@@ -12,6 +12,7 @@
 #include "core/seals.hpp"
 #include "core/types.hpp"
 #include "gfx/camera.hpp"
+#include "gfx/internal/features/meshes.hpp"
 #include "gfx/internal/gpu.hpp"
 #include "gfx/internal/resources/sprite_array.hpp"
 #include "gfx/mesh_vertex.hpp"
@@ -58,9 +59,9 @@ public:
 
     /// Copies `drawing`'s quads (whole quads, QUAD_VERTICES each: the ground's washes and lines, then the others'), layers
     /// and light records (the ground's, then the others') into their buffers in `copy`, cycling them, and the pack too when it
-    /// is new since the last upload that was submitted (Submitted()), and the quad indices the first time. Returns how many
-    /// quads didn't fit (past MAX_SEAL_QUADS, the later lists' first) and aren't drawn. Fails when a buffer can't be made or a
-    /// transfer buffer mapped; then no seal is drawn until an upload succeeds.
+    /// is new since the last upload that was submitted (Submitted()), and the quad indices until a submitted frame holds them.
+    /// Returns how many quads didn't fit (past MAX_SEAL_QUADS, the later lists' first) and aren't drawn. Fails when a buffer
+    /// can't be made or a transfer buffer mapped; then no seal is drawn until an upload succeeds.
     [[nodiscard]] std::expected<std::size_t, core::Error> Upload(SDL_GPUCopyPass* copy, const SealDrawing& drawing);
 
     /// The command buffer holding the last Upload() was submitted (`submitted`), or failed to be, or was cancelled: a pack
@@ -132,7 +133,7 @@ private:
     Gpu<SDL_GPUGraphicsPipeline> m_lightInk = nullptr;
     Gpu<SDL_GPUGraphicsPipeline> m_light = nullptr;
     Gpu<SDL_GPUBuffer> m_vertices = nullptr;
-    Gpu<SDL_GPUBuffer> m_indices = nullptr;
+    QuadIndexBuffer m_indices{};
     Gpu<SDL_GPUBuffer> m_layers = nullptr;
     Gpu<SDL_GPUBuffer> m_parts = nullptr;
     Gpu<SDL_GPUBuffer> m_sprites = nullptr;
@@ -144,7 +145,6 @@ private:
     Gpu<SDL_GPUTransferBuffer> m_lightTransfer = nullptr;
     u32 m_partBytes = 0;   // what m_parts and its transfer buffer hold
     u32 m_spriteBytes = 0; // likewise m_sprites
-    bool m_indicesUploaded = false;
     // The pack's versions: the latest (SetPack()), the one on the GPU, and one copied but not yet submitted.
     u64 m_packVersion = 1;
     u64 m_packHeld = 0;

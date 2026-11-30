@@ -185,6 +185,10 @@ public:
         const HudDraw& hud = {}
     );
 
+    /// The next Capture() records its uploads, then cancels its command buffer and says so instead of drawing, as a capture
+    /// whose drawing fails does. For tests: a frame cancelled after its uploads were recorded.
+    void CancelNextCapture();
+
 private:
     struct Impl;
     explicit Renderer(std::unique_ptr<Impl> impl);

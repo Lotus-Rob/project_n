@@ -11,7 +11,6 @@ namespace gfx::internal {
 namespace {
 
 constexpr u32 SEAL_VERTEX_BUFFER_BYTES = MAX_SEAL_QUADS * QUAD_VERTICES * static_cast<u32>(SEAL_VERTEX_BYTES);
-constexpr u32 SEAL_INDEX_BYTES = MAX_SEAL_QUADS * QUAD_INDICES * static_cast<u32>(sizeof(u32));
 constexpr u32 SEAL_LAYER_BUFFER_BYTES = MAX_SEAL_LAYERS_DRAWN * static_cast<u32>(SEAL_GPU_LAYER_BYTES);
 constexpr u32 SEAL_LIGHT_BUFFER_BYTES = MAX_SEAL_LIGHTS_DRAWN * static_cast<u32>(SEAL_GPU_PARTICLES_BYTES);
 constexpr u32 SEAL_LIGHT_VERTICES = 4; // a particle's quad: a triangle strip
@@ -187,7 +186,11 @@ std::expected<SealRenderer, core::Error> SealRenderer::Create(SDL_GPUDevice* dev
         return std::unexpected{ core::Error{ std::format("a seal pipeline was rejected: {}", SDL_GetError()) } };
     }
     renderer.m_vertices = CreateMeshBuffer(device, SDL_GPU_BUFFERUSAGE_VERTEX, SEAL_VERTEX_BUFFER_BYTES, "seal vertices");
-    renderer.m_indices = CreateMeshBuffer(device, SDL_GPU_BUFFERUSAGE_INDEX, SEAL_INDEX_BYTES, "seal quad indices");
+    std::expected<QuadIndexBuffer, core::Error> indices = QuadIndexBuffer::Create(device, MAX_SEAL_QUADS, "seal");
+    if (!indices) {
+        return std::unexpected{ std::move(indices.error()) };
+    }
+    renderer.m_indices = std::move(*indices);
     renderer.m_layers =
         CreateMeshBuffer(device, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, SEAL_LAYER_BUFFER_BYTES, "seal layers");
     renderer.m_vertexTransfer = CreateUploadBuffer(device, SEAL_VERTEX_BUFFER_BYTES);
@@ -209,9 +212,9 @@ std::expected<SealRenderer, core::Error> SealRenderer::Create(SDL_GPUDevice* dev
                               std::size_t{ SEAL_SMALLEST_PACK } * SEAL_GPU_SPRITE_BYTES,
                               "seal sprites"
                           );
-    if (renderer.m_vertices == nullptr || renderer.m_indices == nullptr || renderer.m_layers == nullptr ||
-        renderer.m_vertexTransfer == nullptr || renderer.m_layerTransfer == nullptr || renderer.m_lights == nullptr ||
-        renderer.m_lightTransfer == nullptr || !packRoom) {
+    if (renderer.m_vertices == nullptr || renderer.m_layers == nullptr || renderer.m_vertexTransfer == nullptr ||
+        renderer.m_layerTransfer == nullptr || renderer.m_lights == nullptr || renderer.m_lightTransfer == nullptr ||
+        !packRoom) {
         return std::unexpected{ core::Error{ std::format("the seal buffers weren't created: {}", SDL_GetError()) } };
     }
     return renderer;
@@ -268,11 +271,8 @@ std::expected<std::size_t, core::Error> SealRenderer::Upload(SDL_GPUCopyPass* co
     PN_PROFILE_ZONE();
     m_groundWash = m_groundLines = m_aboveWash = m_aboveLines = {};
     m_groundLight = m_aboveLight = {};
-    if (!m_indicesUploaded) {
-        if (!UploadQuadIndices(m_device, copy, m_indices.get(), MAX_SEAL_QUADS)) {
-            return std::unexpected{ core::Error{ std::format("the seal quad indices weren't uploaded: {}", SDL_GetError()) } };
-        }
-        m_indicesUploaded = true;
+    if (std::expected<void, core::Error> filled = m_indices.Upload(copy); !filled) {
+        return std::unexpected{ std::move(filled.error()) };
     }
     if (m_packHeld != m_packVersion) {
         if (std::expected<void, core::Error> packed = UploadPack(copy); !packed) {
@@ -339,6 +339,7 @@ void SealRenderer::Submitted(bool submitted) {
         m_packHeld = *m_packRecorded;
     }
     m_packRecorded.reset();
+    m_indices.Submitted(submitted);
 }
 
 void SealRenderer::DrawGround(
@@ -374,7 +375,7 @@ void SealRenderer::DrawRuns(
         return;
     }
     const SDL_GPUBufferBinding vertices{ .buffer = m_vertices.get(), .offset = 0 };
-    const SDL_GPUBufferBinding indices{ .buffer = m_indices.get(), .offset = 0 };
+    const SDL_GPUBufferBinding indices = m_indices.Binding();
     const SDL_GPUTextureSamplerBinding field{ .texture = sprites.field.get(), .sampler = sprites.fieldSampler.get() };
     const std::array<SDL_GPUBuffer*, 3> storage{ m_layers.get(), m_parts.get(), m_sprites.get() };
     SealUniforms uniforms{ .worldToClip = WorldToClipOf(target), .pixelsPerClip = PixelsPerClipOf(target) };

@@ -11,6 +11,7 @@
 #include "gfx/camera.hpp"
 #include "gfx/internal/gpu.hpp"
 #include "gfx/mesh_vertex.hpp"
+#include "gfx/uploads.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -18,6 +19,8 @@
 #include <cstddef>
 #include <expected>
 #include <span>
+#include <string>
+#include <string_view>
 
 namespace gfx::internal {
 
@@ -61,9 +64,37 @@ inline constexpr u32 QUAD_INDICES = 6;
     bool cycle
 );
 
-/// Records filling `indices` with QUAD_INDICES indices for each of `quads` quads, QUAD_VERTICES vertices apart, in
-/// `copy`; false when its transfer buffer can't be made or mapped.
-[[nodiscard]] bool UploadQuadIndices(SDL_GPUDevice* device, SDL_GPUCopyPass* copy, SDL_GPUBuffer* indices, u32 quads);
+/// An index buffer of QUAD_INDICES indices for each of its quads, QUAD_VERTICES vertices apart, filled once: the fill
+/// counts only once its command buffer is submitted, so a cancelled or failed first frame fills it again.
+class QuadIndexBuffer {
+public:
+    /// A buffer for `quads` quads, named "`name` quad indices" for graphics debuggers, or why it couldn't be made.
+    [[nodiscard]] static std::expected<QuadIndexBuffer, core::Error> Create(
+        SDL_GPUDevice* device,
+        u32 quads,
+        std::string_view name
+    );
+
+    /// Records filling it in `copy`, unless a submitted frame already did.
+    [[nodiscard]] std::expected<void, core::Error> Upload(SDL_GPUCopyPass* copy);
+
+    /// The command buffer of the last Upload() was `submitted`, or failed to be.
+    void Submitted(bool submitted) {
+        m_filled.Submitted(submitted);
+    }
+
+    /// Its binding for SDL_BindGPUIndexBuffer.
+    [[nodiscard]] SDL_GPUBufferBinding Binding() const {
+        return { .buffer = m_buffer.get(), .offset = 0 };
+    }
+
+private:
+    SDL_GPUDevice* m_device = nullptr;
+    std::string m_name;
+    Gpu<SDL_GPUBuffer> m_buffer = nullptr;
+    u32 m_quads = 0;
+    HeldUpload<u32> m_filled{}; // keyed on the quad count the buffer was filled for
+};
 
 /// A run of consecutive uploaded quads on one page: one draw.
 struct MeshRun {
@@ -82,9 +113,14 @@ public:
     [[nodiscard]] static std::expected<MeshRenderer, core::Error> Create(SDL_GPUDevice* device, SDL_GPUTextureFormat format);
 
     /// Copies `vertices` (whole quads, QUAD_VERTICES each) into the vertex buffer in `copy`, cycling it, and the quad
-    /// indices too the first time. Returns how many quads didn't fit (past MAX_MESH_QUADS) and aren't drawn.
-    /// Fails when a transfer buffer can't be mapped; then nothing is drawn until an upload succeeds.
+    /// indices too until a submitted frame holds them. Returns how many quads didn't fit (past MAX_MESH_QUADS) and aren't
+    /// drawn. Fails when a transfer buffer can't be mapped; then nothing is drawn until an upload succeeds.
     [[nodiscard]] std::expected<std::size_t, core::Error> Upload(SDL_GPUCopyPass* copy, std::span<const MeshVertex> vertices);
+
+    /// The command buffer holding the last Upload() was `submitted`, or failed to be, or was cancelled.
+    void Submitted(bool submitted) {
+        m_indices.Submitted(submitted);
+    }
 
     /// Draws `runs` of the uploaded quads in `pass`, placed by `pixelsToClip`, their fields drawn as `style` says. Quads
     /// past what fitted aren't drawn.
@@ -101,9 +137,8 @@ private:
     Gpu<SDL_GPUGraphicsPipeline> m_pipeline = nullptr;
     Gpu<SDL_GPUSampler> m_sampler = nullptr;
     Gpu<SDL_GPUBuffer> m_vertices = nullptr;
-    Gpu<SDL_GPUBuffer> m_indices = nullptr;
+    QuadIndexBuffer m_indices{};
     Gpu<SDL_GPUTransferBuffer> m_transfer = nullptr;
-    bool m_indicesUploaded = false;
     u32 m_quads = 0;
 };
 

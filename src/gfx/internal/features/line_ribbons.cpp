@@ -58,17 +58,18 @@ std::expected<LineRibbonRenderer, core::Error> LineRibbonRenderer::Create(
         return std::unexpected{ std::move(buffers.error()) };
     }
     renderer.m_buffers = std::move(*buffers);
+    std::expected<QuadIndexBuffer, core::Error> indices = QuadIndexBuffer::Create(device, maxQuads, name);
+    if (!indices) {
+        return std::unexpected{ std::move(indices.error()) };
+    }
+    renderer.m_indices = std::move(*indices);
     return renderer;
 }
 
 std::expected<void, core::Error> LineRibbonRenderer::Upload(SDL_GPUCopyPass* copy, u64 version, f32 rimStart) {
     PN_PROFILE_ZONE();
-    if (!m_indicesHeld) {
-        if (!UploadQuadIndices(m_device, copy, m_buffers.indices.get(), m_maxQuads)) {
-            return std::unexpected{ core::Error{
-                std::format("the {} quad indices weren't uploaded: {}", m_name, SDL_GetError()) } };
-        }
-        m_indicesRecorded = true;
+    if (std::expected<void, core::Error> filled = m_indices.Upload(copy); !filled) {
+        return std::unexpected{ std::move(filled.error()) };
     }
     m_quads = static_cast<u32>(m_laid.size() / QUAD_VERTICES);
     PN_ASSERT(m_quads <= m_maxQuads, "the layout keeps within the buffer it was made for");
@@ -89,11 +90,8 @@ void LineRibbonRenderer::Submitted(bool submitted) {
     if (submitted && m_recorded) {
         m_held = m_recorded;
     }
-    if (submitted && m_indicesRecorded) {
-        m_indicesHeld = true;
-    }
+    m_indices.Submitted(submitted);
     m_recorded.reset();
-    m_indicesRecorded = false;
 }
 
 void LineRibbonRenderer::Draw(
@@ -112,7 +110,7 @@ void LineRibbonRenderer::Draw(
     SDL_BindGPUGraphicsPipeline(pass, m_pipeline.get());
     const SDL_GPUBufferBinding vertices{ .buffer = m_buffers.vertices.get(), .offset = 0 };
     SDL_BindGPUVertexBuffers(pass, 0, &vertices, 1);
-    const SDL_GPUBufferBinding indices{ .buffer = m_buffers.indices.get(), .offset = 0 };
+    const SDL_GPUBufferBinding indices = m_indices.Binding();
     SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_32BIT);
     const std::array<f32, 4> place{ { worldToClip.scaleX, worldToClip.scaleY, worldToClip.offsetX, worldToClip.offsetY } };
     SDL_PushGPUVertexUniformData(commands, 0, place.data(), sizeof(place));

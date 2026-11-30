@@ -376,6 +376,7 @@ struct Renderer::Impl {
     TextFrame textFrame{};
     /// Per-frame state: the frame in flight, what its uploads hold, and the failures being counted.
     std::optional<internal::Frame> frame = std::nullopt; // acquired by Acquire(), submitted by Draw()
+    bool cancelNextCapture = false;                      // CancelNextCapture(): the next capture is cancelled after its uploads
     HeldUpload<u64> uploaded{};                          // the publish whose instances the storage buffer holds
     /// The glow table's versions: the latest (effects and palette), the one on the GPU, and one recorded but not yet submitted.
     u64 glowVersion = 0;
@@ -1133,6 +1134,8 @@ void Renderer::Impl::Submitted(bool submitted) {
     PN_PROFILE_ZONE();
     uploaded.Submitted(submitted);
     seals.Submitted(submitted);
+    meshes.Submitted(submitted);
+    ribbons.Submitted(submitted);
     fog.Submitted(submitted);
     ground.Submitted(submitted);
     rivers.Submitted(submitted);
@@ -1693,6 +1696,10 @@ void Renderer::SetReduceFlashing(bool reduce) {
     m_impl->reduceFlashing = reduce;
 }
 
+void Renderer::CancelNextCapture() {
+    m_impl->cancelNextCapture = true;
+}
+
 std::expected<Image, core::Error> Renderer::Capture(
     const core::Snapshot& snapshot,
     const View& view,
@@ -1750,9 +1757,11 @@ std::expected<Image, core::Error> Renderer::Capture(
             m_impl->Submitted(false);
         },
         [&]() -> std::expected<Image, core::Error> {
-            if (std::expected<void, core::Error> drawn =
-                    m_impl->DrawPasses(commands, texture.get(), width, height, snapshot, view);
-                !drawn) {
+            std::expected<void, core::Error> drawn =
+                std::exchange(m_impl->cancelNextCapture, false)
+                    ? std::unexpected{ core::Error{ "the capture was cancelled" } }
+                    : m_impl->DrawPasses(commands, texture.get(), width, height, snapshot, view);
+            if (!drawn) {
                 SDL_CancelGPUCommandBuffer(commands);
                 m_impl->Submitted(false);
                 return std::unexpected{ std::move(drawn.error()) };

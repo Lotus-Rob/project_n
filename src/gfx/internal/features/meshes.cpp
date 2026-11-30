@@ -9,7 +9,6 @@ namespace gfx::internal {
 namespace {
 
 constexpr u32 VERTEX_BYTES = MAX_MESH_QUADS * QUAD_VERTICES * static_cast<u32>(MESH_VERTEX_BYTES);
-constexpr u32 INDEX_BYTES = MAX_MESH_QUADS * QUAD_INDICES * static_cast<u32>(sizeof(u32));
 
 constexpr u32 CHANNEL_MASK = 0xFFU;
 constexpr u32 CHANNEL_BITS = 8;
@@ -62,6 +61,23 @@ Gpu<SDL_GPUGraphicsPipeline> CreateMeshPipeline(SDL_GPUDevice* device, SDL_GPUTe
     return pipeline;
 }
 
+// Records filling `indices` with the indices of `quads` quads in `copy`; false when its transfer buffer can't be made or
+// mapped.
+bool UploadQuadIndices(SDL_GPUDevice* device, SDL_GPUCopyPass* copy, SDL_GPUBuffer* indices, u32 quads) {
+    constexpr std::array<u32, QUAD_INDICES> QUAD_CORNERS{ { 0, 1, 2, 2, 1, 3 } }; // two triangles, both clockwise on screen
+    std::vector<u32> values(static_cast<std::size_t>(quads) * QUAD_INDICES);
+    for (std::size_t index = 0; index < values.size(); ++index) {
+        values[index] = static_cast<u32>(((index / QUAD_INDICES) * QUAD_VERTICES) + QUAD_CORNERS.at(index % QUAD_INDICES));
+    }
+    SDL_GPUTransferBufferCreateInfo info{};
+    info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    info.size = static_cast<u32>(values.size() * sizeof(u32));
+    // Released once recorded: SDL keeps it until the copy has run.
+    const Gpu<SDL_GPUTransferBuffer> transfer{ SDL_CreateGPUTransferBuffer(device, &info), { device } };
+    return transfer != nullptr &&
+           CopyToBuffer(device, copy, transfer.get(), indices, std::as_bytes(std::span{ values }), false);
+}
+
 } // namespace
 
 Gpu<SDL_GPUBuffer> CreateMeshBuffer(SDL_GPUDevice* device, SDL_GPUBufferUsageFlags usage, u32 bytes, const char* name) {
@@ -98,19 +114,33 @@ bool CopyToBuffer(
     return true;
 }
 
-bool UploadQuadIndices(SDL_GPUDevice* device, SDL_GPUCopyPass* copy, SDL_GPUBuffer* indices, u32 quads) {
-    constexpr std::array<u32, QUAD_INDICES> QUAD_CORNERS{ { 0, 1, 2, 2, 1, 3 } }; // two triangles, both clockwise on screen
-    std::vector<u32> values(static_cast<std::size_t>(quads) * QUAD_INDICES);
-    for (std::size_t index = 0; index < values.size(); ++index) {
-        values[index] = static_cast<u32>(((index / QUAD_INDICES) * QUAD_VERTICES) + QUAD_CORNERS.at(index % QUAD_INDICES));
+std::expected<QuadIndexBuffer, core::Error> QuadIndexBuffer::Create(SDL_GPUDevice* device, u32 quads, std::string_view name) {
+    QuadIndexBuffer indices;
+    indices.m_device = device;
+    indices.m_name = name;
+    indices.m_quads = quads;
+    indices.m_buffer = CreateMeshBuffer(
+        device,
+        SDL_GPU_BUFFERUSAGE_INDEX,
+        quads * QUAD_INDICES * static_cast<u32>(sizeof(u32)),
+        std::format("{} quad indices", name).c_str()
+    );
+    if (indices.m_buffer == nullptr) {
+        return std::unexpected{ core::Error{ std::format("the {} quad indices weren't created: {}", name, SDL_GetError()) } };
     }
-    SDL_GPUTransferBufferCreateInfo info{};
-    info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-    info.size = static_cast<u32>(values.size() * sizeof(u32));
-    // Released once recorded: SDL keeps it until the copy has run.
-    const Gpu<SDL_GPUTransferBuffer> transfer{ SDL_CreateGPUTransferBuffer(device, &info), { device } };
-    return transfer != nullptr &&
-           CopyToBuffer(device, copy, transfer.get(), indices, std::as_bytes(std::span{ values }), false);
+    return indices;
+}
+
+std::expected<void, core::Error> QuadIndexBuffer::Upload(SDL_GPUCopyPass* copy) {
+    if (m_filled.Holds(m_quads)) {
+        return {};
+    }
+    if (!UploadQuadIndices(m_device, copy, m_buffer.get(), m_quads)) {
+        return std::unexpected{ core::Error{
+            std::format("the {} quad indices weren't uploaded: {}", m_name, SDL_GetError()) } };
+    }
+    m_filled.Recorded(m_quads);
+    return {};
 }
 
 std::array<f32, 4> InkOf(u32 packed) {
@@ -138,13 +168,16 @@ std::expected<MeshRenderer, core::Error> MeshRenderer::Create(SDL_GPUDevice* dev
     sampler.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
     renderer.m_sampler = Gpu<SDL_GPUSampler>{ SDL_CreateGPUSampler(device, &sampler), { device } };
     renderer.m_vertices = CreateMeshBuffer(device, SDL_GPU_BUFFERUSAGE_VERTEX, VERTEX_BYTES, "mesh vertices");
-    renderer.m_indices = CreateMeshBuffer(device, SDL_GPU_BUFFERUSAGE_INDEX, INDEX_BYTES, "mesh quad indices");
+    std::expected<QuadIndexBuffer, core::Error> indices = QuadIndexBuffer::Create(device, MAX_MESH_QUADS, "mesh");
+    if (!indices) {
+        return std::unexpected{ std::move(indices.error()) };
+    }
+    renderer.m_indices = std::move(*indices);
     SDL_GPUTransferBufferCreateInfo transferInfo{};
     transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
     transferInfo.size = VERTEX_BYTES;
     renderer.m_transfer = Gpu<SDL_GPUTransferBuffer>{ SDL_CreateGPUTransferBuffer(device, &transferInfo), { device } };
-    if (renderer.m_sampler == nullptr || renderer.m_vertices == nullptr || renderer.m_indices == nullptr ||
-        renderer.m_transfer == nullptr) {
+    if (renderer.m_sampler == nullptr || renderer.m_vertices == nullptr || renderer.m_transfer == nullptr) {
         return std::unexpected{ core::Error{ std::format("the mesh buffers weren't created: {}", SDL_GetError()) } };
     }
     return renderer;
@@ -152,11 +185,8 @@ std::expected<MeshRenderer, core::Error> MeshRenderer::Create(SDL_GPUDevice* dev
 
 std::expected<std::size_t, core::Error> MeshRenderer::Upload(SDL_GPUCopyPass* copy, std::span<const MeshVertex> vertices) {
     PN_PROFILE_ZONE();
-    if (!m_indicesUploaded) {
-        if (!UploadQuadIndices(m_device, copy, m_indices.get(), MAX_MESH_QUADS)) {
-            return std::unexpected{ core::Error{ std::format("the mesh quad indices weren't uploaded: {}", SDL_GetError()) } };
-        }
-        m_indicesUploaded = true;
+    if (std::expected<void, core::Error> filled = m_indices.Upload(copy); !filled) {
+        return std::unexpected{ std::move(filled.error()) };
     }
     const std::size_t dropped = MeshQuadsDropped(vertices.size());
     m_quads = static_cast<u32>((vertices.size() / QUAD_VERTICES) - dropped);
@@ -186,7 +216,7 @@ void MeshRenderer::Draw(
     SDL_BindGPUGraphicsPipeline(pass, m_pipeline.get());
     const SDL_GPUBufferBinding vertices{ .buffer = m_vertices.get(), .offset = 0 };
     SDL_BindGPUVertexBuffers(pass, 0, &vertices, 1);
-    const SDL_GPUBufferBinding indices{ .buffer = m_indices.get(), .offset = 0 };
+    const SDL_GPUBufferBinding indices = m_indices.Binding();
     SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_32BIT);
     const std::array<f32, 4> uniforms{ pixelsToClip.scaleX, pixelsToClip.scaleY, pixelsToClip.offsetX, pixelsToClip.offsetY };
     SDL_PushGPUVertexUniformData(commands, 0, uniforms.data(), sizeof(uniforms));

@@ -21,6 +21,28 @@ TEST_CASE("an upload counts once its commands are submitted") {
     CHECK(uploaded.Holds(SNAPSHOT));
 }
 
+TEST_CASE("quad indices recorded in a cancelled frame are recorded again") {
+    gfx::HeldUpload<u32> indices;
+    indices.Recorded(64);
+    indices.Submitted(false);
+    CHECK_FALSE(indices.Holds(64));
+}
+
+TEST_CASE("quad indices held by a submitted frame stay held through a later failed one") {
+    gfx::HeldUpload<u32> indices;
+    indices.Recorded(64);
+    indices.Submitted(true);
+    indices.Submitted(false);
+    CHECK(indices.Holds(64));
+}
+
+TEST_CASE("a buffer held for fewer quads isn't held for more") {
+    gfx::HeldUpload<u32> indices;
+    indices.Recorded(64);
+    indices.Submitted(true);
+    CHECK_FALSE(indices.Holds(128));
+}
+
 TEST_CASE("a capture whose upload failed is cancelled and fails with the upload's error") {
     bool cancelled = false;
     bool drawn = false;
