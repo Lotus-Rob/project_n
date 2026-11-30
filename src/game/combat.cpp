@@ -751,6 +751,15 @@ bool Combat::AimsAtCreatures(const core::State& state) const {
 
 namespace {
 
+/// The bytes one default `T` takes on disk: the least a saved `T` takes, whatever its values.
+template<typename T>
+std::size_t DiskBytes() {
+    std::vector<std::byte> bytes;
+    const core::Writer writer{ bytes };
+    writer(T{});
+    return bytes.size();
+}
+
 /// The respawns Combat::Save() wrote, failing `archive` on a count past what is left or ticks out of order.
 std::vector<u64> ReadRespawns(core::Reader& archive) {
     u64 count = 0;
@@ -776,8 +785,7 @@ std::vector<u64> ReadRespawns(core::Reader& archive) {
 std::vector<core::Flash> ReadFlashes(core::Reader& archive) {
     u64 count = 0;
     archive(count);
-    // Each flash takes more than a u64, so a count past this is malformed.
-    if (count > archive.Remaining() / sizeof(u64)) {
+    if (count > archive.Remaining() / DiskBytes<core::Flash>()) {
         archive.Fail();
     }
     std::vector<core::Flash> flashes;
@@ -797,8 +805,7 @@ std::vector<core::Flash> ReadFlashes(core::Reader& archive) {
 std::vector<core::Seal> ReadSeals(core::Reader& archive) {
     u64 count = 0;
     archive(count);
-    // Each seal takes more than a u64, so a count past this is malformed.
-    if (count > archive.Remaining() / sizeof(u64)) {
+    if (count > archive.Remaining() / DiskBytes<core::Seal>()) {
         archive.Fail();
     }
     std::vector<core::Seal> seals;
