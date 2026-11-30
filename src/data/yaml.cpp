@@ -299,13 +299,6 @@ void NoteUnknownKeys(
         if (std::ranges::contains(known, std::string_view{ key })) {
             continue;
         }
-        if (warnings->size() >= MOST_WARNINGS) {
-            // The summary is the one line past the cap; later keys add nothing.
-            if (warnings->size() == MOST_WARNINGS) {
-                warnings->push_back(std::format("{}: more unknown keys; only the first {} are listed", what, MOST_WARNINGS));
-            }
-            return;
-        }
         // An alias repeats a map under other owners, so the place is the line and the key, not the whole text.
         const std::string prefix = std::format("{} line {}: ", what, entry.first.Mark().line + 1);
         const std::string ignored = std::format(" {} {}; it is ignored", kind, key);
@@ -314,6 +307,13 @@ void NoteUnknownKeys(
         });
         if (seen) {
             continue;
+        }
+        if (warnings->size() >= MOST_WARNINGS) {
+            // The summary is the one line past the cap; later new keys add nothing.
+            if (warnings->size() == MOST_WARNINGS) {
+                warnings->push_back(std::format("{}: more unknown keys; only the first {} are listed", what, MOST_WARNINGS));
+            }
+            return;
         }
         const std::string where =
             owner.empty() ? std::format("there is no {} {}", kind, key) : std::format("{} has no {} {}", owner, kind, key);

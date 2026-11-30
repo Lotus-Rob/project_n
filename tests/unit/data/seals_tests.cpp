@@ -525,6 +525,21 @@ TEST_CASE("warnings stop at the most with one line saying so") {
     CHECK(warnings[100] == "seals: more unknown keys; only the first 100 are listed");
 }
 
+TEST_CASE("a key repeated by an alias at exactly the most adds no summary") {
+    constexpr u32 OTHERS = 99;
+    std::string text =
+        "seals:\n  a: &shared { colours: [element], glitter: 2, layers: [{ inner: 0, outer: 1 }] }\n  b: *shared\n";
+    for (u32 key = 0; key < OTHERS; ++key) {
+        text += std::format("unknown{}: 1\n", key);
+    }
+    const std::shared_ptr<const core::Manifest> manifest = test::TestManifest();
+    std::vector<std::string> warnings;
+    const std::expected<core::Seals, core::Error> seals = data::ParseSeals(text, *manifest, &warnings);
+    REQUIRE(seals.has_value());
+    CHECK(warnings.size() == 100);
+    CHECK_FALSE(warnings.back().contains("more unknown keys"));
+}
+
 TEST_CASE("an edit whose second seal is broken is refused whole, naming its line") {
     const std::shared_ptr<const core::Manifest> manifest = test::TestManifest();
     // An edit whose first seal reads, but whose second doesn't: the reader hands back no part of it, so the data watch

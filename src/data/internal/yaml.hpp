@@ -151,13 +151,15 @@ inline constexpr Range FRACTION{ .low = 0.0, .lowOpen = false, .high = 1.0 };
     u32 least
 );
 
-/// The most warnings a reader lists; one more line says the rest were left out.
+/// The most warnings a reader lists; one more line says the rest were left out. It counts the whole warnings vector,
+/// whichever files were read into it.
 inline constexpr std::size_t MOST_WARNINGS = 100;
 
 /// Adds to `warnings` (when given) a line for each key of `map` not in `known`: "`what` line N:
-/// `owner` has no `kind` K; it is ignored", or "there is no `kind` K" when `owner` is empty. A key at the same line
-/// as one already listed, as an alias repeats it under another owner, adds nothing. At `MOST_WARNINGS` lines it adds
-/// "`what`: more unknown keys; only the first 100 are listed" once and then nothing.
+/// `owner` has no `kind` K; it is ignored", or "there is no `kind` K" when `owner` is empty. The same key of the same
+/// `kind` at a line already listed adds nothing, as when an alias repeats a map under another owner; the trade-off is
+/// that two maps written on one line sharing an unknown key warn once. A new key past `MOST_WARNINGS` lines in `warnings`
+/// adds "`what`: more unknown keys; only the first 100 are listed" once and then nothing.
 void NoteUnknownKeys(
     std::string_view what,
     const YAML::Node& map,
