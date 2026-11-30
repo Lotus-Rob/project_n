@@ -159,7 +159,7 @@ TEST_CASE("a text holding a NUL or bytes that aren't UTF-8 is laid out") {
     CHECK(nul.complete);
     CHECK(nul.glyphs.size() == 1); // SDL_ttf reads the text as a C string, so it ends at the NUL: only the a is drawn
     const gfx::Layout& stray = text.Lay("a\xFF", ACROSS);
-    CHECK(stray.glyphs.size() >= 1);
+    CHECK(stray.glyphs.size() == 1); // the stray byte reads as U+FFFD, which the font lacks: only the a is drawn
 }
 
 TEST_CASE("uploaded glyphs leave the queue, oldest first") {
