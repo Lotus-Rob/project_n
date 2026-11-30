@@ -1267,6 +1267,7 @@ void StepTo(
     const f32 distance = std::hypot(away.x, away.y);
     core::GameData data = PortalData(); // the data the hosts here walk on, the walk speed aside
     data.cultivator.walkSpeed = distance;
+    data.cultivator.sight = host.SightRadius(); // a reload follows the data's sight, so the host's own is kept
     host.SetData(data);
     host.Tick(At(tick), { .actions = actions, .held = { .move = away * (1.0F / distance) } }, events);
 }
@@ -3866,6 +3867,26 @@ TEST_CASE("held movement on the arena isn't clamped to the world map") {
     Tick(host, 1, { .actions = {}, .held = HELD_RIGHT });
     CHECK(FootOf(host, host.Player()).x == doctest::Approx(before.x + area.max.x));
     CHECK_FALSE(core::Contains(area, FootOf(host, host.Player())));
+}
+
+TEST_CASE("reloaded game data with another sight changes the sight radius") {
+    core::GameData data = test::SmallData();
+    data.cultivator.sight = 3;
+    game::Host host(test::TestManifest(), game::WORLD_SCENE, data);
+    REQUIRE(host.SightRadius() == 3);
+    data.cultivator.sight = 5;
+    host.SetData(data);
+    CHECK(host.SightRadius() == 5);
+}
+
+TEST_CASE("reloaded data leaves the sight radius alone on a world without a map") {
+    core::GameData data = game::BuiltInData();
+    REQUIRE(data.world == nullptr);
+    game::Host host(test::TestManifest(), game::ARENA_SCENE, data);
+    REQUIRE(host.SightRadius() == 0);
+    data.cultivator.sight = 5;
+    host.SetData(data);
+    CHECK(host.SightRadius() == 0);
 }
 
 } // namespace

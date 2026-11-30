@@ -2034,6 +2034,9 @@ void Host::SetData(const core::GameData& data) {
         }
     }
     m_data = data;
+    if (m_data.world != nullptr) { // a world without a map sees no distance (WorldFits()); a load keeps its own radius
+        m_world.sightRadius = std::min(m_data.cultivator.sight, core::MAX_SIGHT);
+    }
     ApplyData();
 }
 
