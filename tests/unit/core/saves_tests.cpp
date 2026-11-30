@@ -384,8 +384,12 @@ TEST_CASE("a write that fails after a fallback read leaves the next write still 
     saves.Write(State(SIZE, 4));
     REQUIRE(jobs.WaitForBackground());
     const auto failed = saves.TakeWritten();
-    REQUIRE(failed.has_value());
-    REQUIRE_FALSE(failed->has_value());
+    if (!failed.has_value()) {
+        FAIL("no outcome was kept");
+        return;
+    }
+    const std::expected<void, core::SaveFailure> outcome = *failed;
+    REQUIRE_FALSE(outcome.has_value());
     std::filesystem::remove(temporary);
 
     saves.Write(State(SIZE, 5));
