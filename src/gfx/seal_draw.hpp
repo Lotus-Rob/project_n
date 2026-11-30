@@ -77,12 +77,25 @@ struct SealLocal {
 /// A frame point `(x, depth, up)` lands at `seal.point + (x, depth * viewRatio - up)`.
 [[nodiscard]] core::Vec2 SealToWorld(const core::Seal& seal, core::SealPlane plane, f32 lift, f32 viewRatio, SealLocal local);
 
+/// A seal's times as its appear and fade read them, in seconds since it started and to its end.
+struct SealLifeTimes {
+    /// Seconds since the seal started.
+    f64 since = 0.0;
+    /// Seconds to the seal's end.
+    f64 toEnd = 0.0;
+};
+
+/// The times SealLifeOpacity() reads for a seal `since` seconds up and `toEnd` from its end at spin scale `spinScale`: real
+/// seconds at 1 or more; below 1 reduce motion runs them faster by 1 / spinScale, so the appear and fade are shorter and
+/// the seal is never fainter than at full motion; at 0 both are infinite, the seal whole from start to end.
+[[nodiscard]] SealLifeTimes SealLifeAt(f64 since, f64 toEnd, f32 spinScale);
+
 /// How much of layer `layer` of `look` shows, from 0 to 1, `secondsSinceStart` after its seal started and `secondsToEnd`
 /// before it ends (infinite for one that never ends). The layers appear one after another over `look.appear`, each over its
 /// share `appear / layers`, outermost first (by outer radius) or innermost first, along `look.appearCurve`; all fade together
 /// over the last `look.fade` seconds, as the glows fade (core::GlowStrength()): `1 - CurveAt(look.fadeCurve, passed)`, `passed`
-/// the share of the fade gone by, `1 - secondsToEnd / fade` held to 0..1; 1 while held. 0 for a layer the look hasn't. The
-/// caller scales both times by core::Seals::spinScale.
+/// the share of the fade gone by, `1 - secondsToEnd / fade` held to 0..1; 1 while held. 0 for a layer the look hasn't.
+/// SealLifeAt() gives the times to pass.
 [[nodiscard]] f32 SealLifeOpacity(const core::SealLook& look, std::size_t layer, f64 secondsSinceStart, f64 secondsToEnd);
 
 /// How far `layer` has turned `seconds` after its seal started at its spin times `spinScale`, in radians: worked in `f64` and
