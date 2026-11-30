@@ -22,8 +22,6 @@ std::unexpected<core::Error> Fail(const YAML::Node& node, std::string_view why) 
 
 constexpr internal::Range WALK_SPEED{ .low = 0.0, .lowOpen = false, .high = static_cast<f64>(core::MAX_WALK_SPEED) };
 constexpr internal::Range NOT_NEGATIVE{ .low = 0.0 };
-// A direction as well as a rate: the sign says which way round.
-constexpr internal::Range ANY_FINITE{ .low = std::numeric_limits<f64>::lowest() };
 
 std::expected<core::CreatureData, core::Error> Creature(
     const YAML::Node& root,
@@ -81,7 +79,7 @@ std::expected<core::CreatureData, core::Error> Creature(
         }
         for (const auto& [key, value, range] : { std::tuple{ "radius", &creature.orbitRadius, &NOT_NEGATIVE },
                                                  std::tuple{ "wobble", &creature.orbitWobble, &NOT_NEGATIVE },
-                                                 std::tuple{ "speed", &creature.orbitSpeed, &ANY_FINITE } }) {
+                                                 std::tuple{ "speed", &creature.orbitSpeed, &internal::ANY } }) {
             const std::expected<f32, core::Error> number = internal::RequiredF32("creatures", orbit, orbitName, key, *range);
             if (!number) {
                 return std::unexpected{ number.error() };

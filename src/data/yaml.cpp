@@ -46,6 +46,9 @@ constexpr f64 MOST_SECONDS = 1'000'000.0;
 } // namespace
 
 std::string DescribeRange(const Range& range) {
+    if (range.low <= ANY.low && !range.lowOpen && std::isinf(range.high)) {
+        return "a finite number";
+    }
     const bool bounded = std::isfinite(range.high);
     if (range.lowOpen) {
         return bounded ? std::format("a number above {} and up to {}", range.low, range.high)

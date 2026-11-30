@@ -13,7 +13,7 @@ fox:
   health: 1200
   walk_speed: 0.0
   orbit:
-    radius: 300.0
-    wobble: 40.0 # in and out of the circle, three times a lap
+    radius: 300.0 # 0 or more
+    wobble: 40.0 # 0 or more; in and out of the circle, three times a lap
     speed: 0.006 # radians per tick; negative goes anticlockwise
     around: player

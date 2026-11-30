@@ -34,7 +34,7 @@ struct CreatureData {
     atlas::SpriteId sprite = atlas::SpriteId{};
     /// Its health at full.
     i64 health = 0;
-    /// World units per tick at full movement: 0, or at least MIN_WALK_SPEED.
+    /// World units per tick at full movement: 0, or from MIN_WALK_SPEED to MAX_WALK_SPEED.
     f32 walkSpeed = 0.0F;
     /// The mean distance of its orbit from the point circled, in world units.
     f32 orbitRadius = 0.0F;
