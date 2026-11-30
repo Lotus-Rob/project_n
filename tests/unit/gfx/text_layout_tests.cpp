@@ -155,8 +155,11 @@ TEST_CASE("a text is laid out once, and each of its glyphs rasterised once") {
 
 TEST_CASE("a text holding a NUL or bytes that aren't UTF-8 is laid out") {
     gfx::TextLayout text = WarmedWith("ab");
-    CHECK_NOTHROW(static_cast<void>(text.Lay(std::string_view{ "a\0b", 3 }, ACROSS)));
-    CHECK_NOTHROW(static_cast<void>(text.Lay("a\xFF", ACROSS)));
+    const gfx::Layout& nul = text.Lay(std::string_view{ "a\0b", 3 }, ACROSS);
+    CHECK(nul.complete);
+    CHECK(nul.glyphs.size() == 1); // SDL_ttf reads the text as a C string, so it ends at the NUL: only the a is drawn
+    const gfx::Layout& stray = text.Lay("a\xFF", ACROSS);
+    CHECK(stray.glyphs.size() >= 1);
 }
 
 TEST_CASE("uploaded glyphs leave the queue, oldest first") {
