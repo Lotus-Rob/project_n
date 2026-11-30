@@ -128,6 +128,7 @@ X-RESILIENCE-04 (+ APP-MAIN-01, GD-ROADMAP-SCOPE-08's silent exit), X-RESILIENCE
 - Amplification (low): counts are bounded by the bytes left before anything is resized or rebuilt, so a small damaged
   save can't ask for gigabytes (X-UNTRUSTED-INPUT-03, -04, CORE-PERSIST-04).
 - Before shared-routes stage 2, which changes the save layout of journeys.
+**Implemented** (Outcome: R4, below).
 
 **R5. Game and data bugs** (full; plan only; one task per bug, test-first). GAME-COMBAT-01: a lance cast on the portal tick
 ends its use (`EndUses` emits UseEnded for pending strikes and clears them). GAME-HOST-A-01: held movement is clamped to the
@@ -238,7 +239,7 @@ waits for D1 and D2 per decision 4) and this work. Within this work:
 | 1 | R1 | none | every later session loads less; shared-routes' tasks then add one-line rules (tell its next dispatch) | done |
 | 2 | R2, R11 (parallel) | R1 | R2 is small and stops start-up and save failures; R11 shares no files | done |
 | 3 | R3 | R2 (`main.cpp`, `app.cpp`) | the silent-failure class | done |
-| 4 | R4 | R3 (the save job's error path) | before shared-routes stage 2 changes the save layout |  |
+| 4 | R4 | R3 (the save job's error path) | before shared-routes stage 2 changes the save layout | done |
 | 5 | R5, R6 (parallel) | R4 for R5 (`host.cpp`) | concrete bugs |  |
 | 6 | R5b, R7 (spec first), R8 (parallel) | R5 for R5b; R6 for R7 (`core/logic.cpp`); R5b and R7 both touch the tick, so R7 rebases on R5b | R7's spec can be written during step 5 |  |
 | 7 | R9, R13 (parallel) | R8 for R9; R5 for R13 | |  |
@@ -448,6 +449,72 @@ Rulings made while building it:
   shutdown order say what is true. Rejected: Qwen's "the dialog after `SDL_Quit` never shows" (SDL documents its
   message box as usable at any time, the start-up path relies on it, and the hand check showed it after SDL stopped).
 
+## Outcome: R4 (implemented)
+
+R4's plan (`docs/superpowers/plans/2026-11-27-review-r4-saves-you-can-trust.md`, nine tasks in five waves) is built, with
+its nine calls as the user approved them.
+
+- **Saves survive a crash and a power loss:** a save is written to a temporary file, synced, closed and checked, the
+  previous save renamed to `.bak`, the new one renamed into the slot, and the folder synced on POSIX. A load reads the
+  backup when the slot is missing or damaged (never when it is refused for its version or world: the backup would be
+  refused alike), and says so. A failed write is told apart as no folder, a full disk, a folder that can't be written,
+  or another failure. Replays keep no backup.
+- **A load names the check it failed:** `Host::Read` returns the section (`game::SaveSection`) and the reason
+  (`game::Refused`, one per check, counted by `REFUSED_REASONS` beside it, which both of its tables' sizes are checked against);
+  `Logic::Load` logs it once at WARNING, naming the file read (slot or backup). Every refusal test asserts its section
+  and reason, every reason has a case, and each refusal builder has its sound twin that loads.
+- **The base world and the layouts are part of a save's identity:** the world section holds the hash of the base world
+  as generated (`game::BaseWorldHash`, made at the first save, so a game that never saves never hashes it), the scratch
+  section the hash of its entry build, and each domain the layout fingerprint of its component list (`core::LayoutHash`
+  of `WorldComponents` and `ActiveComponents`: every field's size, kind and signedness, tags included, never values). A
+  load compares them after the version, so a save from before this branch is refused as another version, and a base
+  that regenerates otherwise is refused naming both hashes. `WORLD_VERSION` 9, `ACTIVE_VERSION` 6. The committed save
+  seeds are loaded by a test, so a stale seed fails it.
+- **Replays carry their build and their limits:** a replay's header holds the game's version, commit and build string,
+  and another build's replay is refused naming each part that differs (two `-dirty` builds of one commit play, with a
+  warning). A recording stops at eight hours (1,728,000 ticks) or as many actions, and is finished and written, so every
+  replay written can be played; a replay claiming more ticks than its bytes hold or than the limits is refused before
+  anything is reserved.
+- **A small damaged save can't ask for gigabytes:** every count a load reads is bounded by the bytes left over its
+  element's least size on disk or by a game limit before anything is allocated; journeys are checked (members present,
+  in one journey each, travelling, no more journeys than NPCs) before any route is rebuilt. A volley's saved targets are
+  bounded by `core::MAX_VOLLEY_COUNT`, and the cast tags at most that many; `core::MAX_FLIGHTS` (64) caps volleys in
+  flight, at cast (a cast at the limit does nothing and spends nothing) and at load.
+- **The player is told:** "Saved", "Couldn't save: …", "Couldn't load: …" and "Loaded the backup save: …" show for
+  4 seconds of wall time (so also while paused) on their own row below the date, wrapped at spaces (between CJK
+  characters) rather than cut, so they stay whole at the 320 px minimum window; the reasons are six localised categories
+  from `strings.yaml`, the log has the full reason. The notice reaches the main thread as the snapshot's latest notice
+  with a serial, so a dropped snapshot loses none.
+- **0002 §7.6** says what a save promises and when a load refuses one.
+
+Spikes, measured:
+
+- S1 (measured before the `WORLD_VERSION` bump; agreement is what counts): the small test world's base hashes
+  `1b6dd24dce54f7fd`, the shipped world's `15a3a360324068e8`, the world layout `3b38b5493c49e76d` and the active layout
+  `0339544d08e77971`, identical on linux-clang, linux-gcc and windows-msvc (Wine), so the committed seeds load on every
+  preset and the corpus test asserts that; after the bump the shipped base hashes `f00c31869a707e09`. macOS: read from
+  the pull request's `macos` jobs, which run the corpus test.
+- S2: `BaseWorldHash` on the shipped base took 4.03, 4.10 and 3.91 ms (a release test's timing, the plan's fallback
+  method); a whole load 34.8 ms cold, then 24.3 and 23.7 ms. Under the 100 ms rule, so the hash stays where it is.
+
+Rulings made while building it:
+
+- Every version field keeps its offset and the new fields follow it, so a pre-branch save is refused as another
+  version, not as a base world mismatch (the plan put the hash before the version).
+- Signedness is part of a field's kind in the layout fingerprint (u32 read as i32 reinterprets saved bytes), and an
+  empty tag component is hashed too (it broke both game lists' fingerprints).
+- A fault in a dev scene's creature is refused under the section its world is stored in (the scratch world's
+  `Inconsistent`): the scene's entities live in the running world, which is checked whole.
+- No doubled prefix in the log: `Describe` names the section ("the save's world …"); `Logic::Load` logs "save not
+  loaded: …", `TogglePlayback` "no replay played: …" (its refusal stays an error: the replay can't play).
+- `FailureOf` and `Describe` are tables whose sizes are asserted against `REFUSED_REASONS`, not switches: the warnings
+  `src/AGENTS.md` sets reject both an exhaustive switch with a default and one without.
+- `MAX_FLIGHTS = 64` (a peak of 5 measured over the game's tests) stays as the load guard until no saving during combat
+  (the user's direction, in the backlog with D1) takes the fight out of the save.
+- The replay build stamps' length (≤ 255) is asserted in debug only: they come from our own build and every debug test
+  run checks them.
+- Each task's reviews and fixes: Minors included; release builds of linux-gcc and windows-msvc passed after every wave.
+
 ## Outcome: R11 (implemented)
 
 R11's plan (`docs/superpowers/plans/2026-11-26-review-r11-tests-tooling.md`, nine tasks in three waves, the Tracy task
@@ -554,7 +621,7 @@ Every medium finding, with the area that closes it. Each area's pull request upd
 | APP-INPUT-UI-01 | R10 | |
 | APP-MAIN-01 | R3 | fixed (the runtime dialog; Outcome: R3) |
 | CORE-INFRA-01 | R3 | fixed |
-| CORE-PERSIST-01 | R4 | |
+| CORE-PERSIST-01 | R4 | fixed (synced writes and a backup; Outcome: R4) |
 | CORE-WORLD-01 | S | |
 | CORE-WORLD-02 | S | |
 | DATA-COMBAT-01 | R5 | |
@@ -562,14 +629,14 @@ Every medium finding, with the area that closes it. Each area's pull request upd
 | DESIGN-DOCS-01 | R12 | |
 | DESIGN-DOCS-02 | R1 | amended |
 | DESIGN-DOCS-03 | R12 | |
-| DESIGN-DOCS-04 | R4 | |
-| DESIGN-DOCS-05 | R4 | |
+| DESIGN-DOCS-04 | R4 | fixed (0002 §7.6) |
+| DESIGN-DOCS-05 | R4 | fixed (0002 §7.6) |
 | DESIGN-DOCS-06 | R3 | fixed |
 | GAME-COMBAT-01 | R5 | |
 | GAME-HOST-A-01 | R5 | |
 | GAP1-CLOCK-DISCIPLINE-PAUSE-01 | R7 | |
 | GAP1-CLOCK-DISCIPLINE-PAUSE-02 | R7 | |
-| GAP1-LOGGING-AND-COMMENT-RULE-CONFORMANCE-01 | R4 | |
+| GAP1-LOGGING-AND-COMMENT-RULE-CONFORMANCE-01 | R4 | fixed (one WARNING naming the check) |
 | GAP1-LOGGING-AND-COMMENT-RULE-CONFORMANCE-02 | R3 | fixed (the start-up banner) |
 | GAP1-SCENE-TRANSITION-FLOW-01 | R6 | |
 | GAP1-SWEEP-UP-BACKLOG-VS-CODE-01 | R12 | |
@@ -608,7 +675,7 @@ Every medium finding, with the area that closes it. Each area's pull request upd
 | GD-TOI-COVERAGE-08 | D3 | |
 | GD-TOI-COVERAGE-09 | D4 | |
 | GD-WORLD-SIM-01 | D2 | |
-| GD-WORLD-SIM-02 | R4 | |
+| GD-WORLD-SIM-02 | R4 | fixed (the base world hash; S1, Outcome: R4) |
 | GD-WORLD-SIM-03 | D1 | |
 | GD-WORLD-SIM-04 | S | |
 | GFX-COMBAT-DRAW-01 | R6 | |
@@ -625,8 +692,8 @@ Every medium finding, with the area that closes it. Each area's pull request upd
 | TESTS-CORE-01 | R11 | fixed |
 | TESTS-GAME-01 | R11 | fixed |
 | TESTS-GAME-02 | R11 | fixed |
-| TESTS-GAME-03 | R4 | |
-| TESTS-GAME-04 | R4 | |
+| TESTS-GAME-03 | R4 | fixed (every refusal asserts its reason) |
+| TESTS-GAME-04 | R4 | fixed (the seeds are loaded by a test) |
 | X-ACCESSIBILITY-01 | R8 | |
 | X-ACCESSIBILITY-02 | R10 | |
 | X-ACCESSIBILITY-03 | R8 | |
@@ -642,7 +709,7 @@ Every medium finding, with the area that closes it. Each area's pull request upd
 | X-ARCHITECTURE-08 | R1 | amended |
 | X-CPP-SAFETY-01 | R2 | fixed |
 | X-CPP-SAFETY-02 | R2 | fixed |
-| X-DETERMINISM-01 | R4 | |
+| X-DETERMINISM-01 | R4 | fixed (the base world hash; Outcome: R4) |
 | X-PERFORMANCE-01 | S | |
 | X-PERFORMANCE-02 | D2 | |
 | X-PERFORMANCE-03 | D2 | |
@@ -651,8 +718,8 @@ Every medium finding, with the area that closes it. Each area's pull request upd
 | X-RESILIENCE-02 | R3 | fixed |
 | X-RESILIENCE-03 | R3 | fixed (no device rebuild; Outcome: R3) |
 | X-RESILIENCE-04 | R3 | fixed |
-| X-RESILIENCE-05 | R4 | |
-| X-RESILIENCE-06 | R4 | |
+| X-RESILIENCE-05 | R4 | fixed (synced writes and a backup; Outcome: R4) |
+| X-RESILIENCE-06 | R4 | fixed (the HUD notice) |
 | X-TEXT-L10N-01 | R11 | fixed |
 | X-TEXT-L10N-02 | R2 | fixed |
 | X-TEXT-L10N-03 | R8 | |
@@ -664,11 +731,11 @@ Every medium finding, with the area that closes it. Each area's pull request upd
 | Finding | Area | Closing |
 |---|---|---|
 | APP-MAIN-02 | R3 | fixed |
-| CORE-PERSIST-03 | R4 | |
-| CORE-PERSIST-04 | R4 | |
-| X-DETERMINISM-02 | R4 | |
-| X-UNTRUSTED-INPUT-03 | R4 | |
-| X-UNTRUSTED-INPUT-04 | R4 | |
+| CORE-PERSIST-03 | R4 | fixed (the layout fingerprints) |
+| CORE-PERSIST-04 | R4 | fixed (bounded replay ticks) |
+| X-DETERMINISM-02 | R4 | fixed (a replay names its build) |
+| X-UNTRUSTED-INPUT-03 | R4 | fixed (counts bounded before allocating) |
+| X-UNTRUSTED-INPUT-04 | R4 | fixed (journeys checked before rebuilding) |
 | CORE-SIM-01 | R5b | |
 | GAME-HOST-A-02 | R5b | |
 | GAME-HOST-B-01 | R5b | |
