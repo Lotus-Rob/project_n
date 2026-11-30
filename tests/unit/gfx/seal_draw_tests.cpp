@@ -179,6 +179,40 @@ TEST_CASE("layers appear one after another and fade together") {
     CHECK(gfx::SealLifeOpacity(easeIn, 1, HELD, HALF_FADE) == doctest::Approx(THREE_QUARTERS));
 }
 
+TEST_CASE("reduce motion shortens a seal's appear and fade, never lengthens them") {
+    constexpr f64 SINCE = 0.2;
+    constexpr f64 TO_END = 0.3;
+    CHECK(gfx::SealLifeAt(SINCE, TO_END, 1.0F).since == doctest::Approx(SINCE));
+    CHECK(gfx::SealLifeAt(SINCE, TO_END, 2.0F).toEnd == doctest::Approx(TO_END)); // speeding spins up leaves life alone
+    CHECK(gfx::SealLifeAt(SINCE, TO_END, 0.5F).since == doctest::Approx(0.4));
+    CHECK(gfx::SealLifeAt(SINCE, TO_END, 0.5F).toEnd == doctest::Approx(0.6));
+    CHECK(gfx::SealLifeAt(SINCE, TO_END, 0.0F).since == FOREVER);
+}
+
+TEST_CASE("a seal shorter than its appear and fade is never fainter under reduced motion") {
+    constexpr f64 LIFE = 0.5; // it starts fading before its last layer has appeared
+    constexpr u32 STEPS = 10; // every 0.05 s
+    const core::SealLook look = ThreeLayers(core::GlowCurve::Linear, false);
+    const auto peak = [&look](f32 spinScale) {
+        f32 most = 0.0F;
+        for (u32 step = 0; step <= STEPS; ++step) {
+            const f64 since = LIFE * step / STEPS;
+            const gfx::SealLifeTimes life = gfx::SealLifeAt(since, LIFE - since, spinScale);
+            for (std::size_t layer = 0; layer < look.layers.size(); ++layer) {
+                most = std::max(most, gfx::SealLifeOpacity(look, layer, life.since, life.toEnd));
+            }
+        }
+        return most;
+    };
+    // Still, reduced, full motion's own and sped up.
+    constexpr std::array<f32, 5> SCALES{ { 0.0F, 0.1F, 0.5F, 2.0F, 10.0F } };
+    f32 worst = std::numeric_limits<f32>::infinity();
+    for (const f32 scale : SCALES) {
+        worst = std::min(worst, peak(scale) - peak(1.0F));
+    }
+    CHECK(worst >= -CLOSE);
+}
+
 TEST_CASE("a layer turns at its spin, scaled by spin_scale") {
     constexpr f64 LONG_AFTER = 1'000.0;
     const core::SealLayer layer = Layer(EDGES[1], EDGES[0], -QUARTER_TURN);

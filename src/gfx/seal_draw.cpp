@@ -609,15 +609,12 @@ void SealDrawLook(
     // ground nothing needs it.
     const f32 cap = above ? looks.aboveOpacity : std::numeric_limits<f32>::infinity();
     const SealPlace place{ .seal = &seal, .plane = look.plane, .lift = look.lift, .viewRatio = looks.viewRatio };
-    // Spin_scale slows the life too; at 0 nothing moves, so the seal shows whole from its start to its end.
-    const bool still = !(looks.spinScale > 0.0F);
-    const f64 lifeSince = still ? SEAL_FOREVER : times.since * static_cast<f64>(looks.spinScale);
-    const f64 lifeToEnd = still ? SEAL_FOREVER : times.toEnd * static_cast<f64>(looks.spinScale);
+    const SealLifeTimes life = SealLifeAt(times.since, times.toEnd, looks.spinScale);
     std::array<f32, core::MAX_SEAL_LAYERS> lives{};
     f32 sealLife = 0.0F;
     std::size_t innermost = 0;
     for (std::size_t index = 0; index < layerCount; ++index) {
-        lives.at(index) = SealLifeOpacity(look, index, lifeSince, lifeToEnd);
+        lives.at(index) = SealLifeOpacity(look, index, life.since, life.toEnd);
         sealLife = std::max(sealLife, lives.at(index));
         if (look.layers[index].outer < look.layers[innermost].outer) {
             innermost = index;
@@ -761,6 +758,18 @@ core::Vec2 SealToWorld(const core::Seal& seal, core::SealPlane plane, f32 lift, 
     const f32 depth = upright ? local.up : local.depth;
     const f32 rise = (upright ? -local.depth : local.up) + lift;
     return { .x = seal.point.x + local.x, .y = seal.point.y + (depth * viewRatio) - rise };
+}
+
+SealLifeTimes SealLifeAt(f64 since, f64 toEnd, f32 spinScale) {
+    // Real seconds from full motion up; below it the clock runs faster so the appear and fade are shorter, never longer.
+    if (spinScale >= 1.0F) {
+        return { .since = since, .toEnd = toEnd };
+    }
+    if (!(spinScale > 0.0F)) {
+        return { .since = SEAL_FOREVER, .toEnd = SEAL_FOREVER };
+    }
+    const f64 faster = 1.0 / static_cast<f64>(spinScale);
+    return { .since = since * faster, .toEnd = toEnd * faster };
 }
 
 f32 SealLifeOpacity(const core::SealLook& look, std::size_t layer, f64 secondsSinceStart, f64 secondsToEnd) {

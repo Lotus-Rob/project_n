@@ -8,8 +8,8 @@
 #
 # view_ratio: the art's angle, how far depth on a flat seal is squashed on screen (above 0, at most 1; the blob shadow's
 #   24 / 64). above_opacity: the most an upright or overhead seal shows over the creatures (0 to 1). spin_scale: scales the
-#   seals' time: spins, particle motion and life, and the appear and fade (0 to 10; reduce motion lowers it; at 0 nothing
-#   moves and seals appear and go at once). brightness: multiplies every line and light (0 to 10; reduce flashing lowers
+#   seals' spins and particle motion (0 to 10; reduce motion lowers it; at 0 nothing moves). Below 1 it also shortens the
+#   appear and fade, never lengthens them; at 0 seals appear and go at once. brightness: multiplies every line and light (0 to 10; reduce flashing lowers
 #   it); above_opacity still caps an upright or overhead seal after it.
 # halo: the light round every part of every seal, fading out past its edge: reach (a fraction of the seal's size, 0 none to
 #   0.1) and strength (at the part's edge, 0 to 1).
