@@ -191,7 +191,7 @@ struct BurstResult {
 struct Unstarted {
     explicit Unstarted(std::filesystem::path slot = {}, std::filesystem::path replaySlot = {}, core::ReplayLimits limits = {})
       : saves(std::move(slot), jobs)
-      , replays(std::move(replaySlot), jobs)
+      , replays(std::move(replaySlot), jobs, core::Backup::None)
       , replay(CleanBuild(), limits) {
     }
 
