@@ -474,6 +474,57 @@ TEST_CASE("the seals reader warns on unknown keys and reads the rest") {
     CHECK(look->layers.front().parts.front().dash == 0.0F);
 }
 
+TEST_CASE("an unknown key in an aliased seal warns once") {
+    const std::shared_ptr<const core::Manifest> manifest = test::TestManifest();
+    std::vector<std::string> warnings;
+    const std::expected<core::Seals, core::Error> seals = data::ParseSeals(
+        "seals:\n"
+        "  a: &shared\n"
+        "    colours: [element]\n"
+        "    glitter: 2\n"
+        "    layers: [{ inner: 0, outer: 1 }]\n"
+        "  b: *shared\n"
+        "  c: *shared\n"
+        "  d: *shared\n",
+        *manifest,
+        &warnings
+    );
+    REQUIRE(seals.has_value());
+    REQUIRE(warnings.size() == 1);
+    CHECK(warnings.front() == "seals line 4: a has no key glitter; it is ignored");
+}
+
+TEST_CASE("two unknown keys at different places both warn") {
+    const std::shared_ptr<const core::Manifest> manifest = test::TestManifest();
+    std::vector<std::string> warnings;
+    const std::expected<core::Seals, core::Error> seals = data::ParseSeals(
+        "seals:\n"
+        "  a: { colours: [element], glitter: 2, layers: [{ inner: 0, outer: 1 }] }\n"
+        "  b: { colours: [element], glitter: 2, layers: [{ inner: 0, outer: 1 }] }\n",
+        *manifest,
+        &warnings
+    );
+    REQUIRE(seals.has_value());
+    REQUIRE(warnings.size() == 2);
+    CHECK(warnings[0] == "seals line 2: a has no key glitter; it is ignored");
+    CHECK(warnings[1] == "seals line 3: b has no key glitter; it is ignored");
+}
+
+TEST_CASE("warnings stop at the most with one line saying so") {
+    constexpr u32 EXTRA = 130;
+    std::string text = "seals:\n  a: { colours: [element], layers: [{ inner: 0, outer: 1 }] }\n";
+    for (u32 key = 0; key < EXTRA; ++key) {
+        text += std::format("unknown{}: 1\n", key);
+    }
+    const std::shared_ptr<const core::Manifest> manifest = test::TestManifest();
+    std::vector<std::string> warnings;
+    const std::expected<core::Seals, core::Error> seals = data::ParseSeals(text, *manifest, &warnings);
+    REQUIRE(seals.has_value());
+    REQUIRE(warnings.size() == 101);
+    CHECK(warnings[99] == "seals line 102: there is no section unknown99; it is ignored");
+    CHECK(warnings[100] == "seals: more unknown keys; only the first 100 are listed");
+}
+
 TEST_CASE("an edit whose second seal is broken is refused whole, naming its line") {
     const std::shared_ptr<const core::Manifest> manifest = test::TestManifest();
     // An edit whose first seal reads, but whose second doesn't: the reader hands back no part of it, so the data watch

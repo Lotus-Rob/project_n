@@ -228,6 +228,20 @@ TEST_CASE("a volley shape above the limit is not valid") {
     CHECK_FALSE(shape.Valid());
 }
 
+TEST_CASE("unknown keys on one line each warn, up to the most") {
+    constexpr u32 EXTRA = 120;
+    std::string keys = "cooldown: 0.5,";
+    for (u32 key = 0; key < EXTRA; ++key) {
+        keys += std::format(" extra{}: 1,", key);
+    }
+    std::vector<std::string> warnings;
+    const std::expected<core::Abilities, core::Error> abilities = data::ParseAbilities(With("cooldown: 0.5,", keys), &warnings);
+    REQUIRE(abilities.has_value());
+    REQUIRE(warnings.size() == 101);
+    CHECK(warnings[0] == "abilities line 5: poison_lance has no key extra0; it is ignored");
+    CHECK(warnings[100] == "abilities: more unknown keys; only the first 100 are listed");
+}
+
 TEST_CASE("an unknown key is a warning with its line, and the rest still parse") {
     std::vector<std::string> warnings;
     const std::expected<core::Abilities, core::Error> abilities =
