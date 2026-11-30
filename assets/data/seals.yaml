@@ -3,8 +3,8 @@
 # alone. Debug builds reload it within half a second of an edit; a value out of range is refused with its line (the old
 # looks stay), and an unknown key is a warning. Angles are in degrees, times in seconds, spins in degrees a second (negative
 # turns the other way); radii, widths and sizes are fractions of the seal's size (its outer radius, which game data or the
-# scene gives) unless a key says world units. A number that must be above 0 must also be a normal float (at least about
-# 1.2e-38).
+# scene gives) unless a key says world units. Any number other than 0 must be a normal float (at least about 1.2e-38
+# across, at most about 3.4e38).
 #
 # view_ratio: the art's angle, how far depth on a flat seal is squashed on screen (above 0, at most 1; the blob shadow's
 #   24 / 64). above_opacity: the most an upright or overhead seal shows over the creatures (0 to 1). spin_scale: scales the

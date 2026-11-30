@@ -111,8 +111,8 @@ TEST_CASE("a table at the reader's extremes draws finite numbers within their ra
 }
 
 TEST_CASE("a shard drifting or turning too slowly for an f32 cycle comes round within an hour") {
-    // The least drift the reader takes (a normal f32) on a seal a world unit across would come round every 1e37 s, and the
-    // slowest turn it takes every 360,000 s: each is held to an hour, finite as an f32, its age within it.
+    // The least drift the reader takes (the least normal f32) on a seal a world unit across would come round every 8.5e37 s,
+    // and the slowest turn it takes every 360,000 s: each is held to an hour, finite as an f32, its age within it.
     constexpr f64 HOUR = 3'600.0;
     constexpr f64 LATE = 100'000.0;
     const std::shared_ptr<const core::Manifest> manifest = test::TestManifest();
@@ -121,7 +121,7 @@ TEST_CASE("a shard drifting or turning too slowly for an f32 cycle comes round w
         "  drifting:\n"
         "    colours: [element]\n"
         "    layers: [{ inner: 0, outer: 1 }]\n"
-        "    light: { shards: { count: 4, drift: 1e-37, spin: 0, size: 0.05 } }\n"
+        "    light: { shards: { count: 4, drift: 1.18e-38, spin: 0, size: 0.05 } }\n"
         "  turning:\n"
         "    colours: [element]\n"
         "    layers: [{ inner: 0, outer: 1 }]\n"

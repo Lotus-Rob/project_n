@@ -1,7 +1,8 @@
 # How the abilities, the health bars and the HUD look and are laid out. Presentation only: nothing here changes what
 # happens, and it is not saved or hashed. Debug builds reload it within half a second of an edit, so a number can be tuned
 # with the game running; a key left out keeps its shipped number, and a value out of range is refused with its line (the old
-# look stays).
+# look stays). Any number other than 0 must be a normal float (at least about 1.2e-38 across, at most about 3.4e38, after a
+# key's unit scaling: a trail's seconds become ticks).
 #
 # abilities: how each ability's sword, bolt or burst is drawn. fire_bolt and flying_swords take
 #   sword_scale (how much larger than its image the blade is drawn, above 0); trail (seconds the trail reaches back, above

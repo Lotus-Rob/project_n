@@ -98,7 +98,7 @@ inline constexpr Range FRACTION{ .low = 0.0, .lowOpen = false, .high = 1.0 };
 );
 
 /// The number at `key` in `map` as an f32 (`fallback` when absent, unchanged): TunedNumber() reads it in the file's units
-/// (`fallback / scale` when absent) and NarrowedF32() narrows it times `scale`.
+/// and NarrowedF32() narrows it times `scale`.
 [[nodiscard]] std::expected<f32, core::Error> TunedF32(
     std::string_view what,
     const YAML::Node& map,

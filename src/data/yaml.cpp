@@ -138,7 +138,7 @@ std::expected<f32, core::Error> NarrowedF32(
     }
     const auto narrowed = static_cast<f32>(scaled);
     // 1e-50 is above 0 in the file, but an f32 holds it as 0, and 1e-40 as a denormal.
-    const bool lost = scaled != 0.0 ? !std::isnormal(narrowed) : lowOpen;
+    const bool lost = value != 0.0 ? !std::isnormal(narrowed) : lowOpen;
     if (lost) {
         return Refuse(what, map[key], std::format("{}'s {} is too small for an f32", name, key));
     }
@@ -157,7 +157,7 @@ std::expected<f32, core::Error> TunedF32(
     if (!map[key]) {
         return fallback;
     }
-    return TunedNumber(what, map, name, key, static_cast<f64>(fallback) / scale, range).and_then([&](f64 value) {
+    return TunedNumber(what, map, name, key, 0.0, range).and_then([&](f64 value) {
         return NarrowedF32(what, map, name, key, value, scale, range.lowOpen);
     });
 }

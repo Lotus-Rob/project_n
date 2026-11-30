@@ -1,4 +1,5 @@
-# The abilities. In debug builds the running game reloads this file when it changes.
+# The abilities. In debug builds the running game reloads this file when it changes. Any number other than 0 must be a
+# normal float (at least about 1.2e-38 across, at most about 3.4e38, after a key's unit scaling: speeds are per second).
 # qi: the most Qi the player holds, and what they start with. abilities: each one's slot kind (generator, spender,
 # movement, special or ultimate), cooldown (seconds), qi_cost, qi_gain, damage, element (damage, healing, poison or
 # burn), radius (world units), and by kind: speed (world units a second, the bolt), distance and duration (the dash),
