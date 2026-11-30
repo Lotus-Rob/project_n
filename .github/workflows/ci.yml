@@ -32,7 +32,7 @@ env:
 jobs:
   lint:
     # A required check. The non-build half of `check`: `selftest` (with the `doctor --docs` check), commit-check, `fmt --check` (which
-    # also catches commits made without the pre-commit hook) and `lint --container`, over a branch's commits since
+    # also catches commits made without the pre-commit hook) and `lint --container --every-includer`, over a branch's commits since
     # main, or main's pushed ones.
     runs-on: ubuntu-26.04
     timeout-minutes: 60
@@ -96,7 +96,8 @@ jobs:
       - run: pixi run project_n selftest
       - run: pixi run project_n commit-check --range "$RANGE"
       - run: pixi run project_n fmt --check
-      - run: pixi run project_n lint --container
+      # As `check` lints: a changed header through every unit that includes it, not one.
+      - run: pixi run project_n lint --container --every-includer
       - name: Prune objects
         id: prune
         # Only what this run's builds used stays (XMake's build cache never evicts, so each save grew); says whether

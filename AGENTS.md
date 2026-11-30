@@ -28,7 +28,7 @@ Containers (Podman) are only for artefacts and container checks. Design and rati
 ## Working with superpowers
 The workflow (design, plans, waves, gates, reviews, models per seat, context budget, handover, finishing through a PR, commits, agent docs) is the user's global `~/.claude/CLAUDE.md` and the step rules its hook adds. This repo supplies what those rules refer to:
 - Worktrees: inside the repo because Git LFS's filter needs Pixi to find `pixi.toml` further up during the checkout. Setup there is `pixi run project_n setup`, the baseline `pixi run project_n test`; run XMake only through `project_n`.
-- Gates: a round runs `pixi run project_n test --suite <s> [--test <t>]`; a task ends with `pixi run project_n test` and `pixi run project_n lint --range <task base>..HEAD` (native preset); the other targets are `pixi run project_n build --preset linux-gcc --mode release` and `pixi run project_n build --preset windows-msvc --mode release`, in the main checkout (warm build folders; a worktree's would build cold); the merge gate is `pixi run project_n check` (before the PR, and after the final review's fixes); `check --sanitizers` only on request.
+- Gates: a round runs `pixi run project_n test --suite <s> [--test <t>]`; a task ends with `pixi run project_n test` and `pixi run project_n lint --range <task base>..HEAD` (native preset; findings on the changed lines, a changed header through one unit that includes it, `check` and CI through every one); the other targets are `pixi run project_n build --preset linux-gcc --mode release` and `pixi run project_n build --preset windows-msvc --mode release`, in the main checkout (warm build folders; a worktree's would build cold); the merge gate is `pixi run project_n check` (before the PR, and after the final review's fixes); `check --sanitizers` only on request.
 - Containers can't see a worktree's shared `.git`, so container gates (`check --container`, `lint --container`) run only from a main checkout; from a worktree, CI's `lint` and `container` jobs on the PR are that gate, and the PR waits for them.
 - `review: full` here means game logic, simulation, rendering, determinism, saves and tooling that gives a verdict. Reviewers find callers of changed C++ symbols with `LSP`.
 - Tasks touching shaders or the renderer share files, so they stay in order rather than run in one wave.
@@ -36,7 +36,7 @@ The workflow (design, plans, waves, gates, reviews, models per seat, context bud
 - Extra history source for `recall-history`: the project memory's `sweep-up-backlog.md`; a backlog item a branch closes leaves it once the branch merges.
 
 ## Finishing a branch
-1. `pixi run project_n lint --fix` (the diff; `--all` for every file). When the pre-commit hook rejects formatting, `pixi run project_n fmt`, stage again and commit.
+1. `pixi run project_n lint --fix` (the diff's changed lines; `--all` for every file and line). When the pre-commit hook rejects formatting, `pixi run project_n fmt`, stage again and commit.
 2. `pixi run project_n check`, plus `--container` for build, environment or dependency changes (from a worktree: CI's container jobs).
 3. The PR: `pixi run gh pr create --fill`; main's ruleset (.github/AGENTS.md) needs CI's nine checks green on a branch up to date with main. GitHub deletes the merged branch.
 4. After the merge: also drop the closed items from `sweep-up-backlog.md`; from the main checkout run `pixi run project_n prune-worktrees` (it fetches and checks `origin/main` itself; never forced).

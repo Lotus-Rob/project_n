@@ -323,14 +323,32 @@ class ScopeTest(unittest.TestCase):
         argvs = []
         with mock.patch.object(project_n, "reenter", lambda preset, argv: argvs.append(argv)), \
              mock.patch.object(project_n, "IN_CONTAINER", False):
-            project_n.cmd_lint(project_n.argparse.Namespace(container=True, fix=False, all=False, range="a..b"))
+            project_n.cmd_lint(project_n.argparse.Namespace(container=True, fix=False, all=False, range="a..b", every_includer=False))
         self.assertEqual(argvs[0][-2:], ["--range", "a..b"])
+        self.assertNotIn("--every-includer", argvs[0])
+
+    def test_container_lint_gets_every_includer(self):
+        argvs = []
+        with mock.patch.object(project_n, "reenter", lambda preset, argv: argvs.append(argv)), \
+             mock.patch.object(project_n, "IN_CONTAINER", False):
+            project_n.cmd_lint(project_n.argparse.Namespace(container=True, fix=False, all=False, range="a..b", every_includer=True))
+        self.assertIn("--every-includer", argvs[0])
+
+    def test_the_merge_gate_lints_every_includer(self):
+        steps = []
+        with mock.patch.object(project_n, "commit_range", lambda: None):
+            project_n.check_steps(project_n.argparse.Namespace(container=False, sanitizers=False),
+                                  lambda name, command, *step_args: steps.append((command, step_args)))
+        lint = next(step_args[0] for command, step_args in steps if command is project_n.cmd_lint)
+        self.assertTrue(lint.every_includer)
+        self.assertTrue(project_n.make_parser().parse_args(["lint", "--every-includer"]).every_includer)
+        self.assertFalse(project_n.make_parser().parse_args(["lint", "--range", "a..b"]).every_includer)
 
     def test_container_lint_gets_all(self):
         argvs = []
         with mock.patch.object(project_n, "reenter", lambda preset, argv: argvs.append(argv)), \
              mock.patch.object(project_n, "IN_CONTAINER", False):
-            project_n.cmd_lint(project_n.argparse.Namespace(container=True, fix=False, all=True, range="a..b"))
+            project_n.cmd_lint(project_n.argparse.Namespace(container=True, fix=False, all=True, range="a..b", every_includer=False))
         self.assertIn("--all", argvs[0])
 
     def test_all_covers_every_source(self):
@@ -360,73 +378,174 @@ class ScopeTest(unittest.TestCase):
 
 
 
-UNITS_FILES = {"src/a.cpp": "a", "src/b.cpp": "b", "src/a.hpp": "h"}
-UNITS_DEPS = {"src/a.cpp": frozenset({"src/a.cpp", "src/a.hpp"}), "src/b.cpp": frozenset({"src/b.cpp"})}
+UNITS_FILES = {"src/a.cpp": "a", "src/b.cpp": "b", "src/a.hpp": "h", "src/wide.hpp": "w", "tests/big_tests.cpp": "t"}
+# What each unit's preprocessed text names: wide.hpp has no .cpp of its own and three units reach it.
+UNITS_REACH = {"src/a.cpp": frozenset({"src/a.cpp", "src/a.hpp", "src/wide.hpp"}),
+               "src/b.cpp": frozenset({"src/b.cpp", "src/wide.hpp"}),
+               "tests/big_tests.cpp": frozenset({"tests/big_tests.cpp", "src/a.hpp", "src/b.hpp", "src/wide.hpp"})}
 
 
 class LintUnitsTest(unittest.TestCase):
+    """A diff lints the changed .cpp files and, for a changed header, one unit that includes it; the merge gate every
+    unit that does."""
 
-    def test_a_changed_header_lints_the_units_that_reach_it(self):
-        with temp_repo(UNITS_FILES):
-            self.assertEqual(project_n.lint_units(["src/a.hpp"], UNITS_DEPS), ["src/a.cpp"])
-
-    def test_a_header_every_unit_reaches_lints_every_unit(self):
-        deps = {unit: names | {"src/pch.hpp"} for unit, names in UNITS_DEPS.items()}
-        with temp_repo({**UNITS_FILES, "src/pch.hpp": "p"}):
-            self.assertEqual(project_n.lint_units(["src/pch.hpp"], deps), ["src/a.cpp", "src/b.cpp"])
-
-    def test_a_unit_without_a_record_is_always_linted(self):
-        with temp_repo(UNITS_FILES):
-            self.assertIn("src/b.cpp", project_n.lint_units(["src/a.hpp"], {"src/a.cpp": UNITS_DEPS["src/a.cpp"]}))
-
-    def test_a_record_for_a_deleted_unit_is_ignored(self):
-        deps = {**UNITS_DEPS, "src/gone.cpp": frozenset({"src/gone.cpp", "src/a.hpp"})}
-        with temp_repo(UNITS_FILES):
-            self.assertEqual(project_n.lint_units(["src/a.hpp"], deps), ["src/a.cpp"])
+    def units(self, sources, every=False, reach=None, files=None):
+        reach = UNITS_REACH if reach is None else reach
+        with temp_repo(UNITS_FILES if files is None else files):
+            return project_n.lint_units(sources, {unit: [unit] for unit in reach}, every, lambda entries: reach[entries[0]])
 
     def test_a_changed_source_file_lints_only_itself(self):
-        with temp_repo(UNITS_FILES):
-            self.assertEqual(project_n.lint_units(["src/a.cpp"], UNITS_DEPS), ["src/a.cpp"])
+        self.assertEqual(self.units(["src/b.cpp"]), (["src/b.cpp"], [], []))
 
-    def test_every_source_lints_every_unit(self):
-        with temp_repo(UNITS_FILES):
-            self.assertEqual(project_n.lint_units(project_n.source_files(), {}), ["src/a.cpp", "src/b.cpp"])
+    def test_a_header_a_changed_unit_includes_adds_no_unit(self):
+        self.assertEqual(self.units(["src/b.cpp", "src/wide.hpp"])[0], ["src/b.cpp"])
 
-    def test_a_header_no_record_names_is_reported(self):
-        self.assertEqual(project_n.unreached_headers(["src/new.hpp", "src/a.hpp", "src/a.cpp"], UNITS_DEPS), ["src/new.hpp"])
+    def test_a_changed_header_lints_the_unit_beside_it(self):
+        self.assertEqual(self.units(["src/a.hpp"])[0], ["src/a.cpp"])
+
+    def test_a_header_without_a_unit_beside_it_lints_the_smallest_unit_that_includes_it(self):
+        self.assertEqual(self.units(["src/wide.hpp"])[0], ["src/b.cpp"])
+
+    def test_the_merge_gate_lints_every_unit_that_includes_a_changed_header(self):
+        self.assertEqual(self.units(["src/a.hpp"], every=True)[0], ["src/a.cpp", "tests/big_tests.cpp"])
+        self.assertEqual(self.units(["src/wide.hpp"], every=True)[0], ["src/a.cpp", "src/b.cpp", "tests/big_tests.cpp"])
+
+    def test_a_unit_beside_a_header_it_does_not_include_is_not_its_unit(self):
+        reach = {**UNITS_REACH, "src/a.cpp": frozenset({"src/a.cpp"})}
+        self.assertEqual(self.units(["src/a.hpp"], reach=reach)[0], ["tests/big_tests.cpp"])
+
+    def test_a_header_no_unit_includes_is_reported(self):
+        files = {**UNITS_FILES, "src/new.hpp": "n"}
+        self.assertEqual(self.units(["src/new.hpp", "src/b.cpp"], files=files), (["src/b.cpp"], ["src/new.hpp"], []))
+
+    def test_a_unit_outside_the_database_is_linted_when_it_may_include_a_changed_header(self):
+        # The fuzz targets: the lint build doesn't compile them, so what they include is unknown.
+        files = {**UNITS_FILES, "tests/fuzz/x.cpp": "f", "src/new.hpp": "n"}
+        self.assertEqual(self.units(["src/b.cpp"], files=files)[0], ["src/b.cpp"])
+        self.assertEqual(self.units(["src/a.hpp"], files=files)[0], ["src/a.cpp"])
+        self.assertEqual(self.units(["src/new.hpp"], files=files), (["tests/fuzz/x.cpp"], [], []))
+        self.assertEqual(self.units(["src/a.hpp"], every=True, files=files)[0],
+                         ["src/a.cpp", "tests/big_tests.cpp", "tests/fuzz/x.cpp"])
+
+    def test_a_unit_that_does_not_preprocess_is_named(self):
+        reach = {**UNITS_REACH, "src/a.cpp": None}
+        self.assertEqual(self.units(["src/a.cpp"], reach=reach), (["src/a.cpp"], [], ["src/a.cpp"]))
+        # What it includes is unknown, so the merge gate lints it for any changed header.
+        self.assertEqual(self.units(["src/b.hpp"], every=True, reach=reach), (["src/a.cpp", "tests/big_tests.cpp"], [], ["src/a.cpp"]))
+
+    def test_a_unit_reaches_the_files_the_compilers_rule_names(self):
+        with temp_repo({**UNITS_FILES, "my dir/x.hpp": "x"}) as root:
+            rule = (f"a.o: src/a.cpp ./src/a.hpp \\\n  build/generated/info.hpp /usr/include/x.h \\\n {root}/my\\ dir/x.hpp\n")
+            entry = {"directory": str(root), "file": "src/a.cpp", "arguments": ["clang++", "-c", "src/a.cpp"]}
+            with mock.patch.object(project_n, "dependency_rule", lambda entry: rule):
+                self.assertEqual(project_n.unit_reach([entry]),
+                                 frozenset({"src/a.cpp", "src/a.hpp", "build/generated/info.hpp", "my dir/x.hpp"}))
+            self.assertEqual(project_n.database_units(self.database(root, [entry])), {"src/a.cpp": [entry]})
+            with mock.patch.object(project_n, "dependency_rule", lambda entry: None):  # it doesn't compile
+                self.assertIsNone(project_n.unit_reach([entry]))
+            with mock.patch.object(project_n, "dependency_rule", lambda entry: "a.o: /elsewhere/src/a.cpp src/a.hpp\n"):
+                self.assertIsNone(project_n.unit_reach([entry]))
+
+    def test_the_compiler_is_asked_for_the_rule_without_the_object(self):
+        entry = {"directory": "/r", "file": "src/a.cpp", "arguments": ["/usr/bin/clang++", "-c", "-Isrc", "-o", "build/a.o", "src/a.cpp"]}
+        with mock.patch.object(project_n.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout="a.o: src/a.cpp\n")) as sub:
+            self.assertEqual(project_n.dependency_rule(entry), "a.o: src/a.cpp\n")
+        self.assertEqual(sub.call_args.args[0], ["/usr/bin/clang++", "-Isrc", "-MM", "src/a.cpp"])
+        with mock.patch.object(project_n.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, stdout="")):
+            self.assertIsNone(project_n.dependency_rule(entry))
 
     @staticmethod
-    def build_records(root, records, compiled):
-        """A lint build in root/bdir: XMake's dependency records (unit -> its Lua `depfiles` string, escapes included)
-        and a compile database listing `compiled`."""
-        for unit, depfiles in records.items():
-            record = root / "bdir/.deps/core/linux/x86_64/debug" / f"{unit}.o.d"
-            record.parent.mkdir(parents=True, exist_ok=True)
-            record.write_text(f'{{\n    depfiles = "{depfiles}",\n    values = {{ }}\n}}\n')
-        (root / "bdir/compile_commands.json").write_text(
-            json.dumps([{"directory": str(root), "arguments": ["clang++", unit], "file": unit} for unit in compiled]))
+    def database(root, entries):
+        (root / "bdir").mkdir()
+        (root / "bdir/compile_commands.json").write_text(json.dumps(entries), encoding="utf-8")
         return root / "bdir"
 
-    def test_records_spell_paths_relative_and_absolute(self):
-        with temp_repo(UNITS_FILES) as root:
-            lua_root = str(root).replace("\\", "\\\\")  # as XMake writes a Windows path into a Lua string
-            bdir = self.build_records(root, {"src/a.cpp": "bdir/.objs/core/linux/x86_64/debug/src/__cpp_a.cpp.cpp:   "
-                                             f"src/a.cpp   {lua_root}/src/b.hpp   /opt/pkg/include/x.h\\\n   src/c.hpp\\\n"},
-                                      ["src/a.cpp"])
-            self.assertEqual(project_n.unit_dependencies(bdir),
-                             {"src/a.cpp": frozenset({"src/a.cpp", "src/b.hpp", "src/c.hpp"})})
 
-    def test_records_escape_spaces_in_paths(self):
-        with temp_repo({"my src/a.cpp": "a"}) as root:
-            bdir = self.build_records(root, {"a.cpp": "bdir/__cpp_a.cpp.cpp: my\\\\ src/a.cpp my\\\\ src/a.hpp"},
-                                      ["my src/a.cpp"])
-            self.assertEqual(project_n.unit_dependencies(bdir), {"my src/a.cpp": frozenset({"my src/a.cpp", "my src/a.hpp"})})
+class ChangedLinesTest(unittest.TestCase):
+    """A diff's findings are those on the lines it changed."""
 
-    def test_a_record_lints_build_no_longer_compiles_is_ignored(self):
-        with temp_repo(UNITS_FILES) as root:
-            bdir = self.build_records(root, {"src/a.cpp": "x.o: src/a.cpp", "src/b.cpp": "y.o: src/b.cpp src/a.hpp"},
-                                      ["src/a.cpp"])
-            self.assertEqual(project_n.unit_dependencies(bdir), {"src/a.cpp": frozenset({"src/a.cpp"})})
+    def test_hunks_give_the_new_sides_lines(self):
+        diff = ("diff --git a/src/a.cpp b/src/a.cpp\n--- a/src/a.cpp\n+++ b/src/a.cpp\n@@ -3 +3,2 @@ void F()\n-x\n+y\n+z\n"
+                "@@ -9,0 +11 @@\n+++ b/not/a/header\n"
+                "diff --git a/src/my b.hpp b/src/my b.hpp\n--- a/src/my b.hpp\t\n+++ b/src/my b.hpp\t\n@@ -1,2 +1,2 @@\n-a\n-b\n+c\n+d\n")
+        self.assertEqual(project_n.hunk_lines(diff), {"src/a.cpp": [(3, 4), (11, 11)], "src/my b.hpp": [(1, 2)]})
+
+    def test_a_deletion_counts_the_lines_on_either_side_of_it(self):
+        # What it removed can leave a finding there: a variable's last use, a block's only statement.
+        diff = "diff --git a/src/a.cpp b/src/a.cpp\n--- a/src/a.cpp\n+++ b/src/a.cpp\n@@ -5,2 +4,0 @@\n-x\n-y\n@@ -1 +0,0 @@\n-z\n"
+        self.assertEqual(project_n.hunk_lines(diff), {"src/a.cpp": [(4, 5), (1, 1)]})
+
+    def test_a_deleted_file_has_no_lines(self):
+        diff = "diff --git a/src/a.cpp b/src/a.cpp\ndeleted file mode 100644\n--- a/src/a.cpp\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n"
+        self.assertEqual(project_n.hunk_lines(diff), {})
+
+    def test_committed_and_uncommitted_changes_count_and_a_new_file_is_changed_throughout(self):
+        with temp_repo({"src/a.cpp": "1\n2\n3\n4\n5\n", "src/b.hpp": "1\n2\n", "src/c.cpp": "1\n"}) as root:
+            git(root, "switch", "-q", "-c", "topic")
+            (root / "src/a.cpp").write_text("1\ntwo\n3\n4\n5\n")
+            git(root, "commit", "-q", "--no-verify", "-am", "change a")
+            (root / "src/a.cpp").write_text("1\ntwo\n3\n4\nfive\nsix\n")
+            (root / "src/new.hpp").write_text("1\n")
+            self.assertEqual(project_n.changed_lines("main..HEAD", ["src/a.cpp", "src/new.hpp"]),
+                             {"src/a.cpp": [(2, 2), (5, 6)], "src/new.hpp": None})
+            self.assertEqual(project_n.changed_lines("HEAD..HEAD", ["src/a.cpp"]), {"src/a.cpp": [(5, 6)]})
+
+    def test_the_fix_pass_gets_the_changed_lines(self):
+        lines = {"src/a.cpp": [(2, 2), (5, 6)], "src/new.hpp": None}
+        self.assertEqual(json.loads(project_n.line_filter(lines)),
+                         [{"name": "src/a.cpp", "lines": [[2, 2], [5, 6]]}, {"name": "src/new.hpp"}])
+        with mock.patch.object(project_n.subprocess, "run") as sub, contextlib.redirect_stdout(io.StringIO()):
+            project_n.tidy_fix(Path("build/x"), ["src/a.cpp"], lines)
+            project_n.tidy_fix(Path("build/x"), ["src/a.cpp"])
+        filtered, whole = (call.args[0] for call in sub.call_args_list)
+        self.assertIn(f"--line-filter={project_n.line_filter(lines)}", filtered)
+        self.assertFalse([a for a in whole if str(a).startswith("--line-filter")])
+
+
+TREE_FILES = {"xmake.lua": "x", "tests/xmake.lua": "t", "pixi.lock": "p", "src/a.cpp": "a", "src/a.hpp": "h"}
+
+
+class LintTreeTest(unittest.TestCase):
+    """lint configures its build folder and writes the compile database only when what they come from changed."""
+
+    def tree(self):
+        """(lint_tree's result, the XMake commands it ran)."""
+        ran = []
+
+        def fake_run(cmd, env=None, **kwargs):
+            ran.append(cmd[1])
+            if cmd[1] == "project":
+                Path(project_n.ROOT, cmd[-1]).mkdir(parents=True, exist_ok=True)
+                Path(project_n.ROOT, cmd[-1], "compile_commands.json").write_text("[]")
+
+        with mock.patch.object(project_n, "run", fake_run), mock.patch.object(project_n, "xmake_env", lambda bdir: {}):
+            return project_n.lint_tree(), ran
+
+    def test_an_unchanged_tree_runs_no_xmake(self):
+        with temp_repo(TREE_FILES) as root:
+            (bdir, made), ran = self.tree()
+            self.assertEqual((made, ran), (True, ["f", "project"]))
+            (root / "src/a.cpp").write_text("an edit changes no flag")
+            (root / "src/a.hpp").write_text("nor does a header's")
+            self.assertEqual(self.tree(), ((bdir, False), []))
+
+    def test_a_build_file_a_new_unit_or_a_lost_database_refreshes_it(self):
+        with temp_repo(TREE_FILES) as root:
+            (bdir, _), _ = self.tree()
+            for change in (lambda: (root / "tests/xmake.lua").write_text("another flag"),
+                           lambda: (root / "src/new.cpp").write_text("a new unit"),
+                           lambda: (root / "pixi.lock").write_text("another toolchain"),
+                           lambda: (root / bdir / "compile_commands.json").unlink()):
+                change()
+                self.assertEqual(self.tree(), ((bdir, True), ["f", "project"]))
+                self.assertEqual(self.tree(), ((bdir, False), []))
+
+    def test_asked_to_it_refreshes_a_current_tree(self):
+        with temp_repo(TREE_FILES):
+            self.tree()
+            with mock.patch.object(project_n, "run", lambda cmd, env=None: None), \
+                    mock.patch.object(project_n, "xmake_env", lambda bdir: {}):
+                self.assertTrue(project_n.lint_tree(refresh=True)[1])
 
 
 class StagedFormatTest(unittest.TestCase):
@@ -1967,7 +2086,7 @@ class NonUtf8ListingTest(unittest.TestCase):
 
     def test_lint_reports_a_non_utf8_source_before_any_step_that_decodes_it(self):
         with temp_repo({"src/a.cpp": b"auto s = \"caf\xe9\";\n"}):
-            args = project_n.argparse.Namespace(container=False, fix=False, all=True, range=None)
+            args = project_n.argparse.Namespace(container=False, fix=False, all=True, range=None, every_includer=False)
             with mock.patch.object(project_n, "IN_CONTAINER", True), self.assertRaises(project_n.Fail) as raised:
                 project_n.cmd_lint(args)
             self.assertIn("src/a.cpp: not valid UTF-8", str(raised.exception))
@@ -3566,9 +3685,9 @@ class ParallelTidyTest(unittest.TestCase):
     QUILL = "/home/dev/.xmake/packages/q/quill/include/quill/core/InlinedVector.h"
     IGNORED = f"{QUILL}:132:7: error: Out of bound access [clang-analyzer-security.ArrayBound,-warnings-as-errors]\n"
 
-    def tidy(self, results, fix=False):
-        """tidy_units over the units in `results` ({unit: (output, returncode)}): (verdict, units run, units the serial
-        fix pass got or None, what was printed)."""
+    def tidy(self, results, fix=False, lines=None):
+        """tidy_units over the units in `results` ({unit: (output, returncode)}), reporting the changed `lines` (None:
+        every line): (verdict, units run, units the serial fix pass got or None, what was printed)."""
         ran, fixed = [], []
 
         def one(bdir, unit, cache=None):
@@ -3576,9 +3695,9 @@ class ParallelTidyTest(unittest.TestCase):
             return results[unit]
 
         with mock.patch.object(project_n, "tidy_one", one), \
-                mock.patch.object(project_n, "tidy_fix", lambda bdir, units: fixed.append(units)), \
+                mock.patch.object(project_n, "tidy_fix", lambda bdir, units, lines=None: fixed.append(units)), \
                 contextlib.redirect_stdout(io.StringIO()) as out:
-            verdict = project_n.tidy_units(Path("build/linux-clang/debug"), list(results), fix)
+            verdict = project_n.tidy_units(Path("build/linux-clang/debug"), list(results), fix, lines=lines)
         return verdict, ran, fixed, out.getvalue()
 
     def test_clean_units_pass(self):
@@ -3656,6 +3775,53 @@ class ParallelTidyTest(unittest.TestCase):
         verdict, _, _, out = self.tidy({"src/a.cpp": (quill + finding, 1)})
         self.assertEqual(verdict, (True, 1))
         self.assertEqual(out, finding)
+
+    def changed(self, name, line):
+        return f"{name}:{line}:1: error: use 'using' instead of 'typedef' [modernize-use-using]\n   {line} | typedef int X;\n"
+
+    def test_a_finding_on_a_changed_line_fails_and_one_on_an_unchanged_line_of_the_file_does_not(self):
+        on, off = self.changed(f"{project_n.ROOT}/src/a.cpp", 7), self.changed(f"{project_n.ROOT}/src/a.cpp", 9)
+        verdict, _, fixed, out = self.tidy({"src/a.cpp": (on + off, 1)}, fix=True, lines={"src/a.cpp": [(3, 3), (6, 7)]})
+        self.assertEqual(verdict, (True, 0))
+        self.assertEqual(out, on + "lint: 1 finding(s) on unchanged lines not shown (`lint --all` reports them)\n")
+        self.assertEqual(fixed, [["src/a.cpp"]])
+        verdict, _, fixed, out = self.tidy({"src/a.cpp": (off, 1)}, fix=True, lines={"src/a.cpp": [(3, 3), (6, 7)]})
+        self.assertEqual(verdict, (False, 0))
+        self.assertNotIn("modernize", out)
+        self.assertEqual(fixed, [])
+
+    def test_a_changed_headers_finding_is_reported_however_the_unit_spells_its_path(self):
+        lines = {"src/core/types.hpp": [(37, 37)], "tests/support/x.hpp": [(2, 4)]}
+        for spelling in ("./src/core/types.hpp", "src/core/types.hpp", f"{project_n.ROOT}/src/core/types.hpp",
+                         f"{project_n.ROOT}/tests/unit/../../src/core/types.hpp"):
+            verdict, _, _, out = self.tidy({"src/a.cpp": (self.changed(spelling, 37), 1)}, lines=lines)
+            self.assertEqual((verdict, out.count("modernize")), ((True, 0), 1), spelling)
+        # A header under tests/, which only a checkout at /src reports (HeaderFilterRegex).
+        self.assertTrue(self.tidy({"tests/a.cpp": (self.changed(f"{project_n.ROOT}/tests/support/x.hpp", 3), 1)}, lines=lines)[0][0])
+        # The same header's unchanged line, and an unchanged header of the same name elsewhere.
+        self.assertFalse(self.tidy({"src/a.cpp": (self.changed("src/core/types.hpp", 38), 1)}, lines=lines)[0][0])
+        self.assertFalse(self.tidy({"src/a.cpp": (self.changed("src/gfx/types.hpp", 37), 1)}, lines=lines)[0][0])
+
+    def test_a_finding_whose_note_is_on_a_changed_line_is_reported(self):
+        # An analyzer path: the division is in an unchanged header, the call that passes the zero is the change.
+        finding = (f"{project_n.ROOT}/src/h.hpp:3:18: error: Division by zero [clang-analyzer-core.DivideZero,-warnings-as-errors]\n"
+                   f"    3 |     return total / parts;\n{project_n.ROOT}/src/b.cpp:2:21: note: Calling 'Share'\n")
+        self.assertTrue(self.tidy({"src/b.cpp": (finding, 1)}, lines={"src/b.cpp": [(2, 2)]})[0][0])
+        self.assertFalse(self.tidy({"src/b.cpp": (finding, 1)}, lines={"src/b.cpp": [(5, 5)]})[0][0])
+
+    def test_a_new_file_reports_every_line(self):
+        verdict, _, _, _ = self.tidy({"src/a.cpp": (self.changed("src/a.cpp", 90), 1)}, lines={"src/a.cpp": None})
+        self.assertTrue(verdict[0])
+
+    def test_a_unit_that_does_not_compile_fails_on_any_line(self):
+        out = f"{project_n.ROOT}/src/a.cpp:3:10: error: 'x.hpp' file not found [clang-diagnostic-error]\n"
+        verdict, _, _, printed = self.tidy({"src/a.cpp": (out, 1)}, lines={"src/a.cpp": [(40, 41)]})
+        self.assertTrue(verdict[0])
+        self.assertEqual(printed, out)
+
+    def test_an_ignored_finding_stays_ignored_under_changed_lines(self):
+        verdict, _, _, out = self.tidy({"src/a.cpp": (self.IGNORED, 1)}, lines={"src/a.cpp": [(1, 1)]})
+        self.assertEqual((verdict, out), ((False, 1), ""))
 
     def test_a_shared_header_finding_prints_once(self):
         finding = self.FINDING.format(root=project_n.ROOT)
@@ -3849,7 +4015,7 @@ class TidyCacheTest(unittest.TestCase):
 
     def test_a_failing_cached_unit_is_still_fixed(self):
         fixed = []
-        with mock.patch.object(project_n, "tidy_fix", lambda bdir, units: fixed.append(units)), \
+        with mock.patch.object(project_n, "tidy_fix", lambda bdir, units, lines=None: fixed.append(units)), \
                 contextlib.redirect_stdout(io.StringIO()) as out:
             project_n.tidy_units(self.BDIR, [self.UNIT], False, self.cache)
             verdict = project_n.tidy_units(self.BDIR, [self.UNIT], True, self.cache)
