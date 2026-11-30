@@ -189,6 +189,9 @@ reason_no_save:
 reason_damaged:
   en: "the save is damaged"
   zh: "存档已损坏"
+reason_unreadable:
+  en: "the save couldn't be read (see the log)"
+  zh: "存档读取失败（详见日志）"
 reason_other_version:
   en: "the save is from another version of the game"
   zh: "存档来自另一版本的游戏"

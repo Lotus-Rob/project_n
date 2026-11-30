@@ -45,24 +45,34 @@ struct SaveFileError {
 /// may not write, or anything else. Compared by condition, so Win32 codes map as POSIX ones do.
 [[nodiscard]] SaveFailure SaveFailureOf(std::error_code error);
 
-/// Writes `state` (at most MAX_SAVE_BYTES) compressed to `path`, creating its folder. Once it
-/// returns, the save survives a crash and a power loss: the bytes go to a temporary file beside
-/// `path` and are flushed to the disk, the previous save at `path` is renamed to BackupOf(path),
-/// the temporary file is renamed to `path`, and the folder is flushed. A crash between the renames
-/// leaves the backup and no slot. With Backup::None the first rename is skipped: the temporary file
-/// replaces `path` and no backup is made. The temporary file is removed on every failure, and the
-/// previous save is kept except in two cases: the final rename failing after the backup rename (no
-/// slot, the previous save only at BackupOf(path), which Saves::Read recovers), and the folder's flush
-/// failing after the new save is in place (reported as a failure although the slot holds the new save).
+/// Writes `state` (at most MAX_SAVE_BYTES) compressed to `path`, creating its folder. The bytes go to a
+/// temporary file beside `path` and are flushed to the disk, the previous save at `path` is renamed to
+/// BackupOf(path), and the temporary file is renamed to `path`. A crash between the renames leaves the
+/// backup and no slot. With Backup::None the first rename is skipped: the temporary file replaces `path`
+/// and an existing backup stays. The temporary file is removed on every failure.
+///
+/// What survives a power loss once it returns: on Linux and the other POSIX systems, the file (fsync) and
+/// the folder holding the renames, and the topmost folder a write created in its parent, are flushed
+/// (a filesystem that can't flush a folder is taken as done; any other failure of a folder's flush is
+/// logged as a warning and the write still succeeds). On macOS the flushes are full ones (F_FULLFSYNC,
+/// or fsync where the filesystem lacks it). On Windows the file is flushed and both renames are
+/// MoveFileEx with write-through, which returns once the move is on the disk; a new folder's entry is
+/// left to the filesystem.
+///
+/// The previous save is kept in every failure but one: when the rename into the slot fails after the
+/// slot was renamed to the backup, the backup is renamed back (best effort), so the slot keeps the
+/// previous save; only if that fails too is there no slot, the previous save only at BackupOf(path),
+/// which Saves::Read recovers.
 [[nodiscard]] std::expected<void, SaveFileError> WriteSaveFile(
     const std::filesystem::path& path,
     std::span<const std::byte> state,
     Backup backup = Backup::Keep
 );
 
-/// Reads the state saved at `path`. A missing file is refused as NoSave, a save of another
-/// SAVE_FILE_VERSION as OtherVersion, and everything else (an unreadable file, a wrong header, sizes
-/// that don't add up, bytes that don't decompress to exactly the size and checksum recorded) as Damaged.
+/// Reads the state saved at `path`. A missing file is refused as NoSave, a file that is there but can't
+/// be opened or read (locked, not permitted, a folder, an I/O error) as Unreadable, a save of another
+/// SAVE_FILE_VERSION as OtherVersion, and everything else (a wrong header, sizes that don't add up,
+/// bytes that don't decompress to exactly the size and checksum recorded) as Damaged.
 [[nodiscard]] std::expected<std::vector<std::byte>, LoadRefusal> ReadSaveFile(const std::filesystem::path& path);
 
 } // namespace core

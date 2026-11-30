@@ -29,6 +29,7 @@ enum class LoadFailure : u8 {
     NoFolder,     ///< There is no folder for saves.
     NoSave,       ///< There is no save to read.
     Damaged,      ///< The file can't be read back as it was written.
+    Unreadable,   ///< The file is there but couldn't be read: locked, not permitted, or an I/O error.
     OtherVersion, ///< The save was written by another version of the game.
     OtherWorld,   ///< The save's world doesn't match the world this game builds.
     Malformed,    ///< The save reads but doesn't hold a state the game can apply.

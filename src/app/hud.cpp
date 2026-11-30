@@ -54,20 +54,25 @@ f32 FractionOf(i64 value, i64 most) {
 }
 
 /// The string telling why a save wasn't written, in SaveFailure's order.
-constexpr std::array<core::StringId, 4> SAVE_REASONS{ { core::StringId::ReasonNoFolder,
-                                                        core::StringId::ReasonDiskFull,
-                                                        core::StringId::ReasonNotAllowed,
-                                                        core::StringId::ReasonSaveOther } };
+constexpr auto SAVE_REASONS = std::to_array<core::StringId>({
+    core::StringId::ReasonNoFolder,
+    core::StringId::ReasonDiskFull,
+    core::StringId::ReasonNotAllowed,
+    core::StringId::ReasonSaveOther,
+});
 
 static_assert(SAVE_REASONS.size() == core::SAVE_FAILURES, "a reason string for each way a save fails");
 
 /// The string telling why a load was refused, in LoadFailure's order.
-constexpr std::array<core::StringId, 6> LOAD_REASONS{ { core::StringId::ReasonNoFolder,
-                                                        core::StringId::ReasonNoSave,
-                                                        core::StringId::ReasonDamaged,
-                                                        core::StringId::ReasonOtherVersion,
-                                                        core::StringId::ReasonOtherWorld,
-                                                        core::StringId::ReasonMalformed } };
+constexpr auto LOAD_REASONS = std::to_array<core::StringId>({
+    core::StringId::ReasonNoFolder,
+    core::StringId::ReasonNoSave,
+    core::StringId::ReasonDamaged,
+    core::StringId::ReasonUnreadable,
+    core::StringId::ReasonOtherVersion,
+    core::StringId::ReasonOtherWorld,
+    core::StringId::ReasonMalformed,
+});
 
 static_assert(LOAD_REASONS.size() == core::LOAD_FAILURES, "a reason string for each way a load is refused");
 

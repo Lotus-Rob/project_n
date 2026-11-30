@@ -234,6 +234,16 @@ TEST_CASE("a save whose final rename fails leaves no temporary file beside it") 
     CHECK_FALSE(temporaryLeft);
 }
 
+TEST_CASE("a slot that is a folder is refused as unreadable, not damaged") {
+    const Scratch scratch{ "unreadable" };
+    const std::filesystem::path path = scratch.Folder() / "slot.pns";
+    std::filesystem::create_directories(path);
+
+    const auto read = core::ReadSaveFile(path);
+    REQUIRE_FALSE(read.has_value());
+    CHECK(read.error().kind == core::LoadFailure::Unreadable);
+}
+
 TEST_CASE("a save whose checksum doesn't match its contents is refused as its checksum") {
     constexpr std::size_t SIZE = 5'000;
     constexpr std::size_t CHECKSUM_AT = sizeof(u64) + sizeof(u32) + (2 * sizeof(u64)); // after the magic, version and sizes

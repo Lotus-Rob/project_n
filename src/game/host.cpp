@@ -1928,9 +1928,9 @@ std::expected<void, HostRefusal> Host::Read(core::Reader& archive, u64 simulatio
 
 core::LoadFailure FailureOf(Refused reason) {
     using enum core::LoadFailure;
-    // A table rather than a switch, which Clang's warnings reject either way: its size check against REFUSED_REASONS fails
-    // the build when a reason is added without its kind.
-    static constexpr std::array<core::LoadFailure, 28> KINDS{ {
+    // A table rather than a switch, which Clang's warnings reject either way: sized by its entries, it fails the size
+    // check against REFUSED_REASONS when a reason is added without its kind.
+    static constexpr auto KINDS = std::to_array<core::LoadFailure>({
         Malformed,    // Truncated
         OtherVersion, // Format
         Malformed,    // UnknownScene
@@ -1959,21 +1959,21 @@ core::LoadFailure FailureOf(Refused reason) {
         Malformed,    // AimsAtMissing
         Malformed,    // FlashesStartLate
         Malformed,    // SealsStartLate
-    } };
+    });
     static_assert(KINDS.size() == REFUSED_REASONS, "a kind for every check");
     return KINDS.at(std::to_underlying(reason));
 }
 
 std::string Describe(const HostRefusal& refusal) {
-    static constexpr std::array<std::string_view, 4> SECTIONS{ {
+    static constexpr auto SECTIONS = std::to_array<std::string_view>({
         "the save's header",
         "the save's world",
         "the save's scratch world",
         "the save's scene",
-    } };
+    });
     static_assert(SECTIONS.size() == std::size_t{ std::to_underlying(SaveSection::Scene) } + 1, "a name per section");
     // Each follows its section's name.
-    static constexpr std::array<std::string_view, 28> FAILED{ {
+    static constexpr auto FAILED = std::to_array<std::string_view>({
         "is cut short or holds a value that can't be read",
         "is in another format",
         "names a scene this game doesn't have",
@@ -2002,7 +2002,7 @@ std::string Describe(const HostRefusal& refusal) {
         "holds a volley aiming at a living target that is no creature there",
         "holds a flash that starts after the save was made",
         "holds a seal that starts after the save was made",
-    } };
+    });
     static_assert(FAILED.size() == REFUSED_REASONS, "words for every check");
     std::string text =
         std::format("{} {}", SECTIONS.at(std::to_underlying(refusal.section)), FAILED.at(std::to_underlying(refusal.reason)));

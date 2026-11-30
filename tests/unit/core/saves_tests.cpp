@@ -252,4 +252,68 @@ TEST_CASE("a slot kept without a backup writes no backup and is never read from 
     CHECK(read.error().kind == core::LoadFailure::Damaged);
 }
 
+TEST_CASE("a save written after a read fell back to the backup leaves that backup alone") {
+    constexpr std::size_t SIZE = 1'000;
+    constexpr u8 FIRST = 1;
+    constexpr u8 SECOND = 2;
+    constexpr u8 THIRD = 3;
+    constexpr u8 FOURTH = 4;
+    constexpr std::uintmax_t CUT = 10;
+    const Folder folder{ "keep_good_backup" };
+    core::Jobs jobs{ 2 };
+    core::Saves saves(folder.Slot(), jobs);
+    saves.Write(State(SIZE, FIRST));
+    saves.Write(State(SIZE, SECOND));
+    saves.Write(State(SIZE, THIRD));
+    REQUIRE(jobs.WaitForBackground());
+    std::filesystem::resize_file(folder.Slot(), CUT);
+    const auto read = saves.Read();
+    REQUIRE(read.has_value());
+    REQUIRE(read->fromBackup);
+
+    saves.Write(State(SIZE, FOURTH));
+    REQUIRE(jobs.WaitForBackground());
+    const auto backup = core::ReadSaveFile(core::BackupOf(folder.Slot()));
+    REQUIRE(backup.has_value());
+    CHECK(*backup == State(SIZE, SECOND));
+    const auto slot = core::ReadSaveFile(folder.Slot());
+    REQUIRE(slot.has_value());
+    CHECK(*slot == State(SIZE, FOURTH));
+}
+
+TEST_CASE("a slot that can't be read is refused as unreadable, its backup untouched") {
+    constexpr std::size_t SIZE = 1'000;
+    const Folder folder{ "unreadable" };
+    core::Jobs jobs{ 2 };
+    core::Saves saves(folder.Slot(), jobs);
+    saves.Write(State(SIZE, 1));
+    REQUIRE(jobs.WaitForBackground());
+    std::filesystem::rename(folder.Slot(), core::BackupOf(folder.Slot()));
+    std::filesystem::create_directories(folder.Slot());
+    const auto read = saves.Read();
+    REQUIRE_FALSE(read.has_value());
+    CHECK(read.error().kind == core::LoadFailure::Unreadable);
+}
+
+TEST_CASE("a slot of another file version is refused as its version, though its backup is good") {
+    constexpr std::size_t SIZE = 1'000;
+    constexpr std::streamoff VERSION_AT = sizeof(u64);
+    constexpr u32 NEXT_VERSION = core::SAVE_FILE_VERSION + 1;
+    const Folder folder{ "other_version" };
+    core::Jobs jobs{ 2 };
+    core::Saves saves(folder.Slot(), jobs);
+    saves.Write(State(SIZE, 1));
+    saves.Write(State(SIZE, 2));
+    REQUIRE(jobs.WaitForBackground());
+    {
+        std::fstream file{ folder.Slot(), std::ios::in | std::ios::out | std::ios::binary };
+        file.seekp(VERSION_AT);
+        const auto bytes = std::bit_cast<std::array<char, sizeof(u32)>>(NEXT_VERSION);
+        file.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    }
+    const auto read = saves.Read();
+    REQUIRE_FALSE(read.has_value());
+    CHECK(read.error().kind == core::LoadFailure::OtherVersion);
+}
+
 } // namespace
