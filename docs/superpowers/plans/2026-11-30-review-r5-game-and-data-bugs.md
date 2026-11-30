@@ -8,7 +8,7 @@
 
 **Tech Stack:** C++23, yaml-cpp, EnTT, doctest.
 
-**Status:** awaiting the user's review.
+**Status:** approved by the user (2026-11-30), every call as written.
 
 **Spec:** `docs/superpowers/specs/2026-11-25-review-mediums-design.md`, area **R5. Game and data bugs** (full; plan only; one task per bug, test-first), and its rows in "Backlog items folded into the areas" (audit 6, audit 15, seal sprites against the scene's list, YAML alias amplification). Findings, all in `docs/reviews/2026-11-25-full-codebase-review/`: GAME-COMBAT-01; GAME-HOST-A-01 (+ GAME-HOST-B-05's map half, SPECS-BUILT-B-10 and GD-WORLD-SIM-06 noted below); GD-TOI-COVERAGE-07 (+ GAME-COMBAT-02, GAME-COMBAT-03, GD-COMBAT-SYSTEMS-12, -13, -14, GAME-COMBAT-04); DATA-COMBAT-01 (+ DATA-COMBAT-03, and DATA-COMBAT-02's duplicate refusal helper).
 
