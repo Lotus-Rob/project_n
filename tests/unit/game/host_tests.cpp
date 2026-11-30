@@ -1235,9 +1235,17 @@ TEST_CASE("glows leave the state hash alone") {
     CHECK(published.StateHash() == plain.StateHash());
 }
 
-// The portal's point in `scene`, which must have one, in a game on the small test data (the world's follows its map).
+// Tiles large enough that the world's portal, 560 units west and 200 north of the start tile's centre, lies on the map.
+constexpr f32 PORTAL_TILE = 5.0F * test::small::TILE;
+
+// The small test data on tiles of PORTAL_TILE: the data the portal tests walk on.
+core::GameData PortalData() {
+    return test::SmallData(false, PORTAL_TILE);
+}
+
+// The portal's point in `scene`, which must have one, in a game on PortalData() (the world's follows its map).
 core::Vec2 PortalOf(core::SceneKey scene) {
-    game::Host host(test::TestManifest(), scene, test::SmallData());
+    game::Host host(test::TestManifest(), scene, PortalData());
     const std::optional<core::Vec2> portal = host.Portal();
     REQUIRE(portal.has_value());
     return portal.value_or(core::Vec2{});
@@ -1254,7 +1262,7 @@ void StepTo(
 ) {
     const core::Vec2 away = target - FootOf(host, host.Player());
     const f32 distance = std::hypot(away.x, away.y);
-    core::GameData data = test::SmallData(); // the data the hosts here walk on, the walk speed aside
+    core::GameData data = PortalData(); // the data the hosts here walk on, the walk speed aside
     data.cultivator.walkSpeed = distance;
     host.SetData(data);
     host.Tick(At(tick), { .actions = actions, .held = { .move = away * (1.0F / distance) } }, events);
@@ -1279,7 +1287,7 @@ constexpr std::array<std::pair<core::SceneKey, core::SceneKey>, 3> PORTAL_LEADS{
 TEST_CASE("stepping onto the portal asks for the next walkable scene") {
     for (const auto& [scene, next] : PORTAL_LEADS) {
         CAPTURE(game::SceneName(scene));
-        game::Host host(test::TestManifest(), scene, test::SmallData());
+        game::Host host(test::TestManifest(), scene, PortalData());
         std::vector<core::Event> events;
         StepTo(host, 1, PortalOf(scene), events);
         const std::optional<core::SceneFacts> requested = host.Requested();
@@ -1392,7 +1400,7 @@ TEST_CASE("arriving through a portal lands off the next scene's portal") {
     constexpr u64 FIRST_TICKS = 3;
     for (const auto& [scene, next] : PORTAL_LEADS) {
         CAPTURE(game::SceneName(scene));
-        game::Host host(test::TestManifest(), scene, test::SmallData());
+        game::Host host(test::TestManifest(), scene, PortalData());
         std::vector<core::Event> events;
         StepTo(host, 1, PortalOf(scene), events);
         REQUIRE(host.Requested().has_value());
@@ -3121,9 +3129,10 @@ TEST_CASE("leaving the world map drops the route") {
     CHECK(PublishedSnapshot(*world.host).route.empty());
 }
 
-/// The small test data with the cultivator's sight cut to `sight`, so a walk along its top row leaves tiles unexplored.
-core::GameData SmallDataSeeing(u32 sight) {
-    core::GameData data = test::SmallData();
+/// The small test data on tiles of `tileSize` with the cultivator's sight cut to `sight`, so a walk along its top row leaves
+/// tiles unexplored.
+core::GameData SmallDataSeeing(u32 sight, f32 tileSize = test::small::TILE) {
+    core::GameData data = test::SmallData(false, tileSize);
     data.cultivator.sight = sight;
     return data;
 }
@@ -3298,7 +3307,7 @@ TEST_CASE("coming back to the world map explores round where the cultivator land
 }
 
 TEST_CASE("leaving the world map through its portal and coming back keeps the explored tiles and explores the landing") {
-    const core::GameData data = SmallDataSeeing(1);
+    const core::GameData data = SmallDataSeeing(1, PORTAL_TILE);
     const core::WorldMap& map = *data.world;
     game::Host host(test::TestManifest(), game::WORLD_SCENE, data);
     std::vector<core::Event> events;
@@ -3793,6 +3802,76 @@ TEST_CASE("the cultivator's walk changes no hash") {
         REQUIRE(Draws(PlayerDrawn(*plain), SpriteId::Cultivator));
     }
     CHECK(drawn->StateHash() == plain->StateHash());
+}
+
+// A host in the world scene on the small test map, its cultivator standing at `foot`.
+std::unique_ptr<game::Host> HostStandingAt(core::Vec2 foot) {
+    core::State state{ game::DOMAINS, 1 };
+    const auto [player, entity] = state.Create(game::ACTIVE, core::IdRange::Scene);
+    state[game::ACTIVE].Entities().emplace<game::Body>(entity, foot, foot);
+    const std::vector<std::byte> bytes = test::ArenaSave(
+        state, player, std::nullopt, std::nullopt, std::nullopt, game::WORLD_SCENE, game::WORLD_VERSION, game::ACTIVE_VERSION
+    );
+    auto host = std::make_unique<game::Host>(test::TestManifest(), game::ARENA_SCENE, test::SmallData());
+    core::Reader reader{ bytes };
+    REQUIRE(host->Load(reader, 1));
+    host->EnterScene();
+    return host;
+}
+
+// The area the small test map covers.
+core::Rect SmallMapArea() {
+    const std::shared_ptr<const core::WorldMap> held = test::SmallWorld();
+    const core::WorldMap& map = *held;
+    return { .min = {},
+             .max = { .x = static_cast<f32>(map.Columns()) * map.TileSize(),
+                      .y = static_cast<f32>(map.Rows()) * map.TileSize() } };
+}
+
+// Where the cultivator stands after `held` for ten ticks from `foot` on the world scene.
+core::Vec2 HeldTenTicksFrom(core::Vec2 foot, core::Vec2 held) {
+    constexpr u64 TICKS = 10;
+    const std::unique_ptr<game::Host> host = HostStandingAt(foot);
+    for (u64 tick = 1; tick <= TICKS; ++tick) {
+        Tick(*host, tick, { .actions = {}, .held = { .move = held } });
+    }
+    return FootOf(*host, host->Player());
+}
+
+TEST_CASE("held movement stops at each edge of the world map") {
+    const core::Rect area = SmallMapArea();
+    const f32 half = game::BuiltInData().cultivator.walkSpeed / 2.0F; // inside by less than a step
+    const core::Vec2 middle{ .x = area.max.x / 2.0F, .y = area.max.y / 2.0F };
+    const core::Vec2 west = HeldTenTicksFrom({ .x = area.min.x + half, .y = middle.y }, { .x = -1.0F, .y = 0.0F });
+    const core::Vec2 east = HeldTenTicksFrom({ .x = area.max.x - half, .y = middle.y }, { .x = 1.0F, .y = 0.0F });
+    const core::Vec2 north = HeldTenTicksFrom({ .x = middle.x, .y = area.min.y + half }, { .x = 0.0F, .y = -1.0F });
+    const core::Vec2 south = HeldTenTicksFrom({ .x = middle.x, .y = area.max.y - half }, { .x = 0.0F, .y = 1.0F });
+    CHECK(west.x == area.min.x);
+    CHECK(east.x == area.max.x);
+    CHECK(north.y == area.min.y);
+    CHECK(south.y == area.max.y);
+    CHECK(core::Contains(area, west));
+    CHECK(core::Contains(area, east));
+    CHECK(core::Contains(area, north));
+    CHECK(core::Contains(area, south));
+}
+
+TEST_CASE("held movement into a corner stops at the corner") {
+    const core::Rect area = SmallMapArea();
+    const f32 half = game::BuiltInData().cultivator.walkSpeed / 2.0F;
+    const core::Vec2 foot = HeldTenTicksFrom({ .x = area.max.x - half, .y = area.max.y - half }, { .x = 1.0F, .y = 1.0F });
+    CHECK(SamePoint(foot, area.max));
+}
+
+TEST_CASE("held movement on the arena isn't clamped to the world map") {
+    const core::Rect area = SmallMapArea();
+    core::GameData data = test::SmallData();
+    data.cultivator.walkSpeed = area.max.x; // one step crosses the whole map
+    game::Host host(test::TestManifest(), game::ARENA_SCENE, data);
+    const core::Vec2 before = FootOf(host, host.Player());
+    Tick(host, 1, { .actions = {}, .held = HELD_RIGHT });
+    CHECK(FootOf(host, host.Player()).x == doctest::Approx(before.x + area.max.x));
+    CHECK_FALSE(core::Contains(area, FootOf(host, host.Player())));
 }
 
 } // namespace

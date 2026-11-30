@@ -204,11 +204,11 @@ inline constexpr core::TravelRules TRAVEL{ .sharePerMille = 60,
     return std::make_shared<const core::Names>(std::move(names));
 }
 
-/// game::BuiltInData() with the small map (SmallWorld(`secondProfile`)) and names (SmallNames()): enough for a world scene,
-/// whose world, of 200 NPCs, is made in a moment.
-[[nodiscard]] inline core::GameData SmallData(bool secondProfile = false) {
+/// game::BuiltInData() with the small map (SmallWorld(`secondProfile`, no travel, `tileSize`)) and names (SmallNames()):
+/// enough for a world scene, whose world, of 200 NPCs, is made in a moment.
+[[nodiscard]] inline core::GameData SmallData(bool secondProfile = false, f32 tileSize = small::TILE) {
     core::GameData data = game::BuiltInData();
-    data.world = SmallWorld(secondProfile);
+    data.world = SmallWorld(secondProfile, {}, tileSize);
     data.names = SmallNames();
     return data;
 }

@@ -579,26 +579,25 @@ bool ClockFits(u64 worldTicks, u64 months) {
            (month == months || (month > months && month - months == 1 && worldTicks % TICKS_PER_MONTH == 0));
 }
 
-/// Whether `world`, read from a save, holds together for `map` (null for a world that never shows the world map: a dev
-/// scene's, or the game's in a game without the map): every NPC placed for it (NpcsPlaced()), its clock within its month
-/// steps (ClockFits()), its explored tiles the map's (core::FogBitsFit(): none without one), its sight no farther than
-/// core::MAX_SIGHT, and neither paused, keeping a place on the map nor seeing any distance without one; a place kept is
-/// a finite point.
-bool WorldFits(const WorldState& world, const core::WorldMap* map) {
-    const bool placeFits =
-        !world.mapPlace || (map != nullptr && std::isfinite(world.mapPlace->x) && std::isfinite(world.mapPlace->y));
-    const std::size_t tiles = map != nullptr ? static_cast<std::size_t>(map->Columns()) * map->Rows() : 0;
-    const bool fogFits = core::FogBitsFit(world.explored, tiles) && world.sightRadius <= core::MAX_SIGHT &&
-                         (world.sightRadius == 0 || map != nullptr);
-    return NpcsPlaced(world.state, map) && ClockFits(world.worldTicks, world.months) && (!world.paused || map != nullptr) &&
-           placeFits && fogFits;
-}
-
 /// The world `map` covers, in world units, from its top-left tile's corner to its bottom-right tile's.
 core::Rect MapArea(const core::WorldMap& map) {
     return { .min = {},
              .max = { .x = static_cast<f32>(map.Columns()) * map.TileSize(),
                       .y = static_cast<f32>(map.Rows()) * map.TileSize() } };
+}
+
+/// Whether `world`, read from a save, holds together for `map` (null for a world that never shows the world map: a dev
+/// scene's, or the game's in a game without the map): every NPC placed for it (NpcsPlaced()), its clock within its month
+/// steps (ClockFits()), its explored tiles the map's (core::FogBitsFit(): none without one), its sight no farther than
+/// core::MAX_SIGHT, and neither paused, keeping a place on the map nor seeing any distance without one; a place kept is
+/// a point on the map (core::Contains() of MapArea(): a NaN or infinite one is off it).
+bool WorldFits(const WorldState& world, const core::WorldMap* map) {
+    const bool placeFits = !world.mapPlace || (map != nullptr && core::Contains(MapArea(*map), *world.mapPlace));
+    const std::size_t tiles = map != nullptr ? static_cast<std::size_t>(map->Columns()) * map->Rows() : 0;
+    const bool fogFits = core::FogBitsFit(world.explored, tiles) && world.sightRadius <= core::MAX_SIGHT &&
+                         (world.sightRadius == 0 || map != nullptr);
+    return NpcsPlaced(world.state, map) && ClockFits(world.worldTicks, world.months) && (!world.paused || map != nullptr) &&
+           placeFits && fogFits;
 }
 
 /// Whether the player's route read from a save can be walked: none, or, on `map` (null where the scene shows none) with
@@ -854,8 +853,8 @@ std::expected<void, HostRefusal> CheckWorld(const WorldState& world, const core:
 /// Checks `scene`, read as the save's scene section, against `running`, the world it runs in, whose clock a route is timed
 /// by over `routeMap` (none in a scene without the world map), the save made at simulation tick `simulationTick`. Refuses,
 /// in the scene section, with the first check failed: a player with no body there, a route the player couldn't walk
-/// (RouteFits()), a volley aiming at a living target that is no creature there, or a flash or a seal that starts after
-/// `simulationTick`.
+/// (RouteFits()), a player standing off the world map, a volley aiming at a living target that is no creature there, or a flash
+/// or a seal that starts after `simulationTick`.
 std::expected<void, HostRefusal> CheckScene(
     const SavedScene& scene,
     const WorldState& running,
@@ -869,6 +868,10 @@ std::expected<void, HostRefusal> CheckScene(
         (state.DomainOf(scene.player) == ACTIVE && state[ACTIVE].Entities().all_of<Body>(state[ACTIVE].Find(scene.player)));
     if (!playerFound) {
         return Refuse(SECTION, Refused::PlayerMissing, std::format("player {}", std::to_underlying(scene.player)));
+    }
+    if (routeMap != nullptr && scene.player != core::StableId{} &&
+        !core::Contains(MapArea(*routeMap), state[ACTIVE].Entities().get<Body>(state[ACTIVE].Find(scene.player)).current)) {
+        return Refuse(SECTION, Refused::OffMap, std::format("player {} stands off the map", std::to_underlying(scene.player)));
     }
     if (!RouteFits(scene.route, scene.player, routeMap, running.worldTicks)) {
         return Refuse(SECTION, Refused::RouteDoesntFit);
@@ -1680,6 +1683,11 @@ void Host::Walk(core::Vec2 move) {
     Body& body = active.Entities().get<Body>(active.Find(m_player));
     body.previous = body.current; // every tick, so a cultivator standing still draws still
     body.current = body.current + (move * m_data.cultivator.walkSpeed);
+    if (Running().Traits().worldMap && m_data.world != nullptr) {
+        const core::Rect area = MapArea(*m_data.world);
+        body.current.x = std::clamp(body.current.x, area.min.x, area.max.x); // the map's edge only: terrain is walked over
+        body.current.y = std::clamp(body.current.y, area.min.y, area.max.y);
+    }
 }
 
 void Host::SetSightRadius(u32 radius) {

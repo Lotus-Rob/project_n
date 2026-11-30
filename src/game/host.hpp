@@ -115,27 +115,27 @@ enum class SaveSection : u8 {
 
 /// The check a save failed, the first of those Host::Read() makes, in its section (SaveSection).
 enum class Refused : u8 {
-    Truncated,            ///< The section ends early, or a value in it can't be read, before any named check failed.
-    Format,               ///< The save's format isn't ARENA_FORMAT.
-    UnknownScene,         ///< It names a scene this game doesn't have.
-    NeedsWorldMap,        ///< Its scene shows the world map, and this game's data has none.
-    GeneratorVersion,     ///< Its world was made by another GENERATOR_VERSION.
-    WorldData,            ///< Its world was made from other world data (core::GameData::BaseHash()).
-    BaseWorld,            ///< Its world's base differs from the one this game makes.
-    Version,              ///< The section's version isn't this game's (WORLD_VERSION, ACTIVE_VERSION).
-    Layout,               ///< Its components are laid out otherwise than this game's.
-    Counters,             ///< Its ID counters leave their ranges (core::State::CountersFit()).
-    IdsBehind,            ///< Its world-ID counter is behind the one its base hands out.
-    Delta,                ///< Its world domain's difference from its base is malformed (core::LoadDomainDelta()).
-    Order,                ///< Its world domain's order is malformed (core::LoadDomainOrder()).
-    Relationships,        ///< Its relationships are malformed, or one was last met after its calendar (Relationships::Load()).
-    Journeys,             ///< Its journeys are malformed or don't fit its world (Travel::LoadDelta()).
-    SceneDomain,          ///< Its active domain is malformed (core::LoadDomain()).
-    Route,                ///< The player's route is malformed.
-    Combat,               ///< The fight is malformed (Combat::Load()).
-    TrailingBytes,        ///< Bytes follow the end of the state.
-    Inconsistent,         ///< Its entities' components don't fit together.
-    OffMap,               ///< Its NPCs, clock, pause, place, explored tiles or sight radius don't fit its map.
+    Truncated,        ///< The section ends early, or a value in it can't be read, before any named check failed.
+    Format,           ///< The save's format isn't ARENA_FORMAT.
+    UnknownScene,     ///< It names a scene this game doesn't have.
+    NeedsWorldMap,    ///< Its scene shows the world map, and this game's data has none.
+    GeneratorVersion, ///< Its world was made by another GENERATOR_VERSION.
+    WorldData,        ///< Its world was made from other world data (core::GameData::BaseHash()).
+    BaseWorld,        ///< Its world's base differs from the one this game makes.
+    Version,          ///< The section's version isn't this game's (WORLD_VERSION, ACTIVE_VERSION).
+    Layout,           ///< Its components are laid out otherwise than this game's.
+    Counters,         ///< Its ID counters leave their ranges (core::State::CountersFit()).
+    IdsBehind,        ///< Its world-ID counter is behind the one its base hands out.
+    Delta,            ///< Its world domain's difference from its base is malformed (core::LoadDomainDelta()).
+    Order,            ///< Its world domain's order is malformed (core::LoadDomainOrder()).
+    Relationships,    ///< Its relationships are malformed, or one was last met after its calendar (Relationships::Load()).
+    Journeys,         ///< Its journeys are malformed or don't fit its world (Travel::LoadDelta()).
+    SceneDomain,      ///< Its active domain is malformed (core::LoadDomain()).
+    Route,            ///< The player's route is malformed.
+    Combat,           ///< The fight is malformed (Combat::Load()).
+    TrailingBytes,    ///< Bytes follow the end of the state.
+    Inconsistent,     ///< Its entities' components don't fit together.
+    OffMap, ///< Its NPCs, clock, pause, place, explored tiles, sight radius or, on the world map, player don't fit its map.
     RelationshipsOutside, ///< A relationship names an NPC in neither domain (Relationships::Within()).
     OnPortal,             ///< The place the cultivator comes back to on the world map lies in its portal's step area.
     PlayerMissing,        ///< The player names no entity of the scene with a body.
