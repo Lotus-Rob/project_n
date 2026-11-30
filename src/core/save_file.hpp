@@ -52,7 +52,7 @@ struct SaveFileError {
 /// and an existing backup stays. The temporary file is removed on every failure.
 ///
 /// What survives a power loss once it returns: on Linux and the other POSIX systems, the file (fsync) and
-/// the folder holding the renames, and the topmost folder a write created in its parent, are flushed
+/// the folder holding the renames, and each folder a write created in its parent, are flushed
 /// (a filesystem that can't flush a folder is taken as done; any other failure of a folder's flush is
 /// logged as a warning and the write still succeeds). On macOS the flushes are full ones (F_FULLFSYNC,
 /// or fsync where the filesystem lacks it). On Windows the file is flushed and both renames are
