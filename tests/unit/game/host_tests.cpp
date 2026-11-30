@@ -1255,7 +1255,8 @@ core::Vec2 PortalOf(core::SceneKey scene) {
 }
 
 // Ticks `host` once at `tick` with `actions`, its cultivator walking from where it stands to `target`: held movement is at
-// most 1 long, so the game data's walk speed becomes the distance.
+// most 1 long, so the game data's walk speed becomes the distance. The data it reloads keeps the host's sight radius,
+// which a reload would otherwise reset to the data's.
 void StepTo(
     game::Host& host,
     u64 tick,
@@ -1265,9 +1266,9 @@ void StepTo(
 ) {
     const core::Vec2 away = target - FootOf(host, host.Player());
     const f32 distance = std::hypot(away.x, away.y);
-    core::GameData data = PortalData(); // the data the hosts here walk on, the walk speed aside
+    core::GameData data = PortalData(); // the data the hosts here walk on, the walk speed and sight aside
     data.cultivator.walkSpeed = distance;
-    data.cultivator.sight = host.SightRadius(); // a reload follows the data's sight, so the host's own is kept
+    data.cultivator.sight = host.SightRadius();
     host.SetData(data);
     host.Tick(At(tick), { .actions = actions, .held = { .move = away * (1.0F / distance) } }, events);
 }
@@ -3877,6 +3878,18 @@ TEST_CASE("reloaded game data with another sight changes the sight radius") {
     data.cultivator.sight = 5;
     host.SetData(data);
     CHECK(host.SightRadius() == 5);
+    Tick(host, At(1), {});
+    const core::WorldMap& map = *data.world;
+    const std::vector<u32> start{ map.TileAt(map.StartCentre()) };
+    CHECK(ExploredOf(host) == test::Diamonds(map, start, 5));
+}
+
+TEST_CASE("reloaded data with a sight past the farthest any sight reaches is held to it") {
+    core::GameData data = test::SmallData();
+    game::Host host(test::TestManifest(), game::WORLD_SCENE, data);
+    data.cultivator.sight = core::MAX_SIGHT + 1;
+    host.SetData(data);
+    CHECK(host.SightRadius() == core::MAX_SIGHT);
 }
 
 TEST_CASE("reloaded data leaves the sight radius alone on a world without a map") {

@@ -273,7 +273,8 @@ public:
 
     /// Takes `data` for the cultivator's walk speed from the next tick, and gives every creature its
     /// kind's sprite, orbit (radius, wobble, speed) and most health (its health kept, but never above it) at once; a fox
-    /// may jump to its new orbit.
+    /// may jump to its new orbit. On a world map the sight radius becomes the data's cultivator sight (held to
+    /// core::MAX_SIGHT), and the next tick explores round the cultivator by it; without a map it stays 0.
     void SetData(const core::GameData& data) override;
 
     /// A hash of the game's world alone, whole (its seed, world-ID counter, calendar, pause, place on the map, sight
@@ -379,7 +380,7 @@ public:
     }
 
     /// How far the player's cultivator sees over the world map, in tiles: the game's world's, the game data's cultivator's
-    /// (core::CreatureData::sight) in a new game, 0 in a game without the map.
+    /// (core::CreatureData::sight) in a new game and after SetData(), 0 in a game without the map.
     [[nodiscard]] u32 SightRadius() const {
         return m_world.sightRadius;
     }
