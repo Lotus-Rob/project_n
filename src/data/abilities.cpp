@@ -14,6 +14,21 @@ constexpr i64 MAX_WHOLE = 9'007'199'254'740'992;
 constexpr i64 MAX_AFFLICTION_TICKS = 1'000'000;
 constexpr f64 TICKS = static_cast<f64>(core::TICKS_PER_SECOND);
 
+// The keys only some abilities read (every one takes slot, cooldown, qi_cost and qi_gain), and those each reads, by
+// core::AbilityKind: a key of the first list that its ability never reads is refused, as it would change nothing.
+constexpr auto KIND_KEYS = std::to_array<std::string_view>(
+    { "damage", "element", "radius", "speed", "distance", "duration", "burn", "poison", "swords", "motion", "seal" }
+);
+constexpr auto FIRE_BOLT_KEYS =
+    std::to_array<std::string_view>({ "damage", "element", "radius", "speed", "burn", "poison", "motion" });
+constexpr auto POISON_LANCE_KEYS = std::to_array<std::string_view>({ "damage", "element", "radius", "burn", "poison" });
+constexpr auto DASH_KEYS = std::to_array<std::string_view>({ "distance", "duration" });
+constexpr auto FLYING_SWORDS_KEYS =
+    std::to_array<std::string_view>({ "damage", "element", "radius", "swords", "motion", "seal", "burn", "poison" });
+constexpr std::array<std::span<const std::string_view>, core::ABILITY_KINDS> READ_BY_KIND{
+    { {}, FIRE_BOLT_KEYS, POISON_LANCE_KEYS, DASH_KEYS, FLYING_SWORDS_KEYS }
+};
+
 std::unexpected<core::Error> Refuse(const YAML::Node& node, std::string_view why) {
     return std::unexpected{ internal::RefusalAt("abilities", node, why) };
 }
@@ -196,7 +211,13 @@ std::expected<core::VolleyShape, core::Error> Swords(
           "fade" },
         warnings
     );
-    const std::expected<u32, core::Error> count = Count(node, name, "count", true, core::MAX_VOLLEY_COUNT);
+    const std::expected<u32, core::Error> count =
+        Count(node, name, "count", true, core::MAX_VOLLEY_COUNT).and_then([&](u32 value) -> std::expected<u32, core::Error> {
+            if (value == 0) {
+                return Refuse(node["count"], std::format("{}'s count is 0; a volley flies at least one sword", name));
+            }
+            return value;
+        });
     const std::expected<u32, core::Error> waves =
         Count(node, name, "waves", true, core::MAX_VOLLEY_COUNT).and_then([&](u32 value) -> std::expected<u32, core::Error> {
             if (value == 0) {
@@ -253,10 +274,12 @@ std::expected<core::VolleyShape, core::Error> Swords(
                               .fadeTicks = *fade };
 }
 
-/// Reads the `swords:` and `motion:` blocks of `name` (an ability) into `data.volley`.
+/// Reads the `swords:` and `motion:` blocks of `name` (an ability of `kind`) into `data.volley`: the flying swords need
+/// their swords.
 std::expected<void, core::Error> Flight(
     const YAML::Node& node,
     const std::string& name,
+    core::AbilityKind kind,
     std::vector<std::string>* warnings,
     core::AbilityData& data
 ) {
@@ -267,11 +290,10 @@ std::expected<void, core::Error> Flight(
         }
         data.volley = *shape;
     }
+    else if (kind == core::AbilityKind::FlyingSwords) {
+        return Refuse(node, std::format("{} has no swords", name));
+    }
     if (const YAML::Node motion = node["motion"]) {
-        // A known key where nothing reads it is refused, as a dash without its distance is; an unknown one only warns.
-        if (!node["swords"] && data.speed <= 0.0F) {
-            return Refuse(motion, std::format("{} has a motion but flies nothing: it needs swords or a speed", name));
-        }
         if (const std::expected<void, core::Error> read =
                 Motion(motion, std::format("{}'s motion", name), warnings, data.volley);
             !read) {
@@ -281,9 +303,76 @@ std::expected<void, core::Error> Flight(
     return {};
 }
 
+/// Refuses the first key of `node` (the ability `name`, of `kind`) that only other kinds read, at its line; an unknown key
+/// only warns, as NoteUnknownKeys() reports it.
+std::expected<void, core::Error> OnlyKeysOfKind(const YAML::Node& node, const std::string& name, core::AbilityKind kind) {
+    const std::span<const std::string_view> reads = READ_BY_KIND.at(std::to_underlying(kind));
+    for (const auto& entry : node) {
+        const auto key = entry.first.as<std::string>();
+        if (std::ranges::contains(KIND_KEYS, key) && !std::ranges::contains(reads, key)) {
+            return Refuse(
+                entry.first,
+                std::format(
+                    "{} has the key {}, which a {} never uses", name, key, core::ABILITY_NAMES.at(std::to_underlying(kind))
+                )
+            );
+        }
+    }
+    return {};
+}
+
+/// Sets `data.hit` from `name`'s `element` key, refusing healing: every ability that hits targets enemies.
+std::expected<void, core::Error> Element(const YAML::Node& node, const std::string& name, core::AbilityData& data) {
+    const YAML::Node element = node["element"];
+    if (!element) {
+        return {};
+    }
+    const auto elementName = element.as<std::string>();
+    const std::optional<std::size_t> hit = IndexOf(ELEMENT_NAMES, elementName);
+    if (!hit) {
+        return Refuse(element, std::format("{}'s element {} isn't damage, healing, poison or burn", name, elementName));
+    }
+    data.hit = static_cast<core::HitKind>(*hit);
+    if (data.hit == core::HitKind::Healing) {
+        return Refuse(element, std::format("{} hits enemies, so its element can't be healing", name));
+    }
+    return {};
+}
+
+/// Reads `name`'s `burn:` or `poison:` block into `data.affliction`: at most one, and only the one its element names, as
+/// a hit leaves only its own element's affliction.
+std::expected<void, core::Error> AfflictionOf(
+    const YAML::Node& node,
+    const std::string& name,
+    std::vector<std::string>* warnings,
+    core::AbilityData& data
+) {
+    const YAML::Node burn = node["burn"];
+    const YAML::Node poison = node["poison"];
+    if (burn && poison) {
+        return Refuse(poison, std::format("{} has both burn and poison", name));
+    }
+    const YAML::Node over = burn ? burn : poison;
+    if (!over) {
+        return {};
+    }
+    const char* const element = burn ? "burn" : "poison";
+    if (data.hit != (burn ? core::HitKind::Burn : core::HitKind::Poison)) {
+        return Refuse(over, std::format("{}'s {} needs the element {}", name, element, element));
+    }
+    const std::expected<core::Affliction, core::Error> affliction =
+        AfflictionAt(over, std::format("{}'s {}", name, element), warnings);
+    if (!affliction) {
+        return std::unexpected{ affliction.error() };
+    }
+    data.affliction = *affliction;
+    return {};
+}
+
 std::expected<core::AbilityData, core::Error> Ability(
     const YAML::Node& node,
     const std::string& name,
+    core::AbilityKind kind,
     std::vector<std::string>* warnings
 ) {
     if (!node.IsMap()) {
@@ -311,26 +400,24 @@ std::expected<core::AbilityData, core::Error> Ability(
           "seal" },
         warnings
     );
+    if (const std::expected<void, core::Error> keys = OnlyKeysOfKind(node, name, kind); !keys) {
+        return std::unexpected{ keys.error() };
+    }
     core::AbilityData data;
     const YAML::Node slot = node["slot"];
     if (!slot) {
         return Refuse(node, std::format("{} has no slot", name));
     }
     const auto slotName = slot.as<std::string>();
-    const std::optional<std::size_t> kind = IndexOf(core::SLOT_KIND_NAMES, slotName);
-    if (!kind) {
+    const std::optional<std::size_t> slotKind = IndexOf(core::SLOT_KIND_NAMES, slotName);
+    if (!slotKind) {
         return Refuse(
             slot, std::format("{}'s slot {} isn't generator, spender, movement, special or ultimate", name, slotName)
         );
     }
-    data.slot = static_cast<core::SlotKind>(*kind);
-    if (const YAML::Node element = node["element"]) {
-        const auto elementName = element.as<std::string>();
-        const std::optional<std::size_t> hit = IndexOf(ELEMENT_NAMES, elementName);
-        if (!hit) {
-            return Refuse(element, std::format("{}'s element {} isn't damage, healing, poison or burn", name, elementName));
-        }
-        data.hit = static_cast<core::HitKind>(*hit);
+    data.slot = static_cast<core::SlotKind>(*slotKind);
+    if (const std::expected<void, core::Error> element = Element(node, name, data); !element) {
+        return std::unexpected{ element.error() };
     }
     const std::expected<u32, core::Error> cooldown = internal::RequiredTicks("abilities", node, name, "cooldown", 0);
     const std::expected<u32, core::Error> duration = internal::TunedTicks("abilities", node, name, "duration", 0, 0);
@@ -339,9 +426,11 @@ std::expected<core::AbilityData, core::Error> Ability(
     const std::expected<i64, core::Error> damage = Amount(node, name, "damage", false);
     const std::expected<f32, core::Error> radius = NonNegative(node, name, "radius");
     const std::expected<f32, core::Error> distance = NonNegative(node, name, "distance");
-    // The file gives units a second; the ability holds them a tick.
+    // The file gives units a second; the ability holds them a tick. Only the bolt reads a speed, and it needs one to fly.
     const std::expected<f32, core::Error> speed =
-        internal::TunedF32("abilities", node, name, "speed", 0.0F, { .low = 0.0 }, 1.0 / TICKS);
+        kind == core::AbilityKind::FireBolt
+            ? internal::RequiredF32("abilities", node, name, "speed", { .low = 0.0, .lowOpen = true }, 1.0 / TICKS)
+            : std::expected<f32, core::Error>{ 0.0F };
     if (const std::optional<core::Error> error =
             FirstError(cooldown, duration, qiCost, qiGain, damage, radius, distance, speed)) {
         return std::unexpected{ *error };
@@ -357,27 +446,13 @@ std::expected<core::AbilityData, core::Error> Ability(
         return Refuse(node, std::format("{} is a movement ability and needs a distance and a duration above 0", name));
     }
     data.speed = *speed;
-    const YAML::Node burn = node["burn"];
-    const YAML::Node poison = node["poison"];
-    if (burn && poison) {
-        return Refuse(poison, std::format("{} has both burn and poison", name));
+    if (const std::expected<void, core::Error> afflicts = AfflictionOf(node, name, warnings, data); !afflicts) {
+        return std::unexpected{ afflicts.error() };
     }
-    if (const YAML::Node over = burn ? burn : poison) {
-        const std::expected<core::Affliction, core::Error> affliction =
-            AfflictionAt(over, std::format("{}'s {}", name, burn ? "burn" : "poison"), warnings);
-        if (!affliction) {
-            return std::unexpected{ affliction.error() };
-        }
-        data.affliction = *affliction;
-    }
-    if (const std::expected<void, core::Error> flies = Flight(node, name, warnings, data); !flies) {
+    if (const std::expected<void, core::Error> flies = Flight(node, name, kind, warnings, data); !flies) {
         return std::unexpected{ flies.error() };
     }
     if (const YAML::Node seal = node["seal"]) {
-        // Only a volley raises its seal: one anywhere else would never show, so it is refused, as a motion there is.
-        if (!node["swords"] && data.speed <= 0.0F) {
-            return Refuse(seal, std::format("{} has a seal but flies nothing: it needs swords or a speed", name));
-        }
         const std::expected<core::SealCast, core::Error> cast = SealAt(seal, std::format("{}'s seal", name), warnings);
         if (!cast) {
             return std::unexpected{ cast.error() };
@@ -460,7 +535,8 @@ std::expected<core::Abilities, core::Error> Read(const YAML::Node& root, std::ve
             if (!kind || *kind == 0) {
                 return Refuse(entry.first, std::format("{} isn't an ability", name));
             }
-            const std::expected<core::AbilityData, core::Error> data = Ability(entry.second, name, warnings);
+            const std::expected<core::AbilityData, core::Error> data =
+                Ability(entry.second, name, static_cast<core::AbilityKind>(*kind), warnings);
             if (!data) {
                 return std::unexpected{ data.error() };
             }

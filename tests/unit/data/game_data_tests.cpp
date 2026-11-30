@@ -108,6 +108,19 @@ abilities:
     CHECK(data->Hash() != other->Hash());
 }
 
+TEST_CASE("game data with a seal on the fire bolt is refused") {
+    // A data reload parses through ParseGameData, so it refuses this too.
+    constexpr std::string_view SEALED_BOLT = R"(qi: { max: 100, start: 50 }
+abilities:
+  fire_bolt: { slot: generator, cooldown: 0.25, damage: 140, radius: 120, speed: 1500,
+               seal: { name: sword_formation, size: 420 } }
+)";
+    const std::expected<core::GameData, core::Error> data = data::ParseGameData(CREATURES, SEALED_BOLT);
+    REQUIRE_FALSE(data.has_value());
+    CHECK(data.error().message.contains("abilities line 4"));
+    CHECK(data.error().message.contains("fire_bolt has the key seal, which a fire_bolt never uses"));
+}
+
 // A change to CREATURES that breaks it, and what the error must say.
 struct Broken {
     std::string_view from;

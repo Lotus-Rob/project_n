@@ -17,11 +17,13 @@ namespace data {
 
 /// The abilities `abilities` (abilities.yaml's text) holds. Fails, naming the line where it can, on YAML that doesn't
 /// parse, an ability, slot, element or kind it doesn't know, a number missing, negative, not finite or not whole where
-/// it must be, or an ability in a slot of another kind. Seconds become simulation ticks (rounded, at least one tick
-/// where above zero); a speed in world units a second becomes units a tick. A projectile ability's `motion:` block (refused on
-/// an ability with neither swords nor a speed) (aim_scatter, short_bend, turn, arrival_speed, retarget in seconds,
+/// it must be, or an ability in a slot of another kind. It also refuses a key that only another ability reads (a seal on
+/// the fire bolt, a speed on the poison lance), the fire bolt without a speed above 0, the flying swords without swords or
+/// with a count of 0, a healing element, and a burn or poison block whose element differs. Seconds become simulation ticks
+/// (rounded, at least one tick where above zero); a speed in world units a second becomes units a tick. The fire bolt's
+/// and the flying swords' `motion:` block (aim_scatter, short_bend, turn, arrival_speed, retarget in seconds,
 /// retarget_speed in world units a second) sets how its swords or bolts fly; a key it leaves out keeps the shape's shipped
-/// default. Its `seal:` block (refused likewise) names the seal a cast raises, kept as its key (core::SealKeyOf()), and its
+/// default. The flying swords' `seal:` block names the seal a cast raises, kept as its key (core::SealKeyOf()), and its
 /// size (above 0); one without a name is refused. A key it doesn't know is ignored, with a line naming it added to
 /// `warnings` when given.
 [[nodiscard]] std::expected<core::Abilities, core::Error> ParseAbilities(

@@ -1,5 +1,6 @@
 #include "core/cxx23.hpp" // IWYU pragma: keep
 #include "data/abilities.hpp"
+#include "platform/paths.hpp"
 
 #include <doctest/doctest.h>
 
@@ -371,13 +372,13 @@ TEST_CASE("the abilities reader reads a seal and refuses a bad one") {
         CHECK(error.message.contains(SEAL_LINE));
     }
     const core::Error unread = ErrorFor(With("duration: 0.15 }", "duration: 0.15, seal: { name: dash_seal, size: 9 } }"));
-    CHECK(unread.message.contains("dash has a seal but flies nothing"));
+    CHECK(unread.message.contains("dash has the key seal, which a dash never uses"));
 }
 
 TEST_CASE("a motion block on an ability that flies nothing is refused with its line") {
     const core::Error error = ErrorFor(With("duration: 0.15 }", "duration: 0.15, motion: { aim_scatter: 5 } }"));
-    CHECK(error.message.contains("dash has a motion but flies nothing"));
-    CHECK(error.message.contains("abilities line"));
+    CHECK(error.message.contains("dash has the key motion, which a dash never uses"));
+    CHECK(error.message.contains("abilities line 7"));
 }
 
 TEST_CASE("an unknown motion key is a warning with its line") {
@@ -487,6 +488,130 @@ void CheckRefusedAt(const std::string& text, std::string_view key, std::string_v
         CHECK(parsed.error().message.contains(key));
         CHECK(parsed.error().message.contains(says));
     }
+}
+
+// The ends of ABILITIES' lines that a field can be added to, inside each ability's braces.
+constexpr std::string_view BOLT_END = "burn: { ticks: 3, damage: 40 } }";
+constexpr std::string_view LANCE_END = "poison: { ticks: 4, damage: 60 } }";
+constexpr std::string_view DASH_END = "duration: 0.15 }";
+constexpr std::string_view SWORDS_START = "radius: 260,";
+
+// ABILITIES with `field` added at the end of `end`, before its closing brace.
+std::string WithField(std::string_view end, std::string_view field) {
+    const std::string_view kept = end.substr(0, end.size() - 2);
+    return With(end, std::format("{}, {} }}", kept, field));
+}
+
+// ABILITIES with `field` added after the flying swords' radius.
+std::string WithSwordsField(std::string_view field) {
+    return With(SWORDS_START, std::format("{} {},", SWORDS_START, field));
+}
+
+// A refusal naming the line and saying `says`.
+void CheckRefused(const std::string& text, std::string_view line, std::string_view says) {
+    const core::Error error = ErrorFor(text);
+    CHECK(error.message.contains(line));
+    CHECK(error.message.contains(says));
+}
+
+TEST_CASE("a seal on the fire bolt is refused") {
+    CheckRefused(
+        WithField(BOLT_END, "seal: { name: sword_formation, size: 420 }"),
+        "abilities line 4",
+        "fire_bolt has the key seal, which a fire_bolt never uses"
+    );
+}
+
+TEST_CASE("swords on the fire bolt are refused") {
+    CheckRefused(
+        WithField(BOLT_END, "swords: { count: 1 }"),
+        "abilities line 4",
+        "fire_bolt has the key swords, which a fire_bolt never uses"
+    );
+}
+
+TEST_CASE("the fire bolt needs a speed above 0") {
+    CheckRefused(With("speed: 1500", "speed: 0"), "abilities line 3", "fire_bolt's speed isn't a number above 0");
+    CheckRefused(With("radius: 120, speed: 1500", "radius: 120"), "abilities line 3", "fire_bolt has no speed");
+}
+
+TEST_CASE("a speed on the poison lance is refused") {
+    CheckRefused(
+        With("radius: 90,", "radius: 90, speed: 900,"),
+        "abilities line 5",
+        "poison_lance has the key speed, which a poison_lance never uses"
+    );
+}
+
+TEST_CASE("a motion on the poison lance is refused") {
+    CheckRefused(
+        WithField(LANCE_END, "motion: { turn: 0.1 }"),
+        "abilities line 6",
+        "poison_lance has the key motion, which a poison_lance never uses"
+    );
+}
+
+TEST_CASE("damage on the dash is refused") {
+    CheckRefused(WithField(DASH_END, "damage: 5"), "abilities line 7", "dash has the key damage, which a dash never uses");
+}
+
+TEST_CASE("an element on the dash is refused") {
+    CheckRefused(WithField(DASH_END, "element: burn"), "abilities line 7", "dash has the key element, which a dash never uses");
+}
+
+TEST_CASE("a speed on the flying swords is refused") {
+    CheckRefused(
+        WithSwordsField("speed: 900,"), "abilities line 8", "flying_swords has the key speed, which a flying_swords never uses"
+    );
+}
+
+TEST_CASE("flying swords with a count of 0 are refused") {
+    CheckRefused(With("count: 1000", "count: 0"), "abilities line 9", "flying_swords's swords's count is 0");
+    // Without a swords block there is nothing to fly, as with a count of 0.
+    constexpr std::string_view SWORDS_BLOCK =
+        "swords: { count: 1000, waves: 10, wave_gap: 0.15, ring_radius: 160, ring_step: 38, scatter: 0,\n"
+        "                             angle_jitter: 0, stagger: 0.05, out: 0.12, hold: 0.3, depart_jitter: 0.25, flight: 1.7,\n"
+        "                             sweep: 420, sweep_jitter: 0.6, fade: 0.3 },\n                   ";
+    CheckRefused(With(SWORDS_BLOCK, ""), "abilities line 8", "flying_swords has no swords");
+}
+
+TEST_CASE("a healing element is refused") {
+    // Every ability that hits targets enemies: one that healed would heal the foxes.
+    CheckRefused(
+        With("element: burn", "element: healing"), "abilities line 3", "fire_bolt hits enemies, so its element can't be healing"
+    );
+    CheckRefused(
+        WithSwordsField("element: healing,"), "abilities line 8", "flying_swords hits enemies, so its element can't be healing"
+    );
+}
+
+TEST_CASE("a burn block on a poison ability is refused") {
+    CheckRefused(
+        With("poison: { ticks: 4, damage: 60 }", "burn: { ticks: 4, damage: 60 }"),
+        "abilities line 6",
+        "poison_lance's burn needs the element burn"
+    );
+}
+
+TEST_CASE("a poison block on a damage ability is refused") {
+    CheckRefused(
+        WithSwordsField("poison: { ticks: 1, damage: 1 },"),
+        "abilities line 8",
+        "flying_swords's poison needs the element poison"
+    );
+}
+
+TEST_CASE("the shipped abilities load") {
+    const std::expected<std::filesystem::path, core::Error> assets = platform::AssetsDirectory();
+    REQUIRE(assets.has_value());
+    std::ifstream input{ *assets / "data" / "abilities.yaml", std::ios::binary };
+    const std::string text{ std::istreambuf_iterator<char>{ input }, std::istreambuf_iterator<char>{} };
+    REQUIRE_FALSE(text.empty());
+    std::vector<std::string> warnings;
+    const std::expected<core::Abilities, core::Error> abilities = data::ParseAbilities(text, &warnings);
+    REQUIRE_MESSAGE(abilities.has_value(), abilities.error_or(core::Error{}).message);
+    CHECK(warnings.empty());
+    CHECK(abilities->Valid());
 }
 
 TEST_CASE("an ability's number too large for an f32 is refused") {
