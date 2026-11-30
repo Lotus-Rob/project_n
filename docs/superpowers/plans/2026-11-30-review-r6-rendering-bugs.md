@@ -8,7 +8,7 @@
 
 **Tech Stack:** C++23, SDL_GPU, SDL3_ttf (`SDL_StepUTF8`), yaml-cpp 0.9.0, doctest, the reference pictures on software Vulkan.
 
-**Status:** awaiting the user's review.
+**Status:** approved by the user (2026-11-30), every call as written; Task 2 gets a renderer test hook so its bug has a test that fails first.
 
 **Spec:** `docs/superpowers/specs/2026-11-25-review-mediums-design.md`, area **R6. Rendering bugs** (full; plan only), and its row in "Backlog items folded into the areas" (split `renderer.cpp`'s world-map upload block; audit 1 is GFX-FEATURES-01). Findings, all in `docs/reviews/2026-11-25-full-codebase-review/`: GAP1-SCENE-TRANSITION-FLOW-01 (+ GFX-RENDERER-02), GFX-FEATURES-01 (+ GAP1-SWEEP-UP-BACKLOG-VS-CODE-05), GFX-COMBAT-DRAW-01; low: GFX-TEXT-01, X-UNTRUSTED-INPUT-05 (+ DATA-YAML-CORE-13, DATA-YAML-CORE-14).
 
@@ -36,7 +36,7 @@
 ## Review Focus
 
 1. A portal step or F2 between two scenes sharing coordinates (arena → stress): the first frame drawn of the new scene shows its own sprites, not the old instance buffer. Task 1 (reference case).
-2. A capture or frame whose command buffer is cancelled on the very first frame: the next frame records the quad indices again and text, trails and seals draw. Task 2.
+2. A capture or frame whose command buffer is cancelled on the very first frame: the next frame records the quad indices again and text, trails and seals draw. Task 2 (reference case through `CancelNextCapture`).
 3. Reduce motion at `spin_scale` 0.1 on a seal that lives shorter than its appear plus fade: it reaches at least the opacity it reaches at 1. Task 4.
 4. `strings.yaml` or `names.yaml` with `"\0"`, `"\a"` or raw bytes that aren't UTF-8: refused with the line; and a runtime text holding a NUL lays out without hanging. Task 5.
 5. A hand-edited manifest with `page_size: 32768`, `page_size: 3000` or `pages: 0`: refused with the line, never reaching texture creation. Task 6.
@@ -118,8 +118,8 @@ Run: `pixi run project_n test --suite core_tests --test logic` (fails to compile
 implementer: sonnet · review: full
 
 **Files:**
-- Modify: `src/gfx/internal/features/meshes.hpp`, `meshes.cpp` (`QuadIndexBuffer`; `UploadQuadIndices` becomes file-local), `ribbons.hpp`, `ribbons.cpp` (`RibbonBuffers` loses `indices`; `RibbonRenderer` gains `Submitted`), `line_ribbons.hpp`, `line_ribbons.cpp`, `seals.hpp`, `seals.cpp`, `src/gfx/renderer.cpp` (`Impl::Submitted`)
-- Test: `tests/unit/gfx/uploads_tests.cpp`
+- Modify: `src/gfx/internal/features/meshes.hpp`, `meshes.cpp` (`QuadIndexBuffer`; `UploadQuadIndices` becomes file-local), `ribbons.hpp`, `ribbons.cpp` (`RibbonBuffers` loses `indices`; `RibbonRenderer` gains `Submitted`), `line_ribbons.hpp`, `line_ribbons.cpp`, `seals.hpp`, `seals.cpp`, `src/gfx/renderer.hpp` (`CancelNextCapture`), `src/gfx/renderer.cpp` (`Impl::Submitted`, `Capture`)
+- Test: `tests/reference/reference_tests.cpp`, `tests/unit/gfx/uploads_tests.cpp`
 
 **Interfaces:**
 - Consumes: `HeldUpload<u64>`'s template (prep).
@@ -141,24 +141,38 @@ public:
 };
 ```
 
+And on `gfx::Renderer` (`renderer.hpp`), the test hook that reaches the cancel path:
+
+```cpp
+/// The next Capture() records its uploads, then cancels its command buffer and says so instead of drawing, as a capture
+/// whose drawing fails does. For tests: a frame cancelled after its uploads were recorded.
+void CancelNextCapture();
+```
+
+`Capture` checks and clears the flag right after `Upload` succeeds and takes the same path as a failed `DrawPasses` (`SDL_CancelGPUCommandBuffer`, `Impl::Submitted(false)`, an error "the capture was cancelled"). Nothing else reads it.
+
 Its state is a `HeldUpload<u32>` keyed on its quad count. `MeshRenderer`, `RibbonRenderer`, `LineRibbonRenderer` and `SealRenderer` each own one and call its `Upload` where they called `UploadQuadIndices`; `MeshRenderer` and `RibbonRenderer` gain `void Submitted(bool submitted)`; `Impl::Submitted` forwards to `meshes` and `ribbons` too.
 
-- [ ] **Step 1: Write the tests of the rule every buffer now follows**
+- [ ] **Step 1: Write the failing test, through the hook**
 
-In `uploads_tests.cpp`, on `HeldUpload<u32>` (the quad-index state):
+`reference_tests.cpp`, `TEST_CASE("a first capture cancelled after its uploads leaves text, sword trails and seals drawing")`: a fresh renderer (the case builds its own, so no earlier capture filled its quad indices) on a snapshot that draws text, a mesh, a sword ribbon, a line ribbon and a seal (reuse the case-local builders, e.g. `ArenaWithSwordSeal` plus a label); `CancelNextCapture()`, `Capture` → an error; `Capture` again → `CHECK` the count of differing pixels against the same snapshot's picture from a second fresh renderer that was never cancelled (the file's pixel-diff helper) is 0. Today the second capture draws those features from never-filled index buffers, so it differs.
+
+Then add only `CancelNextCapture` (Step 2's first part) and run `pixi run project_n reference` to see the new case fail for that reason, before the `QuadIndexBuffer` work.
+
+In `uploads_tests.cpp`, on `HeldUpload<u32>` (the quad-index state), the rule each buffer now follows:
 - `"quad indices recorded in a cancelled frame are recorded again"`: `Recorded(64)`, `Submitted(false)` → `!Holds(64)`.
 - `"quad indices held by a submitted frame stay held through a later failed one"`: `Recorded(64)`, `Submitted(true)`, `Submitted(false)` → `Holds(64)`.
 - `"a buffer held for fewer quads isn't held for more"`: held 64 → `!Holds(128)`.
 
-The GPU-side cancel (record, cancel the command buffer, upload again) isn't reachable from a test without a hook in the renderer; these cases pin the rule, and the reviewer checks with `LSP` that every owner of a `QuadIndexBuffer` forwards `Submitted` from `Impl::Submitted`.
+The reviewer also checks with `LSP` that every owner of a `QuadIndexBuffer` forwards `Submitted` from `Impl::Submitted`.
 
-- [ ] **Step 2: Implement `QuadIndexBuffer` and move the four renderers onto it**
+- [ ] **Step 2: Add `CancelNextCapture` (and see Step 1's case fail), then implement `QuadIndexBuffer` and move the four renderers onto it**
 
 Remove `m_indicesUploaded` (meshes, ribbons, seals) and `m_indicesHeld`/`m_indicesRecorded` (line ribbons). Error text as today ("the mesh quad indices weren't uploaded: …", by `name`).
 
 - [ ] **Step 3: Run the gates**
 
-`pixi run project_n test`, `pixi run project_n reference` (unchanged), `pixi run project_n lint --range <base>..HEAD`.
+`pixi run project_n test`, `pixi run project_n reference` (every existing picture unchanged; the new case passes), `pixi run project_n lint --range <base>..HEAD`.
 
 - [ ] **Step 4: Commit**
 
@@ -338,7 +352,7 @@ implementer: sonnet · review: light
 **Files:**
 - Modify: `docs/superpowers/specs/2026-11-25-review-mediums-design.md`
 
-- [ ] **Step 1:** R6's paragraph ends **Implemented** (Outcome: R6, below), as R1's does. A new `## Outcome: R6 (implemented)` after the last Outcome: what was built per item (one bullet each), S1's result, the cluster lows closed with their canonicals (GFX-RENDERER-02, GAP1-SWEEP-UP-BACKLOG-VS-CODE-05, DATA-YAML-CORE-13, DATA-YAML-CORE-14), the backlog rows closed (audit 1; the `renderer.cpp` split with its line counts), and that the GPU-side cancel is pinned by the type's tests, not a GPU test.
+- [ ] **Step 1:** R6's paragraph ends **Implemented** (Outcome: R6, below), as R1's does. A new `## Outcome: R6 (implemented)` after the last Outcome: what was built per item (one bullet each), S1's result, the cluster lows closed with their canonicals (GFX-RENDERER-02, GAP1-SWEEP-UP-BACKLOG-VS-CODE-05, DATA-YAML-CORE-13, DATA-YAML-CORE-14), the backlog rows closed (audit 1; the `renderer.cpp` split with its line counts), and that the GPU-side cancel is tested through `Renderer::CancelNextCapture`.
 - [ ] **Step 2:** Closing cells: GAP1-SCENE-TRANSITION-FLOW-01, GFX-FEATURES-01, GFX-COMBAT-DRAW-01 (medium table), GFX-TEXT-01, X-UNTRUSTED-INPUT-05 (low table): `fixed (…; Outcome: R6)`.
 - [ ] **Step 3:** Rebased on main: if R5's paragraph is already **Implemented**, Order step 5's Status becomes `done` here; otherwise R5's pull request does it.
 - [ ] **Step 4:** `pixi run project_n doctor --docs`, `pixi run project_n lint --range <base>..HEAD`; commit `docs(design): record R6, rendering bugs`.
