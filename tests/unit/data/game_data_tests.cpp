@@ -135,7 +135,7 @@ TEST_CASE("malformed creatures are errors naming the line") {
         Broken{ .from = "walk_speed: 0.5", .replacement = "walk_speed: fast", .says = "line 8" },
         Broken{ .from = "walk_speed: 0.5",
                 .replacement = "walk_speed: .inf",
-                .says = "line 8: fox's walk_speed isn't a finite number" },
+                .says = "line 8: fox's walk_speed isn't a number from 0 to 64" },
         Broken{ .from = "sprite: fox",
                 .replacement = "sprite: dragon",
                 .says = "creatures line 6: fox's sprite dragon isn't in the atlas" },
@@ -190,7 +190,37 @@ TEST_CASE("a creature's walk speed is 0 or at least the slowest walk") {
         ErrorFor(With("walk_speed: 4.0", "walk_speed: 0.0099")).message ==
         "creatures line 4: cultivator's walk_speed is neither 0 nor at least 0.01"
     );
-    CHECK(ErrorFor(With("walk_speed: 0.5", "walk_speed: -0.5")).message.contains("line 8: fox's walk_speed is neither 0"));
+    CHECK(ErrorFor(With("walk_speed: 0.5", "walk_speed: -0.5")).message.contains("line 8: fox's walk_speed"));
+}
+
+TEST_CASE("a walk_speed above the most is refused") {
+    CHECK(ErrorFor(With("walk_speed: 4.0", "walk_speed: 64.5")).message.contains("line 4: cultivator's walk_speed"));
+}
+
+TEST_CASE("the most walk_speed loads") {
+    const std::expected<core::GameData, core::Error> fastest =
+        data::ParseGameData(With("walk_speed: 4.0", "walk_speed: 64"), ABILITIES);
+    REQUIRE(fastest.has_value());
+    CHECK(fastest->cultivator.walkSpeed == core::MAX_WALK_SPEED);
+}
+
+TEST_CASE("a walk_speed too large for an f32 is refused") {
+    CHECK(ErrorFor(With("walk_speed: 4.0", "walk_speed: 1e300")).message.contains("line 4: cultivator's walk_speed"));
+}
+
+TEST_CASE("a walk_speed below the least is refused") {
+    CHECK(ErrorFor(With("walk_speed: 4.0", "walk_speed: 0.005")).message.contains("neither 0 nor at least 0.01"));
+}
+
+TEST_CASE("an orbit's negative radius or wobble is refused") {
+    CHECK(ErrorFor(With("radius: 300.0", "radius: -1")).message.contains("line 9: fox's orbit's radius"));
+    CHECK(ErrorFor(With("wobble: 40.0", "wobble: -1")).message.contains("line 9: fox's orbit's wobble"));
+}
+
+TEST_CASE("an orbit's speed may be negative") {
+    const std::expected<core::GameData, core::Error> data = data::ParseGameData(CREATURES, ABILITIES);
+    REQUIRE(data.has_value());
+    CHECK(data->fox.orbitSpeed == -0.006F);
 }
 
 TEST_CASE("a missing data folder is an error") {

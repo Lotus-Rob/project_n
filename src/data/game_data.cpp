@@ -20,18 +20,10 @@ std::unexpected<core::Error> Fail(const YAML::Node& node, std::string_view why) 
     return std::unexpected{ core::Error{ std::format("creatures line {}: {}", node.Mark().line + 1, why) } };
 }
 
-/// `map`'s finite number at `key`, which `name` names in errors; yaml-cpp throws on one that isn't a number.
-std::expected<f32, core::Error> Number(const YAML::Node& map, std::string_view name, const char* key) {
-    const YAML::Node node = map[key];
-    if (!node) {
-        return Fail(map, std::format("{} has no {}", name, key));
-    }
-    const auto value = node.as<f32>();
-    if (!std::isfinite(value)) {
-        return Fail(node, std::format("{}'s {} isn't a finite number", name, key));
-    }
-    return value;
-}
+constexpr internal::Range WALK_SPEED{ .low = 0.0, .lowOpen = false, .high = static_cast<f64>(core::MAX_WALK_SPEED) };
+constexpr internal::Range NOT_NEGATIVE{ .low = 0.0 };
+// A direction as well as a rate: the sign says which way round.
+constexpr internal::Range ANY_FINITE{ .low = std::numeric_limits<f64>::lowest() };
 
 std::expected<core::CreatureData, core::Error> Creature(
     const YAML::Node& root,
@@ -53,7 +45,7 @@ std::expected<core::CreatureData, core::Error> Creature(
         return Fail(spriteNode, std::format("{}'s sprite {} isn't in the atlas", name, spriteName));
     }
     core::CreatureData creature{ .sprite = *sprite };
-    const std::expected<f32, core::Error> walkSpeed = Number(node, name, "walk_speed");
+    const std::expected<f32, core::Error> walkSpeed = internal::RequiredF32("creatures", node, name, "walk_speed", WALK_SPEED);
     if (!walkSpeed) {
         return std::unexpected{ walkSpeed.error() };
     }
@@ -87,10 +79,10 @@ std::expected<core::CreatureData, core::Error> Creature(
             }
             creature.orbitsPlayer = centre == "player";
         }
-        for (const auto& [key, value] : { std::pair{ "radius", &creature.orbitRadius },
-                                          std::pair{ "wobble", &creature.orbitWobble },
-                                          std::pair{ "speed", &creature.orbitSpeed } }) {
-            const std::expected<f32, core::Error> number = Number(orbit, orbitName, key);
+        for (const auto& [key, value, range] : { std::tuple{ "radius", &creature.orbitRadius, &NOT_NEGATIVE },
+                                                 std::tuple{ "wobble", &creature.orbitWobble, &NOT_NEGATIVE },
+                                                 std::tuple{ "speed", &creature.orbitSpeed, &ANY_FINITE } }) {
+            const std::expected<f32, core::Error> number = internal::RequiredF32("creatures", orbit, orbitName, key, *range);
             if (!number) {
                 return std::unexpected{ number.error() };
             }
