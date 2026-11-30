@@ -1318,7 +1318,7 @@ struct Travellers {
     }
 };
 
-TEST_CASE("journeys naming an NPC that isn't there are refused before any route is rebuilt") {
+TEST_CASE("journeys naming an NPC that isn't there are refused, and one naming an NPC that is there loads") {
     const std::shared_ptr<const core::WorldMap> map = VisitMap();
     core::Paths paths{ map };
     Travellers world(2);
