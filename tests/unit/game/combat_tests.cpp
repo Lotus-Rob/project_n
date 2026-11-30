@@ -1692,7 +1692,7 @@ TEST_CASE("a flash count the bytes left can't hold is refused before any flash i
     const std::size_t countEnd = bytes.size();
     writer(flash); // room for one flash, where two are claimed
     const std::size_t flashBytes = bytes.size() - countEnd;
-    // Past the old bound of a u64 per flash, which two flashes' count passed.
+    // A bound of one u64 per flash would pass two flashes here.
     REQUIRE(flashBytes > sizeof(u64));
     REQUIRE(flashBytes / sizeof(u64) >= FLASHES);
 
@@ -1712,7 +1712,7 @@ TEST_CASE("a seal count the bytes left can't hold is refused before any seal is 
     const std::size_t countEnd = bytes.size();
     writer(seal); // room for one seal, where two are claimed
     const std::size_t sealBytes = bytes.size() - countEnd;
-    // Past the old bound of a u64 per seal, which two seals' count passed.
+    // A bound of one u64 per seal would pass two seals here.
     REQUIRE(sealBytes > sizeof(u64));
     REQUIRE(sealBytes / sizeof(u64) >= SEALS);
 
