@@ -10,6 +10,7 @@
 #include "core/profile.hpp"
 #include "core/types.hpp"
 #include "gfx/camera.hpp"
+#include "gfx/internal/features/quad_indices.hpp"
 #include "gfx/internal/features/ribbons.hpp"
 #include "gfx/internal/features/sprites.hpp"
 #include "gfx/internal/gpu.hpp"

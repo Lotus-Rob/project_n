@@ -111,6 +111,7 @@ std::expected<RibbonRenderer, core::Error> RibbonRenderer::Create(SDL_GPUDevice*
 std::expected<std::size_t, core::Error> RibbonRenderer::Upload(SDL_GPUCopyPass* copy, std::span<const RibbonVertex> vertices) {
     PN_PROFILE_ZONE();
     if (std::expected<void, core::Error> filled = m_indices.Upload(copy); !filled) {
+        m_quads = 0; // nothing draws from indices no submitted frame filled
         return std::unexpected{ std::move(filled.error()) };
     }
     const std::size_t quads = vertices.size() / QUAD_VERTICES;
