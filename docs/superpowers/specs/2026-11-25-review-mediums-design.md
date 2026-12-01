@@ -242,7 +242,7 @@ waits for D1 and D2 per decision 4) and this work. Within this work:
 | 2 | R2, R11 (parallel) | R1 | R2 is small and stops start-up and save failures; R11 shares no files | done |
 | 3 | R3 | R2 (`main.cpp`, `app.cpp`) | the silent-failure class | done |
 | 4 | R4 | R3 (the save job's error path) | before shared-routes stage 2 changes the save layout | done |
-| 5 | R5, R6 (parallel) | R4 for R5 (`host.cpp`) | concrete bugs |  |
+| 5 | R5, R6 (parallel) | R4 for R5 (`host.cpp`) | concrete bugs | done |
 | 6 | R5b, R7 (spec first), R8 (parallel) | R5 for R5b; R6 for R7 (`core/logic.cpp`); R5b and R7 both touch the tick, so R7 rebases on R5b | R7's spec can be written during step 5 |  |
 | 7 | R9, R13 (parallel) | R8 for R9; R5 for R13 | |  |
 | 8 | R10 (spec first) | R8 | its spec can be written during step 7 |  |
