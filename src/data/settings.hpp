@@ -18,9 +18,11 @@ namespace data {
 /// The settings `yaml` holds; a setting it leaves out keeps its default. Fails on YAML that doesn't
 /// parse, a document that isn't a map of settings, a window setting of the wrong type, or a window size outside
 /// 320x200 to 16384x16384, naming the line.
-/// A setting it doesn't know is ignored, and a language or damage number motion it doesn't know, or a
-/// `combined_damage_numbers`, `text_outline` or `text_shadow` that isn't a boolean, keeps its default (English, bounce,
-/// off, on, on), each with a line naming it added to `warnings` when given.
+/// A setting it doesn't know is ignored. Each of these keeps its default, with a line naming it added to `warnings`
+/// when given: `language` that isn't `en` or `zh` (English); `damage_number_motion` that isn't `bounce` or `rise`
+/// (bounce); `combined_damage_numbers`, `text_outline`, `text_shadow`, `edge_pan`, `reduce_motion` or
+/// `reduce_flashing` that isn't a boolean (off, on, on, on, off, off); `text_scale` that isn't a number from 0.75 to 2
+/// (1); `left_stick_dead_zone` or `right_stick_dead_zone` that isn't a number from 0.05 to 0.9 (0.2).
 [[nodiscard]] std::expected<core::Settings, core::Error> ParseSettings(
     std::string_view yaml,
     std::vector<std::string>* warnings = nullptr

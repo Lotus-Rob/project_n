@@ -40,6 +40,24 @@ void Write(const std::filesystem::path& path, std::string_view text) {
     output << text;
 }
 
+// Every field the file holds (not uiColours, which it doesn't), one check each.
+void CheckSameSettings(const core::Settings& actual, const core::Settings& expected) {
+    CHECK(actual.windowWidth == expected.windowWidth);
+    CHECK(actual.windowHeight == expected.windowHeight);
+    CHECK(actual.fullscreen == expected.fullscreen);
+    CHECK(actual.language == expected.language);
+    CHECK(actual.combinedDamageNumbers == expected.combinedDamageNumbers);
+    CHECK(actual.damageNumberMotion == expected.damageNumberMotion);
+    CHECK(actual.textOutline == expected.textOutline);
+    CHECK(actual.textShadow == expected.textShadow);
+    CHECK(actual.edgePan == expected.edgePan);
+    CHECK(actual.textScale == expected.textScale);
+    CHECK(actual.reduceMotion == expected.reduceMotion);
+    CHECK(actual.reduceFlashing == expected.reduceFlashing);
+    CHECK(actual.deadZones.left == expected.deadZones.left);
+    CHECK(actual.deadZones.right == expected.deadZones.right);
+}
+
 TEST_CASE("settings parse, and a setting left out keeps its default") {
     constexpr std::string_view YAML = "window:\n  width: 1920\n  fullscreen: true\n";
     const std::expected<core::Settings, core::Error> settings = data::ParseSettings(YAML);
@@ -243,6 +261,96 @@ TEST_CASE("an edge_pan that isn't a boolean keeps its default with a warning") {
     CHECK(settings->edgePan);
     REQUIRE(warnings.size() == 1);
     CHECK(warnings[0] == "settings line 1: edge_pan is true or false, not maybe; true is used");
+}
+
+TEST_CASE("every setting the file holds survives a save and a read") {
+    const Scratch scratch{ "round_trip" };
+    core::Settings changed;
+    changed.windowWidth = 1600;
+    changed.windowHeight = 900;
+    changed.fullscreen = true;
+    changed.language = core::Language::Chinese;
+    changed.combinedDamageNumbers = true;
+    changed.damageNumberMotion = core::NumberMotion::Rise;
+    changed.textOutline = false;
+    changed.textShadow = false;
+    changed.edgePan = false;
+    changed.textScale = 1.5F;
+    changed.reduceMotion = true;
+    changed.reduceFlashing = true;
+    changed.deadZones = { .left = 0.1F, .right = 0.35F };
+    REQUIRE(data::SaveSettings(scratch.File(), changed).has_value());
+    std::vector<std::string> warnings;
+    const std::expected<core::Settings, core::Error> read = data::ParseSettings(Contents(scratch.File()), &warnings);
+    REQUIRE(read.has_value());
+    CheckSameSettings(*read, changed);
+    CHECK(warnings.empty());
+}
+
+TEST_CASE("an accessibility setting out of range or of the wrong type keeps its default with a warning") {
+    const core::Settings defaults;
+    struct Sample {
+        std::string_view yaml;
+        std::string_view key;
+    };
+    const std::array<Sample, 8> samples{ {
+        { .yaml = "text_scale: 0.74\n", .key = "text_scale" },
+        { .yaml = "text_scale: 2.01\n", .key = "text_scale" },
+        { .yaml = "text_scale: big\n", .key = "text_scale" },
+        { .yaml = "text_scale: .nan\n", .key = "text_scale" },
+        { .yaml = "left_stick_dead_zone: 0.04\n", .key = "left_stick_dead_zone" },
+        { .yaml = "right_stick_dead_zone: 0.91\n", .key = "right_stick_dead_zone" },
+        { .yaml = "text_scale: [1]\n", .key = "text_scale" },
+        { .yaml = "reduce_motion: maybe\n", .key = "reduce_motion" },
+    } };
+    for (const Sample& sample : samples) {
+        CAPTURE(sample.yaml);
+        std::vector<std::string> warnings;
+        const std::expected<core::Settings, core::Error> settings = data::ParseSettings(sample.yaml, &warnings);
+        REQUIRE(settings.has_value());
+        CheckSameSettings(*settings, defaults);
+        REQUIRE(warnings.size() == 1);
+        CHECK(warnings[0].contains("line 1"));
+        CHECK(warnings[0].contains(sample.key));
+    }
+}
+
+TEST_CASE("an accessibility setting at the edge of its range loads without a warning") {
+    struct Sample {
+        std::string_view yaml;
+        core::Settings expected;
+    };
+    std::array<Sample, 6> samples{};
+    samples[0] = { .yaml = "text_scale: 0.75\n", .expected = {} };
+    samples[0].expected.textScale = 0.75F;
+    samples[1] = { .yaml = "text_scale: 2\n", .expected = {} };
+    samples[1].expected.textScale = 2.0F;
+    samples[2] = { .yaml = "left_stick_dead_zone: 0.05\n", .expected = {} };
+    samples[2].expected.deadZones.left = 0.05F;
+    samples[3] = { .yaml = "left_stick_dead_zone: 0.9\n", .expected = {} };
+    samples[3].expected.deadZones.left = 0.9F;
+    samples[4] = { .yaml = "right_stick_dead_zone: 0.05\n", .expected = {} };
+    samples[4].expected.deadZones.right = 0.05F;
+    samples[5] = { .yaml = "right_stick_dead_zone: 0.9\n", .expected = {} };
+    samples[5].expected.deadZones.right = 0.9F;
+    for (const Sample& sample : samples) {
+        CAPTURE(sample.yaml);
+        std::vector<std::string> warnings;
+        const std::expected<core::Settings, core::Error> settings = data::ParseSettings(sample.yaml, &warnings);
+        REQUIRE(settings.has_value());
+        CHECK(warnings.empty());
+        CheckSameSettings(*settings, sample.expected);
+    }
+}
+
+TEST_CASE("a file without the new settings gets their defaults") {
+    const std::expected<core::Settings, core::Error> settings = data::ParseSettings("language: en\n");
+    REQUIRE(settings.has_value());
+    CHECK(settings->textScale == 1.0F);
+    CHECK_FALSE(settings->reduceMotion);
+    CHECK_FALSE(settings->reduceFlashing);
+    CHECK(settings->deadZones.left == 0.2F);
+    CHECK(settings->deadZones.right == 0.2F);
 }
 
 TEST_CASE("settings are written and read back in a folder named outside the ANSI code page") {
