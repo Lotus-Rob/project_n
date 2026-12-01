@@ -14,7 +14,7 @@ constexpr u32 MIN_MIP_LEVELS = 2;    // the gutter is at least 2^(mips - 1) texe
 constexpr u32 MAX_MIP_LEVELS = 15;   // a 16384-texel page's
 constexpr u32 MAX_PAGE_SIZE = 16384; // the largest texture D3D12 makes
 constexpr u32 MAX_PAGES = 2048;      // D3D12's array limit
-constexpr std::size_t MAX_SCENES = std::size_t{ std::numeric_limits<u16>::max() } + 1; // what a core::SceneId counts
+constexpr std::size_t MAX_SCENES = std::size_t{ std::numeric_limits<std::underlying_type_t<core::SceneId>>::max() } + 1;
 constexpr std::string_view STALE = "the atlas is stale: run `./dev atlas`";
 
 std::unexpected<core::Error> Refuse(const YAML::Node& node, std::string_view why) {
