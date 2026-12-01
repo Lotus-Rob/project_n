@@ -135,6 +135,8 @@ TEST_CASE("a sprite's upload is its colour block, its field from the next 512 by
     // 2^32 bytes of colour don't fit a u32, and 65535 * 65535 * 4 mustn't wrap into one that does.
     CHECK_FALSE(gfx::SpriteUploadOf(block(32768, 32768), field).has_value());
     CHECK_FALSE(gfx::SpriteUploadOf(block(65535, 65535), field).has_value());
+    // 2^31 * 2^31 * 4 = 2^64 wraps to 0 in a u64, which a bound checked after the multiplication would accept.
+    CHECK_FALSE(gfx::SpriteUploadOf(block(0x80000000U, 0x80000000U), field).has_value());
 }
 
 } // namespace
