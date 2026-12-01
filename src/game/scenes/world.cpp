@@ -33,7 +33,10 @@ std::optional<core::Vec2> WorldScene::Portal(const SceneContext& context) const 
     if (context.Data().world == nullptr) {
         return std::nullopt;
     }
-    return context.Data().world->StartCentre() + WORLD_PORTAL_OFFSET;
+    // A map too small for the offset would put the portal where no foot can stand.
+    const core::Vec2 point = context.Data().world->StartCentre() + WORLD_PORTAL_OFFSET;
+    const core::Rect area = View(context);
+    return core::Vec2{ .x = std::clamp(point.x, area.min.x, area.max.x), .y = std::clamp(point.y, area.min.y, area.max.y) };
 }
 
 core::Rect WorldScene::View(const SceneContext& context) const {

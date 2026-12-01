@@ -32,7 +32,8 @@ public:
     /// short walk from the start, on the first screen.
     [[nodiscard]] const SceneTraits& Traits() const override;
 
-    /// The start city's tile centre plus WORLD_PORTAL_OFFSET; none without a map.
+    /// The start city's tile centre plus WORLD_PORTAL_OFFSET, held within the map's area per axis (the offset reaches past a
+    /// map smaller than it); none without a map.
     [[nodiscard]] std::optional<core::Vec2> Portal(const SceneContext& context) const override;
 
     /// The whole map, from its top left corner to its columns and rows of tiles; empty without a map.
