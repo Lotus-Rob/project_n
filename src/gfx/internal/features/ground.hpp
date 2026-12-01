@@ -19,7 +19,6 @@
 #include <SDL3/SDL.h>
 
 #include <expected>
-#include <optional>
 #include <vector>
 
 namespace gfx::internal {

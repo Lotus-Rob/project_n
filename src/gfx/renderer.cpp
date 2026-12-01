@@ -378,9 +378,9 @@ struct Renderer::Impl {
     std::optional<internal::Frame> frame = std::nullopt; // acquired by Acquire(), submitted by Draw()
     bool cancelNextCapture = false;                      // CancelNextCapture(): the next capture is cancelled after its uploads
     HeldUpload<u64> uploaded{};                          // the publish whose instances the storage buffer holds
-    /// The glow table's versions: the latest (effects and palette), the one on the GPU, and one recorded but not yet submitted.
+    /// The glow table's upload: the latest version (effects and palette), and the one the table holds on the GPU.
     u64 glowVersion = 0;
-    HeldUpload<u64> glowUploaded{}; // the glow version the table holds
+    HeldUpload<u64> glowUploaded{};
     bool reduceFlashing = false;
     std::size_t glyphsRecorded = 0; // of the cache's pending fields, in the command buffer not yet submitted
     std::string number;             // a number's text, made again for each

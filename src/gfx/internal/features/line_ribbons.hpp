@@ -20,7 +20,6 @@
 #include <SDL3/SDL.h>
 
 #include <expected>
-#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
