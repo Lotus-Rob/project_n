@@ -1312,12 +1312,20 @@ TEST_CASE("a save whose world-map scene has the player off the map is refused") 
     CHECK(LoadsWithMap(standingAt(start)));
     CHECK(
         RefusedAsWithMap(standingAt({ .x = -1.0F, .y = start.y })) ==
-        std::pair{ game::SaveSection::Scene, game::Refused::OffMap }
+        std::pair{ game::SaveSection::Scene, game::Refused::PlayerOffMap }
     );
     CHECK(
         RefusedAsWithMap(standingAt({ .x = start.x, .y = height + 1.0F })) ==
-        std::pair{ game::SaveSection::Scene, game::Refused::OffMap }
+        std::pair{ game::SaveSection::Scene, game::Refused::PlayerOffMap }
     );
+    game::Host game(test::TestManifest(), game::ARENA_SCENE, test::SmallData());
+    const std::vector<std::byte> bytes = standingAt({ .x = -1.0F, .y = start.y });
+    core::Reader reader{ bytes };
+    const std::expected<void, game::HostRefusal> read = game.Read(reader, SAVED_TICK);
+    REQUIRE_FALSE(read.has_value());
+    const std::string text = game::Describe(read.error());
+    CHECK(text.starts_with("the save's scene has the player standing off its map: player "));
+    CHECK_FALSE(text.contains("NPCs"));
 }
 
 TEST_CASE("a save whose relationship names a world NPC brought into the scene loads") {
