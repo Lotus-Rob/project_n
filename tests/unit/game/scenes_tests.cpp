@@ -643,7 +643,7 @@ std::unique_ptr<game::Host> HostWithCultivatorAt(core::Vec2 foot, u64 clock) {
     return host;
 }
 
-TEST_CASE("a month step that lands the cultivator on the portal never brings it back onto it") {
+TEST_CASE("a month step that lands the cultivator on the portal brings it back to the portal tile's centre, off it") {
     const std::shared_ptr<const core::WorldMap> map = test::ShippedWorld();
     const f32 tile = map->TileSize();
     const core::Vec2 start = map->StartCentre();
@@ -677,6 +677,8 @@ TEST_CASE("a month step that lands the cultivator on the portal never brings it 
     host->EnterScene();
 
     const u64 next = CycleTo(*host, 4, game::WORLD_SCENE);
+    CHECK(FootOf(*host).x == map->TileCentre(map->TileAt(portal)).x);
+    CHECK(FootOf(*host).y == map->TileCentre(map->TileAt(portal)).y);
     CHECK_FALSE(InStepArea(FootOf(*host), portal));
     Tick(*host, next);
     CHECK_FALSE(host->Requested().has_value());

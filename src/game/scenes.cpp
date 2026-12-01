@@ -84,7 +84,8 @@ std::expected<void, core::Error> CheckScenes(const core::Manifest& manifest, con
                 ) } };
             }
         }
-        // A walk onto the portal's tile stops on its centre, and standing there would take the cultivator through.
+        // A walk onto the portal's tile stops on its centre, and a step through from inside the step area comes back there:
+        // standing in the step area, the next held step would take the cultivator straight through again.
         const core::Vec2 centre = data.world->TileCentre(data.world->TileAt(portal));
         if (InStepArea(centre, portal)) {
             return std::unexpected{ core::Error{ std::format(
