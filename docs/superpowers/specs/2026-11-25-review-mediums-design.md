@@ -760,7 +760,8 @@ its calls as the user approved them.
   field, and a round trip over all of them is tested. `core::Settings` gains `textScale` (0.75 to 2, default 1),
   `reduceMotion` and `reduceFlashing` (off) and `StickDeadZones` (left and right, 0.05 to 0.9, default 0.2); a value out
   of range or of the wrong type keeps its default with a warning. The hooks that already read them are driven from the
-  settings (`App`'s accessibility wiring): text scale, the seals' spin, light glows (half opacity),
+  settings (`App`'s accessibility wiring): text scale, the seals' motion (reduce motion halves their spins and their
+  particles' motion and life, so their appear and fade come shorter, never longer), light glows (half opacity),
   pulsing glows (held at their average strength) and the seals' brightness.
 - **A settings file is replaced, never rewritten in place** (DATA-YAML-CORE-08): the write goes to a temporary file that
   is renamed over the file (`core`'s durable write, with the backup option off for settings); a failed write leaves the
