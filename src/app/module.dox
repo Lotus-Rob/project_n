@@ -51,12 +51,31 @@
 ///   view's width and height, by the overshoot); panning frees it until C, the right stick's click or a middle click that
 ///   drags nothing snaps it back to the cultivator at the centre (in a still scene, back to its start; combat scenes
 ///   always follow the cultivator exactly).
-/// - The wheel, the shoulder buttons or `-` and `=` (by their place on the keyboard) zoom. Escape quits. P or the
+/// - The wheel, the shoulder buttons or `-` and `=` (by their place on the keyboard) zoom. Escape or the gamepad's
+///   Start asks to quit: the HUD says "Press Esc again to quit" (the pad's own name for Start on a gamepad: Menu, Options
+///   or +), and a second press within 3 seconds quits (`app::QuitGuard`); a save's notice waits behind the prompt. P or the
 ///   gamepad's Back pauses the world (the date line's click too).
 /// - On `world`, T or the gamepad's Y shows the target cursor on the cultivator's tile (the same again hides it; it hides
 ///   too when a click walks or selects). While it shows, the movement keys, the d-pad or the left stick step it a tile at
 ///   a time (held: after 0.3 s, then every 0.15 s) instead of walking the cultivator, and Enter or the gamepad's A walks
 ///   there, as a click does (`app::TargetCursor`).
+///
+/// @par Controls that let go
+/// A gamepad's removal and the window losing the focus end every held movement and camera pan (the sticks zero, the held
+/// keys and buttons release). The HUD names each slot's control from its binding for the device used last (the keyboard
+/// and mouse, or the gamepad by its family's names), through one translatable line (`slot_line` in `strings.yaml`). The
+/// triggers are read as axes (0 to 1) and no control uses them yet; one pulled past half switches the prompts to the
+/// gamepad (`app::TRIGGER_IN_USE`).
+///
+/// @par Settings (`settings.yaml` in the per-user data folder)
+/// The file lists every setting with its default: `window` (`width`, `height`, `fullscreen`), `language` (`en` or
+/// `zh`), `combined_damage_numbers`, `damage_number_motion` (`bounce` or `rise`), `text_outline`, `text_shadow`,
+/// `edge_pan`, `text_scale` (0.75 to 2), `reduce_motion`, `reduce_flashing`, `left_stick_dead_zone` and
+/// `right_stick_dead_zone` (0.05 to 0.9). A value out of range or of the wrong type keeps its default with a warning.
+/// The game writes the file through a temporary file and a rename, so a crash never leaves it half written.
+/// `text_scale` scales the labels, place names, captions, damage numbers and the HUD's text and boxes. `reduce_motion`
+/// halves the seals' spins. `reduce_flashing` draws light glows at half opacity, holds pulsing glows at their average
+/// strength and halves the seals' brightness. The dead zones are each stick's.
 ///
 /// @par Debug keys
 /// F2 switches to the next scene (arena, stress, painted, cells, world; the portals skip the still ones). F3 puts every
