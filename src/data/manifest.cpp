@@ -14,6 +14,7 @@ constexpr u32 MIN_MIP_LEVELS = 2;    // the gutter is at least 2^(mips - 1) texe
 constexpr u32 MAX_MIP_LEVELS = 15;   // a 16384-texel page's
 constexpr u32 MAX_PAGE_SIZE = 16384; // the largest texture D3D12 makes
 constexpr u32 MAX_PAGES = 2048;      // D3D12's array limit
+constexpr std::size_t MAX_SCENES = std::size_t{ std::numeric_limits<u16>::max() } + 1; // what a core::SceneId counts
 constexpr std::string_view STALE = "the atlas is stale: run `./dev atlas`";
 
 std::unexpected<core::Error> Refuse(const YAML::Node& node, std::string_view why) {
@@ -50,7 +51,8 @@ std::string_view ArticleFor(u32 n) {
                                                                                                                          : "a";
 }
 
-/// Whether `file` stays inside the assets folder: relative, with no drive and no `..` part.
+/// Whether `file` stays inside the assets folder: relative, with no drive, and no part ending in a dot or a space (so no
+/// `..`; Windows drops trailing dots and spaces, so `...` and `.. ` would reach `..` too).
 bool IsInsideAssets(std::string_view file) {
     if (file.empty() || file.front() == '/' || file.front() == '\\' || file.contains(':')) {
         return false;
@@ -58,7 +60,8 @@ bool IsInsideAssets(std::string_view file) {
     return std::ranges::none_of(std::views::split(file, std::string_view{ "/" }), [](const auto& slashPart) {
         const std::string_view part{ slashPart.begin(), slashPart.end() };
         return std::ranges::any_of(std::views::split(part, std::string_view{ "\\" }), [](const auto& piece) {
-            return std::string_view{ piece.begin(), piece.end() } == "..";
+            const std::string_view name{ piece.begin(), piece.end() };
+            return name.ends_with('.') || name.ends_with(' ');
         });
     });
 }
@@ -132,7 +135,7 @@ std::expected<core::SpriteInfo, core::Error> Sprite(const YAML::Node& node, std:
     return sprite;
 }
 
-std::expected<core::SceneInfo, core::Error> Scene(const YAML::Node& node, const std::vector<core::SceneInfo>& before) {
+std::expected<core::SceneInfo, core::Error> Scene(const YAML::Node& node, const std::unordered_set<std::string_view>& before) {
     if (!node.IsMap()) {
         return Refuse(node, "a scene must be a map");
     }
@@ -143,7 +146,7 @@ std::expected<core::SceneInfo, core::Error> Scene(const YAML::Node& node, const 
     if (name->empty()) {
         return Refuse(node, "a scene has no name");
     }
-    if (std::ranges::any_of(before, [&](const core::SceneInfo& other) { return other.name == *name; })) {
+    if (before.contains(*name)) {
         return Refuse(node, std::format("scene {} is there twice", *name));
     }
     const YAML::Node sprites = node["sprites"];
@@ -257,12 +260,19 @@ std::expected<core::Manifest, core::Error> Parse(const YAML::Node& root) {
     if (!scenes || !scenes.IsSequence()) {
         return Refuse(scenes ? scenes : root, "no list of scenes");
     }
+    if (scenes.size() > MAX_SCENES) {
+        return Refuse(scenes, std::format("{} scenes, but a scene id counts {}", scenes.size(), MAX_SCENES));
+    }
+    // Reserved so the names the set views stay put as scenes are added.
+    manifest.scenes.reserve(scenes.size());
+    std::unordered_set<std::string_view> names;
     for (const YAML::Node& node : scenes) {
-        std::expected<core::SceneInfo, core::Error> scene = Scene(node, manifest.scenes);
+        std::expected<core::SceneInfo, core::Error> scene = Scene(node, names);
         if (!scene) {
             return std::unexpected{ scene.error() };
         }
         manifest.scenes.push_back(std::move(*scene));
+        names.insert(manifest.scenes.back().name);
     }
     return manifest;
 }
