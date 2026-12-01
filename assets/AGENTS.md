@@ -3,7 +3,7 @@
 ## Map
 - `sprites/`: images, with `PROVENANCE.md` · `fonts/`: the font, with its licence and `PROVENANCE.md` · `manifest.yaml`: the atlas, which `atlas` writes
 - `data/`: YAML data tables, game data (hashed) or presentation (not hashed); debug builds reload `effects`, `seals`, `animations`, `world_look`, `creatures` and `abilities` `.yaml` when they change (`App::WatchData`), the others once at start. Each is read into, or mirrored by, C++:
-  - `creatures.yaml` and `abilities.yaml` (with its motion and `combat:` rules): game data, hashed; `game::BuiltInData()` mirrors them
+  - `creatures.yaml` and `abilities.yaml` (with its motion and `combat:` rules): game data, hashed; `game::BuiltInData()` mirrors them; an ability's field its kind never reads is refused
   - `effects.yaml`: presentation, not hashed, hot-reloaded: the effects' looks and the HUD's layout; `core::Effects{}` mirrors it
   - `seals.yaml`: presentation, not hashed, hot-reloaded: each seal's look, read into `core::Seals`
   - `animations.yaml`: presentation, not hashed, hot-reloaded: each figure's walk clip (its frames and stride, keyed by its standing sprite), read into `core::Animations` and sent to the logic thread in `ViewReport::animations`
