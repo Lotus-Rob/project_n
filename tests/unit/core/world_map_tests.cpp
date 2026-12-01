@@ -665,6 +665,23 @@ TEST_CASE("Build refuses a profile it can't use") {
           }).contains("17 profiles"));
 }
 
+TEST_CASE("Build refuses a pace whose longest route could overflow a leg's ticks") {
+    // A route of n tiles has n - 1 steps of at most MOST_STEP_COST each; 47 steps at pace 65,273 are the most u32 holds.
+    constexpr u16 LAST_PACE_THAT_FITS = 65'273;
+    constexpr u16 LONGEST_PACE = 65'535;
+    const auto strip = [](u32 tiles, u16 pace) {
+        core::WorldMapSource source = Source({ "0" + std::string(tiles - 1, '.') });
+        source.profiles = { Profile("walk", MEADOW_COST) };
+        source.profiles[0].ticksPerCost = pace;
+        return source;
+    };
+    CHECK(core::WorldMap::Build(strip(48, LAST_PACE_THAT_FITS)).has_value());
+    const std::string refusal = Refusal(strip(48, LAST_PACE_THAT_FITS + 1));
+    CHECK(refusal.contains("could take more ticks than a leg counts"));
+    CHECK(refusal.contains("48 tiles"));
+    CHECK(core::WorldMap::Build(strip(47, LONGEST_PACE)).has_value());
+}
+
 constexpr u32 DANGER_REACH = 2;
 constexpr u32 DANGER_MAP_SIDE = 9;
 // Wide enough to flag every tile of the cost test's map from its one danger.

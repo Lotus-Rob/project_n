@@ -405,6 +405,28 @@ std::expected<void, Error> CheckTravel(const TravelRules& travel, std::size_t pr
     return CheckBands(travel.bands, profileCount);
 }
 
+/// Whether each profile's pace keeps a route's ticks within 32 bits, even for the longest route (every tile once) of the
+/// costliest steps: a leg counts its arrive ticks in 32 bits.
+std::expected<void, Error> CheckPaces(const WorldMapSource& source) {
+    const u64 tiles = source.grid.size();
+    for (std::size_t index = 0; index < source.profiles.size(); ++index) {
+        const MovementProfile& profile = source.profiles[index];
+        if ((tiles - 1) * MOST_STEP_COST * profile.ticksPerCost > std::numeric_limits<u32>::max()) {
+            return std::unexpected{ Refuse(
+                std::format(
+                    "profile {} ('{}') takes {} ticks per cost: a route across the map's {} tiles "
+                    "could take more ticks than a leg counts",
+                    index,
+                    profile.key,
+                    profile.ticksPerCost,
+                    tiles
+                )
+            ) };
+        }
+    }
+    return {};
+}
+
 /// The profile a map without any gets: on foot by the base costs.
 MovementProfile OnFoot(const WorldMapSource& source) {
     MovementProfile profile{
@@ -595,6 +617,9 @@ std::expected<WorldMap, Error> WorldMap::Build(WorldMapSource source) {
     }
     if (source.profiles.empty()) {
         source.profiles.push_back(OnFoot(source));
+    }
+    if (auto paces = CheckPaces(source); !paces) {
+        return std::unexpected{ paces.error() };
     }
     if (auto travel = CheckTravel(source.travel, source.profiles.size()); !travel) {
         return std::unexpected{ travel.error() };
