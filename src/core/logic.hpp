@@ -164,7 +164,8 @@ public:
     /// burst after them, so every change sits at a fixed wall tick whatever the burst sizes:
     /// - AdvanceCalendar, or a tick that ran the simulation after which it says a month is due (Simulation::MonthDue()):
     ///   the burst publishes the transition, and the next tick runs the step instead of taking input (input waits in the
-    ///   handover);
+    ///   handover), unless the same tick starts a scene change: the step is dropped, and the simulation, still due, asks
+    ///   again on its next running tick;
     /// - Save (frozen): the state is serialised and handed to the save system (before a
     ///   ToggleRecording in the same tick takes effect);
     /// - Load (wins over Save): the save is read and checked, and, when sound, starts a scene change into it (above),
