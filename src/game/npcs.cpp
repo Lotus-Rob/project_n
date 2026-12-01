@@ -135,6 +135,12 @@ u32 CellAt(core::Vec2 point) {
     return (row * MAP_COLUMNS) + column;
 }
 
+core::Rect WanderArea(u32 cell) {
+    const core::Vec2 centre = CellCentre(cell);
+    const f32 reach = WANDER_SPAN * CELL_SIZE * HALF;
+    return { .min = { .x = centre.x - reach, .y = centre.y - reach }, .max = { .x = centre.x + reach, .y = centre.y + reach } };
+}
+
 std::span<const Relationship> Relationships::Of(core::StableId holder) const {
     const auto [first, last] = std::ranges::equal_range(m_edges, holder, {}, &Relationship::holder);
     return std::span{ m_edges }.subspan(

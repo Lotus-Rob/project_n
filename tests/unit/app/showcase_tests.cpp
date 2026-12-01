@@ -4,6 +4,7 @@
 #include "core/frame.hpp"
 #include "core/game_data.hpp"
 #include "core/jobs.hpp"
+#include "core/rect.hpp"
 #include "core/seal.hpp"
 #include "core/seals.hpp"
 #include "core/tick_clock.hpp"
@@ -151,6 +152,44 @@ TEST_CASE(
     CHECK(overlaps == 0);
 }
 
+/// A seal's ground disc: where it lies on the ground, flattened by `viewRatio`.
+Box DiscOf(const core::Seal& seal, f32 viewRatio) {
+    Box box;
+    box.Add(seal.point - core::Vec2{ .x = seal.size, .y = seal.size * viewRatio });
+    box.Add(seal.point + core::Vec2{ .x = seal.size, .y = seal.size * viewRatio });
+    return box;
+}
+
+TEST_CASE("the arena's wandering NPCs keep off every seal, the portal's included") {
+    core::Jobs jobs{ 1 };
+    const core::Seals looks = test::ShippedSeals();
+    for (const core::SceneKey scene : { game::ARENA_SCENE, game::STRESS_SCENE }) {
+        CAPTURE(game::SceneName(scene));
+        game::Host host(test::TestManifest(), scene);
+        core::Snapshot snapshot;
+        host.Publish(snapshot, jobs, std::nullopt);
+        // The arena shows its showcase seals and the portal's; the stress arena only the portal's.
+        REQUIRE(snapshot.seals.size() > (scene == game::ARENA_SCENE ? 1U : 0U));
+        std::size_t overlaps = 0;
+        std::string report;
+        const core::Domain& active = host.State()[game::ACTIVE];
+        for (const auto [entity, person, wander] : active.Entities().view<const game::Npc, const game::Wander>().each()) {
+            const core::Rect area = game::WanderArea(person.cell);
+            Box walk;
+            walk.Add(area.min);
+            walk.Add(area.max);
+            for (const core::Seal& seal : snapshot.seals) {
+                if (walk.Overlaps(DiscOf(seal, looks.viewRatio))) {
+                    report += std::format("the NPCs of cell {} wander over seal {}\n", person.cell, seal.key);
+                    ++overlaps;
+                }
+            }
+        }
+        INFO(report);
+        CHECK(overlaps == 0);
+    }
+}
+
 TEST_CASE("the portal publishes its seal and label in every walkable scene, the showcase hidden or not") {
     constexpr f64 SHOWN_WHOLE = 10.0;     // seconds: long past its appearing
     constexpr f32 SIZE_PER_RADIUS = 2.0F; // the seal twice its step area
@@ -159,9 +198,10 @@ TEST_CASE("the portal publishes its seal and label in every walkable scene, the 
     CHECK(looks.viewRatio == game::PORTAL_DEPTH_RATIO);
     const gfx::SealPack pack = gfx::PackSeals(looks, *test::TestManifest());
     core::Jobs jobs{ 1 };
+    const core::GameData shipped = test::ShippedData();
     for (const core::SceneKey scene : { game::ARENA_SCENE, game::STRESS_SCENE, game::WORLD_SCENE }) {
         CAPTURE(game::SceneName(scene));
-        game::Host host(test::TestManifest(), scene, test::ShippedData());
+        game::Host host(test::TestManifest(), scene, shipped);
         core::Snapshot snapshot;
         host.Publish(snapshot, jobs, std::nullopt);
         const std::optional<core::Vec2> portal = host.Portal();

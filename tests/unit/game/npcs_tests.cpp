@@ -375,6 +375,28 @@ TEST_CASE("an active NPC decides once in every decision slice") {
     CHECK(game::CellAt(target) == CELL);
 }
 
+TEST_CASE("an active NPC's target lies inside its cell's wander area") {
+    constexpr std::array<u32, 4> CELLS{
+        0, 2, 130, game::MAP_COLUMNS - 1
+    }; // the first, a top-row one, a middle one, the last column
+    core::State state{ game::DOMAINS, SEED };
+    for (const u32 cell : CELLS) {
+        game::Activate(state, game::SpawnNpc(state, cell));
+    }
+    core::Domain& active = state[game::ACTIVE];
+    for (u64 tick = 1; tick <= game::DECISION_TICKS; ++tick) {
+        game::DecideActive(active, SEED, tick, tick);
+    }
+    for (const auto [entity, person, wander] : active.Entities().view<const game::Npc, const game::Wander>().each()) {
+        const core::Rect area = game::WanderArea(person.cell);
+        CAPTURE(person.cell);
+        CHECK(wander.target.x >= area.min.x);
+        CHECK(wander.target.x <= area.max.x);
+        CHECK(wander.target.y >= area.min.y);
+        CHECK(wander.target.y <= area.max.y);
+    }
+}
+
 // A world of `npcs` NPCs over a few cells, stepped `months` times on `workers` workers.
 std::pair<core::State, game::Relationships> Stepped(u32 npcs, u32 months, u32 workers) {
     constexpr u32 CELLS = 16;

@@ -61,10 +61,9 @@ constexpr f32 ORB_RADIUS = 150.0F;
 constexpr f32 ORB_WOBBLE = 40.0F; // in and out of the circle, world units
 constexpr f32 ORB_SPEED = -0.02F; // anticlockwise, about three times the foxes' pace
 
-// The NPCs walking about the arena, each in its own map cell.
-constexpr std::array<u32, 6> ACTIVE_CELLS{
-    { MAP_COLUMNS + 1, MAP_COLUMNS + 4, MAP_COLUMNS + 6, (3 * MAP_COLUMNS) + 2, (3 * MAP_COLUMNS) + 3, (3 * MAP_COLUMNS) + 5 }
-};
+// The NPCs walking about the arena, each in its own map cell, whose wander box (WanderArea) clears every seal,
+// the portal's included.
+constexpr std::array<u32, 6> ACTIVE_CELLS{ { MAP_COLUMNS + 1, MAP_COLUMNS + 6, (3 * MAP_COLUMNS) + 5, 2, 4, 6 } };
 
 /// A point on the edge of `ground`, `unit` (0 to 1) of the way round it clockwise from its top-left corner.
 core::Vec2 EdgePoint(const core::Rect& ground, f64 unit) {
