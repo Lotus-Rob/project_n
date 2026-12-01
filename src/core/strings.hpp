@@ -65,33 +65,43 @@ enum class StringId : u16 {     // NOLINT(performance-enum-size): data strings n
     NotEnoughQi,                ///< The Qi bar's warning after a cast was refused for want of Qi.
     Cooldown,                   ///< A slot's seconds left on cooldown: `{value}` is filled in.
     SlotEmpty,                  ///< An empty slot in the HUD.
-    KeyLeftClick,               ///< The left mouse button, the generator's control.
-    KeyRightClick,              ///< The right mouse button, the spender's control.
-    KeySpace,                   ///< The space bar, the movement's control.
-    FireBolt,                   ///< The fire bolt's name.
-    PoisonLance,                ///< The poison lance's name.
-    Dash,                       ///< The dash's name.
-    FlyingSwords,               ///< The flying swords' name.
-    PortalLabel,                ///< The label over a portal.
-    DateLine,                   ///< The HUD's date on the world map: `{month}` and `{day}` are filled in (FillDate()).
-    DatePaused,                 ///< The mark after the date while the world is paused.
-    NoticeSaved,                ///< The notice after a save was written.
-    NoticeSaveFailed,           ///< The notice after a save failed: `{reason}` is filled in (FillReason()).
-    NoticeLoadFailed,           ///< The notice after a load was refused: `{reason}` is filled in.
-    NoticeLoadedBackup,         ///< The notice after a load read the backup save.
-    ReasonNoFolder,             ///< A failed save's or load's reason: there is no folder for saves.
-    ReasonDiskFull,             ///< A failed save's reason: the disk is full.
-    ReasonNotAllowed,           ///< A failed save's reason: the save folder can't be written.
-    ReasonSaveOther,            ///< A failed save's reason: any other.
-    ReasonNoSave,               ///< A refused load's reason: there is no save.
-    ReasonDamaged,              ///< A refused load's reason: the save is damaged.
-    ReasonUnreadable,           ///< A refused load's reason: the save couldn't be read.
-    ReasonOtherVersion,         ///< A refused load's reason: the save is from another version of the game.
-    ReasonOtherWorld,           ///< A refused load's reason: the save's world doesn't match this game's.
-    ReasonMalformed,            ///< A refused load's reason: the save is malformed.
+    KeyLeftClick,               ///< The left mouse button.
+    KeyRightClick,              ///< The right mouse button.
+    KeySpace,                   ///< The space bar.
+    SlotLine,            ///< A HUD slot's line: `{control}`, `{ability}` and `{cooldown}` are filled in (FillSlotLine()).
+    Key1,                ///< The 1 key.
+    Key2,                ///< The 2 key.
+    Key3,                ///< The 3 key.
+    Key4,                ///< The 4 key.
+    Key5,                ///< The 5 key.
+    KeyEscape,           ///< The Escape key.
+    PadStartXbox,        ///< The gamepad's Start button on an Xbox layout: Menu.
+    PadStartPlayStation, ///< The gamepad's Start button on a PlayStation: Options.
+    PadStartNintendo,    ///< The gamepad's Start button on a Nintendo: Plus.
+    FireBolt,            ///< The fire bolt's name.
+    PoisonLance,         ///< The poison lance's name.
+    Dash,                ///< The dash's name.
+    FlyingSwords,        ///< The flying swords' name.
+    PortalLabel,         ///< The label over a portal.
+    DateLine,            ///< The HUD's date on the world map: `{month}` and `{day}` are filled in (FillDate()).
+    DatePaused,          ///< The mark after the date while the world is paused.
+    NoticeSaved,         ///< The notice after a save was written.
+    NoticeSaveFailed,    ///< The notice after a save failed: `{reason}` is filled in (FillReason()).
+    NoticeLoadFailed,    ///< The notice after a load was refused: `{reason}` is filled in.
+    NoticeLoadedBackup,  ///< The notice after a load read the backup save.
+    ReasonNoFolder,      ///< A failed save's or load's reason: there is no folder for saves.
+    ReasonDiskFull,      ///< A failed save's reason: the disk is full.
+    ReasonNotAllowed,    ///< A failed save's reason: the save folder can't be written.
+    ReasonSaveOther,     ///< A failed save's reason: any other.
+    ReasonNoSave,        ///< A refused load's reason: there is no save.
+    ReasonDamaged,       ///< A refused load's reason: the save is damaged.
+    ReasonUnreadable,    ///< A refused load's reason: the save couldn't be read.
+    ReasonOtherVersion,  ///< A refused load's reason: the save is from another version of the game.
+    ReasonOtherWorld,    ///< A refused load's reason: the save's world doesn't match this game's.
+    ReasonMalformed,     ///< A refused load's reason: the save is malformed.
 };
 /// How many strings StringId names.
-inline constexpr std::size_t STRINGS = 64;
+inline constexpr std::size_t STRINGS = 74;
 /// The most strings a table holds, named and data together: StringId is 16 bits.
 inline constexpr std::size_t MOST_STRINGS = 0xFFFF;
 /// Each StringId's name in strings.yaml, in StringId's order.
@@ -138,6 +148,16 @@ inline constexpr std::array<std::string_view, STRINGS> STRING_NAMES{ { "cultivat
                                                                        "key_left_click",
                                                                        "key_right_click",
                                                                        "key_space",
+                                                                       "slot_line",
+                                                                       "key_1",
+                                                                       "key_2",
+                                                                       "key_3",
+                                                                       "key_4",
+                                                                       "key_5",
+                                                                       "key_escape",
+                                                                       "pad_start_xbox",
+                                                                       "pad_start_playstation",
+                                                                       "pad_start_nintendo",
                                                                        "fire_bolt",
                                                                        "poison_lance",
                                                                        "dash",
@@ -226,6 +246,21 @@ void FillValue(std::string& into, std::string_view text, i64 value, i64 most);
 /// Writes `text` into `into` (replacing what it held, keeping its capacity) with `reason` in place of each `{reason}`, as it
 /// is: the notice strings of a failed save or load (StringId::NoticeSaveFailed, NoticeLoadFailed).
 void FillReason(std::string& into, std::string_view text, std::string_view reason);
+
+/// Writes `text` into `into` (replacing what it held, keeping its capacity) with `control` in place of each `{control}`,
+/// `ability` of each `{ability}` and `cooldown` of each `{cooldown}`, as they are, then drops the trailing spaces, so a
+/// slot with no cooldown ends at its ability: a HUD slot's line (StringId::SlotLine).
+void FillSlotLine(
+    std::string& into,
+    std::string_view text,
+    std::string_view control,
+    std::string_view ability,
+    std::string_view cooldown
+);
+
+/// Writes `text` into `into` (replacing what it held, keeping its capacity) with `control` in place of each `{control}`,
+/// as it is: a string naming the control that does something.
+void FillControl(std::string& into, std::string_view text, std::string_view control);
 
 /// Writes `text` into `into` (replacing what it held, keeping its capacity) with `month` in place of each `{month}` and
 /// `day` in place of each `{day}`, as plain decimal numbers: the date line's string (StringId::DateLine).

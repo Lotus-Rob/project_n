@@ -266,6 +266,8 @@ private:
     void NoteFocus(bool focused);
     void HandleInput(const platform::WindowState& state);
     void NoteDevice(const platform::InputEvent& input);
+    // Has the HUD name each slot's control for the device in use; called when that changes, never per frame.
+    void NameSlotControls();
     // Sends the held input when it changed: the player's Move, or `--camera-path`'s while it runs, timing its press.
     void SendHeld();
     // Hands the camera's controls (drag, zoom, snap back) to it: true when `control` was one of them, pressed.

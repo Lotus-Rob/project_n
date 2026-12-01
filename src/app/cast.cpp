@@ -38,6 +38,12 @@ std::optional<core::Slot> SlotOf(Control control) {
     return found->slot;
 }
 
+Control ControlOf(core::Slot slot) {
+    const std::span controls{ SLOT_CONTROLS };
+    const auto found = std::ranges::find(controls, slot, &SlotControl::slot);
+    return found == controls.end() ? Control::Primary : found->control; // every slot has one
+}
+
 bool SelectsInstead(Control control, bool combat, bool alt) {
     return control == Control::Primary && (!combat || alt);
 }

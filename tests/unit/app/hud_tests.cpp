@@ -1,3 +1,5 @@
+#include "app/bindings.hpp"
+#include "app/control_names.hpp"
 #include "app/hud.hpp"
 #include "core/abilities.hpp"
 #include "core/cxx23.hpp" // IWYU pragma: keep
@@ -54,6 +56,12 @@ std::shared_ptr<const core::Strings> HudStrings() {
     set(core::StringId::KeyLeftClick, "Left click", "左键");
     set(core::StringId::KeyRightClick, "Right click", "右键");
     set(core::StringId::KeySpace, "Space", "空格");
+    set(core::StringId::SlotLine, "{control}  {ability}  {cooldown}", "{control}  {ability}  {cooldown}");
+    set(core::StringId::Key1, "1", "1");
+    set(core::StringId::Key2, "2", "2");
+    set(core::StringId::Key3, "3", "3");
+    set(core::StringId::Key4, "4", "4");
+    set(core::StringId::Key5, "5", "5");
     set(core::StringId::FireBolt, "Fire Bolt", "火弹");
     set(core::StringId::PoisonLance, "Poison Lance", "毒枪");
     set(core::StringId::Dash, "Dash", "疾步");
@@ -146,6 +154,17 @@ TEST_CASE("the HUD shows the health bar, the Qi bar and every slot in order") {
         CHECK(text.topLeft.y < bar.topLeft.y + bar.size.y);
         CHECK(text.topLeft.y + HUD.lineHeight > bar.topLeft.y);
     }
+}
+
+TEST_CASE("the HUD's slot lines name the controls it was given") {
+    app::Hud hud = English();
+    app::SlotControlNames controls =
+        app::SlotControls(app::Bindings{}, platform::Device::Keyboard, platform::GamepadFamily::Other);
+    controls.at(std::to_underlying(core::Slot::Generator)) = core::StringId::KeySpace;
+    hud.SetSlotControls(controls);
+    const Built built = Build(hud);
+    CHECK(built.lines.at(FIRST_SLOT_LINE).text == "Space  Fire Bolt");
+    CHECK(built.lines.at(SPENDER_LINE).text == "Right click  Poison Lance");
 }
 
 TEST_CASE("each bar's fill is as long as its value, with the value written on it") {

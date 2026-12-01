@@ -134,6 +134,36 @@ key_right_click:
 key_space:
   en: Space
   zh: 空格
+slot_line:
+  en: "{control}  {ability}  {cooldown}" # a HUD slot: its control, its ability and while cooling its seconds left
+  zh: "{control}  {ability}  {cooldown}"
+key_1:
+  en: "1"
+  zh: "1"
+key_2:
+  en: "2"
+  zh: "2"
+key_3:
+  en: "3"
+  zh: "3"
+key_4:
+  en: "4"
+  zh: "4"
+key_5:
+  en: "5"
+  zh: "5"
+key_escape:
+  en: Esc
+  zh: Esc
+pad_start_xbox:
+  en: Menu
+  zh: 菜单键
+pad_start_playstation:
+  en: Options
+  zh: OPTIONS键
+pad_start_nintendo:
+  en: "+"
+  zh: "+键"
 fire_bolt:
   en: Fire Bolt
   zh: 火弹

@@ -217,6 +217,17 @@ void Bindings::ReleaseAll() {
     m_panStick = {};
 }
 
+std::optional<platform::InputCode> Bindings::InputFor(Control control, platform::Device device) const {
+    const bool gamepad = device == platform::Device::Gamepad;
+    const auto found = std::ranges::find_if(m_table, [&](const Binding& binding) {
+        return binding.control == control && (platform::DeviceOf(binding.code) == platform::Device::Gamepad) == gamepad;
+    });
+    if (found == m_table.end()) {
+        return std::nullopt;
+    }
+    return found->code;
+}
+
 core::Vec2 Bindings::Move() const {
     PN_PROFILE_ZONE();
     return Held(m_table, m_heldKeys, Control::Move, m_stick, m_deadZones.left);

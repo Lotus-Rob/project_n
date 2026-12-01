@@ -8,6 +8,7 @@
 /// which the renderer draws (gfx::HudDraw), and tests read them without a device.
 
 #include "app/bindings.hpp"
+#include "app/control_names.hpp"
 #include "core/effects.hpp"
 #include "core/frame.hpp"
 #include "core/rect.hpp"
@@ -75,6 +76,10 @@ public:
     /// the layout's `notEnoughQiSeconds` from then. Any other event changes nothing.
     void Play(const core::Event& event, f64 renderTick);
 
+    /// Names each slot's control as `controls` say from the next Build() on (SlotControls()). Until it is called the
+    /// HUD holds the keyboard's and the mouse's names.
+    void SetSlotControls(const SlotControlNames& controls);
+
     /// Forgets the warning playing, for a new timeline, where it never happened.
     void Clear();
 
@@ -130,6 +135,7 @@ private:
     gfx::TextOptions m_text;
     core::UiColours m_colours;
     core::HudLayout m_layout{};                      // the shipped layout until SetEffects()
+    SlotControlNames m_slotControls;                 // each slot's control, by core::Slot
     std::optional<f64> m_warnedUntil = std::nullopt; // the render tick the warning ends at
     // Each line's text, the bars' first: kept from frame to frame, so a frame allocates nothing once they have grown.
     std::array<std::string, 2 + core::SLOTS> m_texts{};

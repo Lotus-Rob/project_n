@@ -9,24 +9,8 @@ namespace app {
 
 namespace {
 
-// Between a slot line's control, its ability and its seconds left.
+// Between the date and the pause mark after it.
 constexpr std::string_view SEPARATOR = "  ";
-// The specials' and the ultimate's keys, from Slot::Special1 on: their digits read the same in every language.
-constexpr std::array<std::string_view, 5> DIGIT_KEYS{ { "1", "2", "3", "4", "5" } };
-
-/// The string naming the control that casts `slot`, if a string names it: the specials' and the ultimate's are digits.
-std::optional<core::StringId> KeyOf(core::Slot slot) {
-    if (slot == core::Slot::Generator) {
-        return core::StringId::KeyLeftClick;
-    }
-    if (slot == core::Slot::Spender) {
-        return core::StringId::KeyRightClick;
-    }
-    if (slot == core::Slot::Movement) {
-        return core::StringId::KeySpace;
-    }
-    return std::nullopt;
-}
 
 /// The string naming `ability`, or the empty slot's for None.
 core::StringId NameOf(core::AbilityKind ability) {
@@ -116,7 +100,12 @@ std::optional<core::Action> DateLineClick(
 Hud::Hud(std::shared_ptr<const core::Strings> strings, const gfx::TextOptions& text, const core::UiColours& colours)
   : m_strings{ std::move(strings) }
   , m_text{ text }
-  , m_colours{ colours } {
+  , m_colours{ colours }
+  , m_slotControls{ SlotControls(Bindings{}, platform::Device::Keyboard, platform::GamepadFamily::Other) } {
+}
+
+void Hud::SetSlotControls(const SlotControlNames& controls) {
+    m_slotControls = controls;
 }
 
 void Hud::SetColours(const core::UiColours& colours) {
@@ -192,20 +181,20 @@ void Hud::Build(
     barText(qiText, qiTop, warned ? m_colours.Of(core::UiColour::HudWarning) : text);
 
     for (std::size_t index = 0; index < core::SLOTS; ++index) {
-        const auto slot = static_cast<core::Slot>(index);
         std::string& line = m_texts.at(2 + index);
-        const std::optional<core::StringId> key = KeyOf(slot);
-        line = key ? std::string_view{ Text(*key) } : DIGIT_KEYS.at(index - std::to_underlying(core::Slot::Special1));
-        line += SEPARATOR;
-        line += Text(NameOf(caster.loadout.at(index)));
         const f64 left = static_cast<f64>(caster.readyTick.at(index)) - renderTick;
         const bool cooling = left > 0.0;
         if (cooling) {
             const auto seconds = static_cast<i64>(std::ceil(left / static_cast<f64>(core::TICKS_PER_SECOND)));
             core::FillValue(m_seconds, Text(core::StringId::Cooldown), seconds, 0);
-            line += SEPARATOR;
-            line += m_seconds;
         }
+        core::FillSlotLine(
+            line,
+            Text(core::StringId::SlotLine),
+            Text(m_slotControls.at(index)),
+            Text(NameOf(caster.loadout.at(index))),
+            cooling ? std::string_view{ m_seconds } : std::string_view{}
+        );
         lines.push_back(
             { .text = line,
               .topLeft = { .x = layout.margin, .y = firstSlot + (lineHeight * static_cast<f32>(index)) },

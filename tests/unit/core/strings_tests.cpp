@@ -71,4 +71,23 @@ TEST_CASE("a date fills its month and day, and leaves other braces") {
     CHECK(into == "{value} 2 {");
 }
 
+TEST_CASE("a slot line fills its control, ability and cooldown, and ends at the last of them") {
+    std::string into = "something longer than the result";
+    constexpr std::string_view LINE = "{control}  {ability}  {cooldown}";
+    core::FillSlotLine(into, LINE, "Left click", "Fire bolt", "");
+    CHECK(into == "Left click  Fire bolt");
+    core::FillSlotLine(into, LINE, "Left click", "Fire bolt", "3s");
+    CHECK(into == "Left click  Fire bolt  3s");
+    core::FillSlotLine(into, "{value} {", "x", "y", "z");
+    CHECK(into == "{value} {");
+}
+
+TEST_CASE("a control fills as it is, and leaves other braces") {
+    std::string into = "something longer than the result";
+    core::FillControl(into, "Press {control} to go", "Menu");
+    CHECK(into == "Press Menu to go");
+    core::FillControl(into, "{value} {", "x");
+    CHECK(into == "{value} {");
+}
+
 } // namespace
