@@ -277,6 +277,12 @@ TEST_CASE("an effect's number too large for an f32 is refused") {
     }
 }
 
+TEST_CASE("an effect's seconds too large for an f32 are refused like its other numbers") {
+    const core::Error error = ErrorFor("hud: { notice: 1e300 }");
+    CHECK(error.message.contains("effects line 1"));
+    CHECK(error.message.contains("hud's notice is too large for an f32"));
+}
+
 TEST_CASE("an effect's size above 0 that an f32 holds as 0 is refused") {
     const core::Error error = ErrorFor("glows:\n  a: { size: 1e-50 }\n");
     CHECK(error.message.contains("effects line 2"));

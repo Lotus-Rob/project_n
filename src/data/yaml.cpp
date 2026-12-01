@@ -148,6 +148,26 @@ std::expected<f32, core::Error> NarrowedF32(
     return narrowed;
 }
 
+std::expected<f64, core::Error> TunedNormalNumber(
+    std::string_view what,
+    const YAML::Node& map,
+    std::string_view name,
+    const char* key,
+    f64 fallback,
+    const Range& range
+) {
+    if (!map[key]) {
+        return fallback;
+    }
+    return TunedNumber(what, map, name, key, 0.0, range).and_then([&](f64 value) -> std::expected<f64, core::Error> {
+        const std::expected<f32, core::Error> narrowed = NarrowedF32(what, map, name, key, value, 1.0, range.lowOpen);
+        if (!narrowed) {
+            return std::unexpected{ narrowed.error() };
+        }
+        return value;
+    });
+}
+
 std::expected<f32, core::Error> TunedF32(
     std::string_view what,
     const YAML::Node& map,
@@ -204,7 +224,7 @@ std::expected<u32, core::Error> TunedTicks(
     if (!map[key]) {
         return fallback;
     }
-    return TunedNumber(what, map, name, key, 0.0, { .low = 0.0, .lowOpen = false, .high = MOST_SECONDS })
+    return TunedNormalNumber(what, map, name, key, 0.0, { .low = 0.0, .lowOpen = false, .high = MOST_SECONDS })
         .and_then([&](f64 seconds) -> std::expected<u32, core::Error> {
             const u32 ticks =
                 seconds > 0.0 ? static_cast<u32>(std::max(1.0, std::round(seconds * static_cast<f64>(core::TICKS_PER_SECOND))))
@@ -312,9 +332,10 @@ void NoteUnknownKeys(
             continue;
         }
         if (warnings->size() >= MOST_WARNINGS) {
-            // The summary is the one line past the cap; later new keys add nothing.
-            if (warnings->size() == MOST_WARNINGS) {
-                warnings->push_back(std::format("{}: more unknown keys; only the first {} are listed", what, MOST_WARNINGS));
+            // The summary is added once, even when other warnings took the vector past the cap before it.
+            const std::string summary = std::format("{}: more unknown keys; only the first {} are listed", what, MOST_WARNINGS);
+            if (!std::ranges::contains(*warnings, summary)) {
+                warnings->push_back(summary);
             }
             return;
         }

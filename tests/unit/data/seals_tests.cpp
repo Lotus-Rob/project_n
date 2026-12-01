@@ -55,6 +55,12 @@ TEST_CASE("a seal's lift that narrows to a denormal is refused") {
     CHECK(error.message == "seals line 5: a's lift is too small for an f32");
 }
 
+TEST_CASE("a seal's fade in seconds that an f32 holds as 0 is refused like its other numbers") {
+    const core::Error error =
+        ErrorFor("seals:\n  a:\n    colours: [element]\n    layers: [{ inner: 0, outer: 1 }]\n    life: { fade: 1e-50 }\n");
+    CHECK(error.message == "seals line 5: a's life's fade is too small for an f32");
+}
+
 TEST_CASE("the seals reader refuses a table past its caps, with its line") {
     // Aliases make each entry cheap to write, so only a cap on the count keeps the table and its pack small.
     const auto repeated = [](std::string_view first, std::string_view rest, u32 count) {
@@ -538,6 +544,17 @@ TEST_CASE("a key repeated by an alias at exactly the most adds no summary") {
     REQUIRE(seals.has_value());
     CHECK(warnings.size() == 100);
     CHECK_FALSE(warnings.back().contains("more unknown keys"));
+}
+
+TEST_CASE("warnings past the most from other readers still get one summary line") {
+    std::vector<std::string> warnings(150, "other reader: a warning");
+    const std::string text =
+        "seals:\n  a: { colours: [element], layers: [{ inner: 0, outer: 1 }] }\nunknown_a: 1\nunknown_b: 1\n";
+    const std::shared_ptr<const core::Manifest> manifest = test::TestManifest();
+    const std::expected<core::Seals, core::Error> seals = data::ParseSeals(text, *manifest, &warnings);
+    REQUIRE(seals.has_value());
+    CHECK(warnings.size() == 151);
+    CHECK(warnings.back() == "seals: more unknown keys; only the first 100 are listed");
 }
 
 TEST_CASE("an edit whose second seal is broken is refused whole, naming its line") {

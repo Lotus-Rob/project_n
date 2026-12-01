@@ -96,7 +96,7 @@ public:
             field = *value;
         }
         else {
-            const std::expected<f64, core::Error> value = internal::TunedNumber(WHAT, m_map, m_owner, key, field, range);
+            const std::expected<f64, core::Error> value = internal::TunedNormalNumber(WHAT, m_map, m_owner, key, field, range);
             if (!value) {
                 m_error = value.error();
                 return;

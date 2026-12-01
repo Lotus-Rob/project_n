@@ -14,8 +14,9 @@ constexpr i64 MAX_WHOLE = 9'007'199'254'740'992;
 constexpr i64 MAX_AFFLICTION_TICKS = 1'000'000;
 constexpr f64 TICKS = static_cast<f64>(core::TICKS_PER_SECOND);
 
-// The keys only some abilities read (every one takes slot, cooldown, qi_cost and qi_gain), and those each reads, by
-// core::AbilityKind: a key of the first list that its ability never reads is refused, as it would change nothing.
+// The keys only some abilities take (every one takes slot, cooldown, qi_cost and qi_gain), and those each kind takes, by
+// core::AbilityKind: a key of the first list that is not among its kind's is refused. Some of those the kind would
+// still act on (the bolt's seal or swords' fade), but only the flying swords may carry a seal, the set CheckSeals walks.
 constexpr auto KIND_KEYS = std::to_array<std::string_view>(
     { "damage", "element", "radius", "speed", "distance", "duration", "burn", "poison", "swords", "motion", "seal" }
 );
@@ -445,8 +446,8 @@ std::expected<core::AbilityData, core::Error> Ability(
     data.damage = *damage;
     data.radius = *radius;
     data.distance = *distance;
-    if (data.slot == core::SlotKind::Movement && (data.distance <= 0.0F || data.durationTicks == 0)) {
-        return Refuse(node, std::format("{} is a movement ability and needs a distance and a duration above 0", name));
+    if (kind == core::AbilityKind::Dash && (data.distance <= 0.0F || data.durationTicks == 0)) {
+        return Refuse(node, std::format("{} needs a distance and a duration above 0", name));
     }
     data.speed = *speed;
     if (const std::expected<void, core::Error> afflicts = AfflictionOf(node, name, warnings, data); !afflicts) {

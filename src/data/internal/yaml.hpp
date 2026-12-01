@@ -100,6 +100,17 @@ inline constexpr Range FRACTION{ .low = 0.0, .lowOpen = false, .high = 1.0 };
     bool lowOpen = false
 );
 
+/// The number at `key` in `map` as TunedNumber() reads it (`fallback` when absent, unchanged), but refused as NarrowedF32()
+/// refuses when it isn't 0 and isn't a normal f32 either: for the files that promise every number is one.
+[[nodiscard]] std::expected<f64, core::Error> TunedNormalNumber(
+    std::string_view what,
+    const YAML::Node& map,
+    std::string_view name,
+    const char* key,
+    f64 fallback,
+    const Range& range
+);
+
 /// The number at `key` in `map` as an f32 (`fallback` when absent, unchanged): TunedNumber() reads it in the file's units
 /// and NarrowedF32() narrows it times `scale`.
 [[nodiscard]] std::expected<f32, core::Error> TunedF32(
@@ -134,7 +145,7 @@ inline constexpr Range FRACTION{ .low = 0.0, .lowOpen = false, .high = 1.0 };
 );
 
 /// The seconds at `key` in `map` as simulation ticks (`fallback` when absent): rounded, at least one tick where above
-/// zero, and at least `least` ticks, else refused as TunedNumber() refuses. A time of 0 where `least` is 0 is 0 ticks.
+/// zero, and at least `least` ticks, else refused as TunedNormalNumber() refuses. A time of 0 where `least` is 0 is 0 ticks.
 [[nodiscard]] std::expected<u32, core::Error> TunedTicks(
     std::string_view what,
     const YAML::Node& map,
@@ -162,7 +173,7 @@ inline constexpr std::size_t MOST_WARNINGS = 100;
 /// `owner` has no `kind` K; it is ignored", or "there is no `kind` K" when `owner` is empty. The same key of the same
 /// `kind` at a line already listed adds nothing, as when an alias repeats a map under another owner; the trade-off is
 /// that two maps written on one line sharing an unknown key warn once. A new key past `MOST_WARNINGS` lines in `warnings`
-/// adds "`what`: more unknown keys; only the first 100 are listed" once and then nothing.
+/// adds "`what`: more unknown keys; only the first 100 are listed" unless `warnings` has that line already, and then nothing.
 void NoteUnknownKeys(
     std::string_view what,
     const YAML::Node& map,
