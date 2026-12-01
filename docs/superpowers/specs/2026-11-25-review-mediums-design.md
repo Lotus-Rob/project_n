@@ -142,6 +142,7 @@ scene-change tick no longer carries its calendar step across the change. GAME-HO
 it belongs to. GAME-HOST-A-02: a walk-to route doesn't send the player through the portal's area. GAME-SCENES-02: arena
 NPCs keep off the showcase seals (memory: showcases never overlap). GAME-TRAVEL-NPCS-05: `CellAt`'s float-to-integer
 conversion is checked. X-CPP-SAFETY-03: a leg's arrive ticks can't wrap u32 (the map is refused first). After R5.
+**Implemented** (Outcome: R5b, below).
 
 **R6. Rendering bugs** (full; plan only). GAP1-SCENE-TRANSITION-FLOW-01: `core::Logic` stamps every snapshot with a publish
 sequence number (never saved, recorded or hashed) and the renderer keys its uploaded snapshot on it, not on
@@ -803,6 +804,46 @@ Rulings made while building it:
   The windows-msvc round trip of the float settings (0.1, 0.35 bit-exact through yaml-cpp) is proven by `check`'s
   windows-msvc test run.
 
+## Outcome: R5b (implemented)
+
+R5b's plan (`docs/superpowers/plans/2026-12-01-review-r5b-low-game-bugs.md`, seven tasks in three waves) is built.
+
+- **A month due on a scene-change tick is asked for again after the change** (CORE-SIM-01): `RunTick` clears the
+  calendar request before it starts the change, so the step neither runs on the change tick nor is published as a
+  transition; the month is still due when the scene returns, and none is lost (the world clock is frozen while it is due).
+- **A route ends with the cultivator it belongs to** (GAME-HOST-B-01): when the cultivator dies, `Host::Tick` also drops
+  the route and restarts the drawn shift, so a later calendar step, save and load see no route without a player. The test
+  ticks through `combat.dyingTicks`, as one tick is not enough.
+- **A walk-to goes round the world portal and never through it** (GAME-HOST-A-02): `core::FindShortestRoute` takes an
+  optional `avoid` tile, which no step and no diagonal corner may touch unless it is the start or the target;
+  `Host::WalkTo` avoids the portal's tile. `Host::Move` returns whether a route drove the move, and `Tick` checks the
+  portal only when none did, so a route never enters the arena; held movement and dashes still do.
+- **Beyond the plan, from the reviews**: a paused route counts as routed, so pausing with the foot in the step area
+  never drops the cultivator into the arena. `CheckScenes` refuses a map whose portal's step area holds its own tile's
+  centre. When the portal's tile is the only way through, `WalkTo` falls back to the unavoided route, and the Tick gate
+  still keeps it out of the arena. The refusal is one more rule the procedural generator must respect.
+- **Arena NPCs keep off the showcase seals** (GAME-SCENES-02): the six `ACTIVE_CELLS` stand as built, with no swap
+  needed; `WanderArea` is the one wander rectangle and a test ties it to `DecideActive`'s targets. A test checks no
+  wandering NPC overlaps a seal, the portal's included. Nine `fog_*` and `world_*` pictures that had drifted within
+  tolerance were refreshed in their own commit (`test(tests): refresh the world pictures that drifted`).
+- **`CellAt` checks its float-to-integer conversion** (GAME-TRAVEL-NPCS-05): the row is clamped in f64 to
+  `LAST_CELL_ROW` before it is converted, so a far point lands in the last row, not on an overflowed one. Audit 11's
+  most-days-away journal clamp (255) has its own test.
+- **A map whose pace could overflow a leg's ticks is refused** (X-CPP-SAFETY-03, audit 13): `world_map` checks every
+  pace profile against the longest route it allows, `(tiles - 1) * 1400 * pace` within u32. At pace 16 that is
+  191,740 tiles (`tiles - 1 <= 191,739`); at pace 65,535 it is 47 tiles. The bound sits below `MAX_TILES` (2^24), so the
+  procedural generator must stay under it (about 437 by 437 tiles at pace 16). `MakeTileLeg`'s doc and assert name it.
+
+Rulings made while building it:
+
+- The brief said 191,739 tiles at pace 16; the bound is 191,740 (the tile count is one more than the step count), and 47
+  tiles at pace 65,535 stands.
+- The paused-route extension and the `CheckScenes` and `WalkTo` fallback rules came from the walk-to task's reviews, and
+  cost one test and one refusal each.
+- A click can't take the cultivator through the world portal now; only held movement and dashes enter it. Mouse-only
+  entry to the arena waits for the middle-mouse radial wheel or a later portal action (backlog).
+- Each task's reviews and fixes: Minors included; release builds of linux-gcc and windows-msvc passed after each wave.
+
 ## The findings and their areas
 
 Every medium finding, with the area that closes it. Each area's pull request updates its rows' Closing column.
@@ -927,12 +968,12 @@ Every medium finding, with the area that closes it. Each area's pull request upd
 | X-DETERMINISM-02 | R4 | fixed (a replay names its build) |
 | X-UNTRUSTED-INPUT-03 | R4 | fixed (counts bounded before allocating) |
 | X-UNTRUSTED-INPUT-04 | R4 | fixed (journeys checked before rebuilding) |
-| CORE-SIM-01 | R5b | |
-| GAME-HOST-A-02 | R5b | |
-| GAME-HOST-B-01 | R5b | |
-| GAME-SCENES-02 | R5b | |
-| GAME-TRAVEL-NPCS-05 | R5b | |
-| X-CPP-SAFETY-03 | R5b | |
+| CORE-SIM-01 | R5b | fixed (a month's step waits for the scene change's end; Outcome: R5b) |
+| GAME-HOST-A-02 | R5b | fixed (a route goes round the portal; Outcome: R5b) |
+| GAME-HOST-B-01 | R5b | fixed (a route ends with its cultivator; Outcome: R5b) |
+| GAME-SCENES-02 | R5b | fixed (six arena cells off the seals; Outcome: R5b) |
+| GAME-TRAVEL-NPCS-05 | R5b | fixed (the row clamped in f64; Outcome: R5b) |
+| X-CPP-SAFETY-03 | R5b | fixed (a map whose pace could overflow is refused; Outcome: R5b) |
 | GFX-TEXT-01 | R6 | fixed (text with a NUL or bad UTF-8 refused; Outcome: R6) |
 | X-UNTRUSTED-INPUT-05 | R6 | fixed (page geometry refused before any size; Outcome: R6) |
 | DATA-YAML-CORE-08 | R8 | fixed (settings replaced through a temporary file; Outcome: R8) |
@@ -953,14 +994,14 @@ closes anyway.
 | Audit 6: `creatures.yaml`'s `walk_speed` is read unranged | R5, through DATA-COMBAT-01's shared ranged reader |
 | Audit 7: scene loading creates a transfer buffer and submit per sprite | R13 |
 | Audit 9: `reference` flags committed pictures with no case only under `--update` | R11 |
-| Audit 11: the travel journal's upper day clamp has no test | R5b |
+| Audit 11: the travel journal's upper day clamp has no test | R5b, done (Outcome: R5b) |
 | Audit 12: paused frames still animate and re-upload | R7, already |
-| Audit 13: a leg's arrive ticks only asserted to fit u32 | R5b, already (X-CPP-SAFETY-03) |
+| Audit 13: a leg's arrive ticks only asserted to fit u32 | R5b, already (X-CPP-SAFETY-03), done (Outcome: R5b) |
 | Audit 15: the sight radius doesn't follow a `creatures.yaml` reload | R5 |
 | Cast queued behind the dash | R10, with decision 3's cast buffer |
 | Seal sprites checked only against the manifest, not the scene's list | R5 |
 | YAML alias amplification in unknown-key warnings | R5 |
-| `core/journey.hpp` includes `core/calendar.hpp` only its .cpp needs | R5b |
+| `core/journey.hpp` includes `core/calendar.hpp` only its .cpp needs | R5b, already gone before the branch |
 | Split `renderer.cpp`'s world-map upload block into its own file | R6 |
 | A stopped build leaves 0-byte binaries XMake treats as up to date | R11 |
 | `reference_tests.cpp`'s `RendererFor` parses the manifest up to four times | R11 |
