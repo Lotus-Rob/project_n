@@ -358,7 +358,7 @@ TEST_CASE("the sticks' axes become inputs scaled to -1 to 1, and the triggers fr
         Sample{ .axis = SDL_GAMEPAD_AXIS_RIGHT_TRIGGER,
                 .raw = 16'384,
                 .code = platform::InputCode::PadRightTrigger,
-                .value = 0.5F },
+                .value = 16'384.0F / 32'767.0F },
     };
     std::expected<platform::Window, core::Error> window = OpenWindow();
     for (const Sample& sample : SAMPLES) {
@@ -446,6 +446,8 @@ TEST_CASE("a gamepad's removal becomes an input after the inputs before it") {
     CHECK(inputs[0].pressed);
     CHECK(inputs[1].code == platform::InputCode::PadRemoved);
     CHECK(inputs[1].device == platform::Device::Gamepad);
+    CHECK(inputs[1].family == platform::GamepadFamily::Other); // a pad never opened
+    CHECK_FALSE(inputs[1].pressed);
 }
 
 TEST_CASE("each input code names its device") {
