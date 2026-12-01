@@ -643,10 +643,10 @@ refactor) is built, with its calls as the user approved them.
   fix, 0 after).
 - **Reduce motion no longer stretches a seal's appear and fade** (GFX-COMBAT-DRAW-01): `SealLifeTimes` and `SealLifeAt`
   (`seal_draw`) read the life in real seconds, so a spin scale below 1 only shortens them, and 0 makes them instant; a
-  seal's peak under reduced motion is never below its peak at full motion (one test, the worst asserted once). Spins and
+  seal is never fainter under reduced motion than at full motion at any moment (the worst of every sample asserted once). Spins and
   particle age are unchanged.
 - **Text the game can't show is refused** (GFX-TEXT-01): `TextFault` (`data/internal/text.hpp`) refuses control
-  characters (NUL, DEL, C1) and invalid UTF-8 (stray or missing continuation, overlong forms, surrogates, above
+  characters (C0, NUL to U+001F with TAB and LF, DEL and C1) and invalid UTF-8 (stray or missing continuation, overlong forms, surrogates, above
   U+10FFFF) in `strings.yaml` and `names.yaml`; `WarnMissing` steps over a NUL, which hung start-up.
 - **A manifest page geometry the GPU can't take is refused** (X-UNTRUSTED-INPUT-05, with DATA-YAML-CORE-13 and
   DATA-YAML-CORE-14): `page_size` a power of two up to 16384 and at least 2^(mips-1), 1 to 2048 pages, no empty region,
@@ -671,9 +671,19 @@ Rulings made while building it:
 - SDL_ttf reads text as a C string, so a layout ends at a NUL: only the text before it draws (pinned by a test).
 - A manifest with `page_size` 16384 can only parse with a few mips (a 16384 gutter leaves no room otherwise), so the
   largest-page test uses 5.
+- The final review's fixes:
+  - A manifest lists at most 65536 scenes (what a `SceneId` counts), refused on the `scenes` line, and its duplicate-name
+    check is linear.
+  - `gfx::SpriteUploadOf` bounds each product before multiplying further, so 2^31 by 2^31 texels no longer wraps to 0.
+  - A manifest file part ending in a dot or a space is refused (Windows drops them, so `...` reaches `..`).
+  - `Renderer::CancelNextCapture` is one-shot: a capture takes the flag as soon as it has its command buffer, before its
+    upload can fail. No test: nothing makes a capture's upload fail on demand.
+  - The reference rig's `Published()` gives each publish its own sequence; the sword-aura captures had drawn the lance
+    snapshot's instances.
 - The nine `fog_*` and `world_*` reference pictures drift within tolerance, the same on main; they are refreshed on
   their own branch (the user, 2026-12-01).
-- Each task's reviews and fixes: Minors included; release builds of linux-gcc and windows-msvc passed after every wave.
+- Each task's reviews and fixes: Minors included; release builds of linux-gcc and windows-msvc passed after every wave
+  (waves 3 and 4 together, at the end).
 
 ## The findings and their areas
 
