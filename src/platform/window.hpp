@@ -154,7 +154,8 @@ enum class InputCode : u8 {
 };
 
 /// The device `code` is read from. A switch over every code can't satisfy both -Wswitch-default and
-/// -Wcovered-switch-default, so a new Pad code is added to the gamepad list here (a test names the device of each kind).
+/// -Wcovered-switch-default, so a new Pad code is added to the gamepad list here; a static_assert on PadButtonInput's button
+/// table (window.cpp) backs it.
 [[nodiscard]] constexpr Device DeviceOf(InputCode code) {
     if (code == InputCode::MouseLeft || code == InputCode::MouseRight || code == InputCode::MouseMiddle ||
         code == InputCode::MouseWheel) {
