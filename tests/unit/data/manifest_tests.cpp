@@ -86,7 +86,7 @@ TEST_CASE("each refusal names its line") {
         std::string_view to;
         std::string_view error;
     };
-    constexpr std::array<Case, 28> CASES{ {
+    constexpr std::array<Case, 31> CASES{ {
         Case{ .from = "mip_levels: 5", .to = "mip_levels: 0", .error = "manifest line 3: 0 mip levels, not 2 to 15" },
         Case{ .from = "mip_levels: 5", .to = "mip_levels: 16", .error = "manifest line 3: 16 mip levels, not 2 to 15" },
         Case{ .from = "gutter: 32", .to = "gutter: 30", .error = "manifest line 4: a 30-texel gutter, under 32" },
@@ -128,6 +128,9 @@ TEST_CASE("each refusal names its line") {
         Case{ .from = "file: sprites/", .to = "file: c:/", .error = "isn't a path inside the assets folder" },
         Case{ .from = "file: sprites/", .to = "file: ../sprites/", .error = "isn't a path inside the assets folder" },
         Case{ .from = "file: sprites/", .to = "file: sprites\\..\\", .error = "isn't a path inside the assets folder" },
+        Case{ .from = "file: sprites/", .to = "file: sprites/.../", .error = "isn't a path inside the assets folder" },
+        Case{ .from = "file: sprites/", .to = "file: sprites/.. /", .error = "isn't a path inside the assets folder" },
+        Case{ .from = "file: sprites/", .to = "file: sprites\\...\\", .error = "isn't a path inside the assets folder" },
         Case{ .from = "{ name: first,", .to = "{ name: '',", .error = "a scene has no name" },
         Case{ .from = "{ name: second,", .to = "{ name: first,", .error = "scene first is there twice" },
     } };
@@ -168,6 +171,22 @@ TEST_CASE("a manifest whose sprites leave no room for their gutter is refused") 
     CHECK_FALSE(oneMip.has_value());
     CHECK_FALSE(atLeftEdge.has_value());
     CHECK_FALSE(pastRightEdge.has_value());
+}
+
+TEST_CASE("a path with a dot inside a name is inside the assets folder") {
+    CHECK(data::ParseManifest(With("file: sprites/", "file: a.b/")).has_value());
+}
+
+TEST_CASE("more scenes than a SceneId counts are refused on the scenes line") {
+    constexpr std::size_t TOO_MANY = 65537;
+    std::string text = Valid();
+    for (std::size_t scene = 2; scene < TOO_MANY; ++scene) {
+        text += std::format("  - {{ name: s{}, sprites: [] }}\n", scene);
+    }
+    const std::string error = ErrorFor(text);
+    // A block list's node starts at its first entry, the line after `scenes:`.
+    CHECK(error.starts_with(std::format("manifest line {}:", 7 + SPRITE_NAMES.size())));
+    CHECK(error.find("65536") != std::string::npos);
 }
 
 TEST_CASE("text that isn't YAML is refused") {
