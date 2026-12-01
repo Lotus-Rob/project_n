@@ -15,6 +15,7 @@
 #include "gfx/glow_table.hpp"
 #include "gfx/internal/gpu.hpp"
 #include "gfx/internal/resources/sprite_array.hpp"
+#include "gfx/uploads.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -110,8 +111,7 @@ private:
     Gpu<SDL_GPUSampler> m_sampler = nullptr;
     u32 m_columns = 0;
     u32 m_rows = 0;
-    std::optional<u64> m_held = std::nullopt;     // the revision m_field holds, once submitted
-    std::optional<u64> m_recorded = std::nullopt; // the revision copied in the command buffer not yet submitted
+    HeldUpload<u64> m_uploaded{}; // the revision m_field holds
     FogUniforms m_uniforms{};
 };
 

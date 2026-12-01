@@ -123,12 +123,12 @@ std::expected<void, core::Error> GroundRenderer::Update(
     u64 version
 ) {
     PN_PROFILE_ZONE();
-    m_ready = m_held == version;
+    m_ready = m_uploaded.Holds(version);
     if (m_ready) {
         return {};
     }
     if (m_field == nullptr || map.Columns() != m_columns || map.Rows() != m_rows) {
-        m_held.reset();
+        m_uploaded.Forget();
         m_columns = map.Columns();
         m_rows = map.Rows();
         m_field = CreateFieldTexture(m_device, m_columns, m_rows);
@@ -161,16 +161,13 @@ std::expected<void, core::Error> GroundRenderer::Update(
     region.d = 1;
     // Cycled: a frame in flight may still read the field it had.
     SDL_UploadToGPUTexture(copy, &source, &region, true);
-    m_recorded = version;
+    m_uploaded.Recorded(version);
     m_ready = true;
     return {};
 }
 
 void GroundRenderer::Submitted(bool submitted) {
-    if (submitted && m_recorded) {
-        m_held = m_recorded;
-    }
-    m_recorded.reset();
+    m_uploaded.Submitted(submitted);
 }
 
 void GroundRenderer::Draw(

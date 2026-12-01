@@ -15,6 +15,7 @@
 #include "gfx/internal/features/sprites.hpp"
 #include "gfx/internal/gpu.hpp"
 #include "gfx/ribbon.hpp"
+#include "gfx/uploads.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -46,7 +47,7 @@ public:
     template<typename Lay>
     [[nodiscard]] std::expected<void, core::Error> Update(SDL_GPUCopyPass* copy, u64 version, const Lay& lay) {
         PN_PROFILE_ZONE();
-        m_ready = m_held == version;
+        m_ready = m_uploaded.Holds(version);
         if (m_ready) {
             return {};
         }
@@ -76,9 +77,8 @@ private:
     u32 m_maxQuads = 0;
     Gpu<SDL_GPUGraphicsPipeline> m_pipeline = nullptr;
     RibbonBuffers m_buffers{};
-    std::vector<RibbonVertex> m_laid;             // the last layout, kept for its capacity
-    std::optional<u64> m_held = std::nullopt;     // the version the buffers hold, once submitted
-    std::optional<u64> m_recorded = std::nullopt; // the version copied in the command buffer not yet submitted
+    std::vector<RibbonVertex> m_laid; // the last layout, kept for its capacity
+    HeldUpload<u64> m_uploaded{};     // the version the buffers hold
     QuadIndexBuffer m_indices{};
     u32 m_quads = 0;       // in the layout the buffers hold or are being given, both bands
     f32 m_rimStart = 1.0F; // RimStart() of that layout's shape
