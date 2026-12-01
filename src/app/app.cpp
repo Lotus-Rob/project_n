@@ -1,5 +1,6 @@
 #include "app/app.hpp"
 
+#include "app/accessibility.hpp"
 #include "app/camera_path.hpp"
 #include "app/cast.hpp"
 #include "app/click.hpp"
@@ -297,9 +298,7 @@ App::App(platform::Window window, gfx::Renderer renderer, Options options)
   , m_numbers{ m_options.settings }
   , m_hud( // parentheses: the strings' pointer is copied into a parameter (MSVC C4868)
         m_options.strings,
-        { .language = m_options.settings.language,
-          .outline = m_options.settings.textOutline,
-          .shadow = m_options.settings.textShadow },
+        TextOptionsOf(m_options.settings),
         m_options.settings.uiColours
     )
   , m_camera{ m_options.zoom }
@@ -311,7 +310,8 @@ App::App(platform::Window window, gfx::Renderer renderer, Options options)
         m_renderer.FailAcquires();
     }
     ApplyEffects(m_options.effects);
-    m_renderer.SetSeals(m_options.seals);
+    m_renderer.SetSeals(AccessibleSeals(m_options.seals, m_options.settings));
+    m_renderer.SetReduceFlashing(m_options.settings.reduceFlashing);
     m_renderer.SetWorld(m_options.data.world, m_options.worldLook);
     m_renderer.SetNames(m_options.data.names);
     // The main thread is the job system's thread 0: waiting on its low-priority work, it may run the
@@ -591,7 +591,7 @@ void App::WatchData(u64 nowNs) {
         PN_LOG_ERROR("the seals changed but weren't reloaded; the old seals stay: {}", seals.error().message);
     }
     else if (KeepSeals(m_options.seals, std::move(seals))) {
-        m_renderer.SetSeals(m_options.seals);
+        m_renderer.SetSeals(AccessibleSeals(m_options.seals, m_options.settings));
         PN_LOG_INFO("the seals were read again: {} looks", m_options.seals.looks.size());
     }
     if (!gameData) {

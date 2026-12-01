@@ -1,3 +1,4 @@
+#include "app/accessibility.hpp"
 #include "app/app.hpp"
 #include "build_info.hpp"
 #include "core/command_line.hpp"
@@ -153,13 +154,7 @@ i32 Run(const core::Settings& settings, app::Options options, bool fullscreen, s
     PN_LOG_INFO("world map: {} by {} tiles, {} places", (*world)->Columns(), (*world)->Rows(), (*world)->Places().size());
     options.strings = std::make_shared<const core::Strings>(std::move(*strings));
     std::expected<gfx::Renderer, core::Error> renderer = gfx::Renderer::Create(
-        *window,
-        *assets,
-        options.manifest,
-        options.strings,
-        { .language = settings.language, .outline = settings.textOutline, .shadow = settings.textShadow },
-        settings.uiColours,
-        options.unpaced
+        *window, *assets, options.manifest, options.strings, app::TextOptionsOf(settings), settings.uiColours, options.unpaced
     );
     if (!renderer) {
         return FailToStart("the graphics card couldn't be used", renderer.error());
