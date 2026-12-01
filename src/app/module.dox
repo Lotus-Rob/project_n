@@ -74,8 +74,9 @@
 /// `right_stick_dead_zone` (0.05 to 0.9). A value out of range or of the wrong type keeps its default with a warning.
 /// The game writes the file through a temporary file and a rename, so a crash never leaves it half written.
 /// `text_scale` scales the labels, place names, captions, damage numbers and the HUD's text and boxes. `reduce_motion`
-/// halves the seals' spins. `reduce_flashing` draws light glows at half opacity, holds pulsing glows at their average
-/// strength and halves the seals' brightness. The dead zones are each stick's.
+/// halves the seals' spins and the motion and life of their particles, and so shortens their appear and fade.
+/// `reduce_flashing` draws light glows at half opacity, holds pulsing glows at their average strength and halves the
+/// seals' brightness. The dead zones are each stick's.
 ///
 /// @par Debug keys
 /// F2 switches to the next scene (arena, stress, painted, cells, world; the portals skip the still ones). F3 puts every

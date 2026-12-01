@@ -114,7 +114,8 @@ public:
     /// `lineHeight` down, wrapped at spaces (between characters in Chinese) onto further rows to fit `width` less the
     /// insets, so no word is cut off and it never meets the date line; in HudWarning for a
     /// failure and HudText (the ink, as the date line's, with neither outline nor shadow) otherwise. A serial seen
-    /// before starts nothing; none yet (0) draws nothing. The text lives in the HUD, valid until the next BuildNotice().
+    /// before starts nothing, except that a notice a quit prompt covered (BuildQuitPrompt) starts its time again once the
+    /// prompt is gone; none yet (0) draws nothing. The text lives in the HUD, valid until the next BuildNotice().
     void BuildNotice(
         const core::Notice& notice,
         u64 nowNs,
