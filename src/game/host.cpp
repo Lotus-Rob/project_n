@@ -2021,7 +2021,8 @@ std::string Describe(const HostRefusal& refusal) {
 }
 
 void Host::SetData(const core::GameData& data) {
-    if (data.world != m_data.world) {
+    const bool mapChanged = data.world != m_data.world;
+    if (mapChanged) {
         m_paths.reset();
         m_roadCurves.reset();
         // Its tables hold the old map's tile centres.
@@ -2033,8 +2034,12 @@ void Host::SetData(const core::GameData& data) {
             m_legWalks.emplace(*data.world);
         }
     }
+    const u32 sightBefore = m_data.cultivator.sight;
     m_data = data;
-    if (m_data.world != nullptr) { // a world without a map sees no distance (WorldFits()); a load keeps its own radius
+    if (m_data.world == nullptr) { // a world without a map sees no distance (WorldFits())
+        m_world.sightRadius = 0;
+    }
+    else if (mapChanged || m_data.cultivator.sight != sightBefore) { // else a loaded save's radius survives the reload
         m_world.sightRadius = std::min(m_data.cultivator.sight, core::MAX_SIGHT);
     }
     ApplyData();

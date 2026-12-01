@@ -3892,6 +3892,25 @@ TEST_CASE("reloaded data with a sight past the farthest any sight reaches is hel
     CHECK(host.SightRadius() == core::MAX_SIGHT);
 }
 
+TEST_CASE("reloaded data that changes nothing of the sight keeps a loaded radius") {
+    core::GameData data = test::SmallData();
+    data.cultivator.sight = 3;
+    game::Host host(test::TestManifest(), game::WORLD_SCENE, data);
+    host.SetSightRadius(2); // what a save written under another sight leaves
+    data.fox.health -= 1;
+    host.SetData(data);
+    CHECK(host.SightRadius() == 2);
+}
+
+TEST_CASE("reloaded data without the map zeroes the radius") {
+    core::GameData data = test::SmallData();
+    game::Host host(test::TestManifest(), game::ARENA_SCENE, data);
+    REQUIRE(host.SightRadius() == data.cultivator.sight);
+    data.world = nullptr;
+    host.SetData(data);
+    CHECK(host.SightRadius() == 0);
+}
+
 TEST_CASE("reloaded data leaves the sight radius alone on a world without a map") {
     core::GameData data = game::BuiltInData();
     REQUIRE(data.world == nullptr);
