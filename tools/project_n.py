@@ -1772,7 +1772,7 @@ def tidy_blocks(output):
 def tidy_units(bdir, units, fix, cache=None, files=None):
     """(failed, ignored findings) of clang-tidy over `units`, one process per unit across all cores, each judged by
     tidy_verdict: run together, one unit's ignored finding would hide another's error. A finding prints once however
-    many units report it; a listed one (IGNORED_FINDINGS) never prints, and counts once. `cache` goes to tidy_one. With
+    many units report it; a listed one (IGNORED_FINDINGS) prints only when its text holds an error without a location, and counts once. `cache` goes to tidy_one. With
     `files` (the changed ones), only the findings in_changed_files reports print and fail; the others are counted in
     one line. With `fix`, the units that failed get one serial clang-tidy --fix afterwards.
 
@@ -2229,8 +2229,9 @@ LINT_INPUTS = ".lint-inputs"  # in the lint build folder: lint_inputs() as of it
 def lint_inputs():
     """Digest of all that the lint build folder's compile database and generated headers come from: every xmake.lua and
     `xmake/`, the lock files (packages and toolchain: the include paths), pixi.toml and the activation script (XMake's
-    environment; packages_dir is named after pixi.toml), this file (the configure options), the generated headers' sources, which .cpp files exist (XMake globs them) and where the checkout is. A source's content
-    is no input: an edit changes no flag."""
+    environment; packages_dir is named after pixi.toml), this file (the configure options), the generated headers'
+    sources, which .cpp files exist (XMake globs them) and where the checkout is. A source's content is no input: an
+    edit changes no flag."""
     listed = set(git_names("ls-files", "--cached", "--others", "--exclude-standard", "--", ":(glob)**/xmake.lua", "xmake",
                            "pixi.toml", "pixi.lock", "xmake-requires.lock", "tools/env/activate.sh", "tools/project_n.py",
                            "src/build_info.hpp.in",
@@ -2432,11 +2433,12 @@ def cmd_fmt(args):
 
 
 def lint_selection(sources, changed):
-    """(build folder, units, changed files) of clang-tidy over `sources` (what tidy_lints admits): every unit and every
-    file when everything is in scope (`changed` is None), else lint_units and the sources in scope as the changed files. A unit that
-    doesn't preprocess against a kept build folder gets the folder configured afresh; one that still doesn't may
-    include a header only a build generates, so the build runs, and stops with the compiler's message when the error
-    is the code's."""
+    """(build folder, units, changed files) of clang-tidy over the `sources` tidy_lints admits: every unit and every
+    file when everything is in scope (`changed` is None), else lint_units and those sources as the changed files. A
+    unit that doesn't preprocess against a kept build folder gets the folder configured afresh; one that still
+    doesn't may include a header only a build generates, so the build runs, and stops with the compiler's message
+    when the error is the code's."""
+    sources = [f for f in sources if tidy_lints(f)]
     bdir, made = lint_tree()
     if changed is None:
         return bdir, [f for f in sources if f.endswith(".cpp")], None
@@ -2514,11 +2516,10 @@ def cmd_lint(args):
         run(["ruff", "check", "tools", "art"])
     if changed is None or any(f.startswith(".github/") for f in changed):
         run(["actionlint"])
-    linted = [f for f in sources if tidy_lints(f)]
-    if not linted:
+    if not any(tidy_lints(f) for f in sources):
         print("lint: no changed C++ sources under src/ for clang-tidy (--all covers every file; tests/ is never linted)")
         return
-    bdir, units, files = lint_selection(linted, changed)
+    bdir, units, files = lint_selection(sources, changed)
     # Lint is a gate: any finding in our own files fails `check`.
     try:
         print(f"+ clang-tidy --quiet -p {bdir} on {len(units)} unit(s), {jobs()} at a time"
