@@ -8,6 +8,8 @@
 
 **Tech Stack:** C++23, EnTT, doctest.
 
+**Status:** approved 2026-12-01 as written (the route-driven portal guard included), subagent-driven.
+
 **Spec:** `docs/superpowers/specs/2026-11-25-review-mediums-design.md`, area **R5b. Low game bugs the review puts first** (full; plan only; one task per bug, test-first), and its rows in "Backlog items folded into the areas" (audit 11, audit 13, the `core/journey.hpp` include). Findings, all in `docs/reviews/2026-11-25-full-codebase-review/`: CORE-SIM-01 (`core-sim.md`), GAME-HOST-B-01 (`game-host-b.md`), GAME-HOST-A-02 (`game-host-a.md`), GAME-SCENES-02 (`game-scenes.md`), GAME-TRAVEL-NPCS-05 (`game-travel-npcs.md`), X-CPP-SAFETY-03 (`x-cpp-safety.md`).
 
 ## History
