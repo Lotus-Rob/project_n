@@ -262,6 +262,8 @@ private:
     // Asks the logic thread to stop and waits for it; once is as good as many.
     void StopLogic();
     void RunLogic(const std::stop_token& stop, GameSetup setup);
+    // Lets go of held movement and pan when the focus goes, once.
+    void NoteFocus(bool focused);
     void HandleInput(const platform::WindowState& state);
     void NoteDevice(const platform::InputEvent& input);
     // Sends the held input when it changed: the player's Move, or `--camera-path`'s while it runs, timing its press.
@@ -325,7 +327,7 @@ private:
     std::vector<gfx::HudLine> m_hudLines;      // the HUD drawn this frame
     std::vector<gfx::HudBar> m_hudBars;
     std::vector<platform::InputEvent> m_inputs;
-    Bindings m_bindings;
+    Bindings m_bindings{ m_options.settings.deadZones };
     CameraControl m_camera;                                  // starts each scene at m_options.zoom
     Drag m_drag{};                                           // the camera's, by the pointer
     FrameClock m_frameClock{};                               // what labels fade by
@@ -347,7 +349,8 @@ private:
     std::optional<std::size_t> m_pathSegment = std::nullopt; // the segment last logged
     PathMonthStep m_monthStep;                               // `--month-step-at`'s one step
     DataWatch m_dataWatch;
-    DeviceInUse m_device{};
+    DeviceInUse m_device{ m_options.settings.deadZones };
+    bool m_focused = true; // whether the window had the focus at the last frame
     bool m_quit = false;
     bool m_showcase = true; // whether the arena's showcase seals are drawn (F8)
     bool m_debugSight =
