@@ -29,7 +29,8 @@ inline constexpr std::size_t MAX_SAVE_BYTES = std::size_t{ 1 } << 30U;
 /// Whether a write keeps the file it replaces.
 enum class Backup : u8 {
     Keep, ///< The previous file stays beside the slot as BackupOf(slot).
-    None, ///< The previous file is replaced and not kept: for a file that is one specific recording, such as the settings.
+    None, ///< The previous file is replaced and not kept: for a file that is one specific recording, or one always rewritten
+          ///< whole, such as the settings.
 };
 
 /// Why a save wasn't written: the kind the player is told and the log's full reason.
