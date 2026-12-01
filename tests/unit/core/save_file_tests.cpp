@@ -361,4 +361,36 @@ TEST_CASE("a durable write replaces the file and leaves no temporary") {
     CHECK_FALSE(std::filesystem::exists(core::BackupOf(path)));
 }
 
+#ifndef _WIN32
+TEST_CASE("a durable write through a symlink keeps the link and replaces what it points at") {
+    const Scratch scratch{ "symlink" };
+    const std::filesystem::path real = scratch.Folder() / "real" / "settings.yaml";
+    const std::filesystem::path link = scratch.Folder() / "settings.yaml";
+    constexpr std::string_view OLD = "old";
+    constexpr std::string_view NEW = "new";
+    REQUIRE(core::WriteFileDurably(real, std::as_bytes(std::span{ OLD })).has_value());
+    std::filesystem::create_symlink(std::filesystem::path{ "real" } / "settings.yaml", link); // relative to the link's folder
+    REQUIRE(core::WriteFileDurably(link, std::as_bytes(std::span{ NEW }), core::Backup::Keep).has_value());
+
+    std::ifstream input{ real, std::ios::binary };
+    const std::string text{ std::istreambuf_iterator<char>{ input }, std::istreambuf_iterator<char>{} };
+    CHECK(std::filesystem::is_symlink(link));
+    CHECK(text == NEW);
+    CHECK(std::filesystem::exists(core::BackupOf(real)));
+    CHECK_FALSE(std::filesystem::exists(core::BackupOf(link)));
+}
+
+TEST_CASE("a durable write through a dangling symlink creates its target") {
+    const Scratch scratch{ "dangling" };
+    const std::filesystem::path link = scratch.Folder() / "settings.yaml";
+    constexpr std::string_view NEW = "new";
+    std::filesystem::create_directories(scratch.Folder());
+    std::filesystem::create_symlink("elsewhere.yaml", link);
+    REQUIRE(core::WriteFileDurably(link, std::as_bytes(std::span{ NEW })).has_value());
+
+    CHECK(std::filesystem::is_symlink(link));
+    CHECK(std::filesystem::is_regular_file(scratch.Folder() / "elsewhere.yaml"));
+}
+#endif
+
 } // namespace
