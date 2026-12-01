@@ -154,6 +154,13 @@ std::optional<InputEvent> PadButtonInput(const SDL_GamepadButtonEvent& button) {
         PadButton{ .button = SDL_GAMEPAD_BUTTON_EAST, .code = InputCode::PadEast },
         PadButton{ .button = SDL_GAMEPAD_BUTTON_WEST, .code = InputCode::PadWest },
     };
+    // DeviceOf lists the gamepad codes by hand: a button code added above but not there would count as a key.
+    static_assert(
+        std::ranges::all_of(
+            std::span{ BUTTONS }, [](const PadButton& entry) { return DeviceOf(entry.code) == Device::Gamepad; }
+        ),
+        "every gamepad button's code must be in DeviceOf's gamepad list"
+    );
     const std::span buttons{ BUTTONS }; // a span's iterator is a class everywhere, unlike std::array's
     const auto found = std::ranges::find(buttons, static_cast<SDL_GamepadButton>(button.button), &PadButton::button);
     if (found == buttons.end()) {
