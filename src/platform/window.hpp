@@ -8,6 +8,8 @@
 #include "core/types.hpp"
 #include "core/vec2.hpp"
 
+#include <algorithm>
+#include <array>
 #include <expected>
 #include <filesystem>
 #include <functional>
@@ -142,7 +144,32 @@ enum class InputCode : u8 {
     PadDpadDown,  ///< The d-pad's down.
     PadDpadLeft,  ///< The d-pad's left.
     PadDpadRight, ///< The d-pad's right.
+    PadStart,     ///< SDL's Start button: Xbox's Menu, PlayStation's Options, Switch's Plus.
+    PadEast,      ///< The face button at the right: Xbox's B, PlayStation's Circle, Switch's A.
+    PadWest,      ///< The face button at the left: Xbox's X, PlayStation's Square, Switch's Y.
+    /// The left trigger. `value`: 0 (at rest) to 1 (pulled). An axis, not a button: whoever binds it picks the press point.
+    PadLeftTrigger,
+    /// The right trigger; as PadLeftTrigger.
+    PadRightTrigger,
+    /// Not an input: a gamepad was disconnected. `family` is the removed pad's as SDL still reports it.
+    PadRemoved,
 };
+
+/// The device `code` is read from.
+[[nodiscard]] constexpr Device DeviceOf(InputCode code) {
+    constexpr std::array MOUSE{ InputCode::MouseLeft, InputCode::MouseRight, InputCode::MouseMiddle, InputCode::MouseWheel };
+    constexpr std::array PAD{
+        InputCode::PadLeftX,    InputCode::PadLeftY,       InputCode::PadLeftShoulder, InputCode::PadRightShoulder,
+        InputCode::PadRightX,   InputCode::PadRightY,      InputCode::PadRightStick,   InputCode::PadBack,
+        InputCode::PadSouth,    InputCode::PadNorth,       InputCode::PadDpadUp,       InputCode::PadDpadDown,
+        InputCode::PadDpadLeft, InputCode::PadDpadRight,   InputCode::PadStart,        InputCode::PadEast,
+        InputCode::PadWest,     InputCode::PadLeftTrigger, InputCode::PadRightTrigger, InputCode::PadRemoved,
+    };
+    if (std::ranges::contains(PAD, code)) {
+        return Device::Gamepad;
+    }
+    return std::ranges::contains(MOUSE, code) ? Device::Mouse : Device::Keyboard;
+}
 
 /// One input from the player: a button pressed or released, a stick moved, the wheel turned. Key
 /// repeats are dropped.
