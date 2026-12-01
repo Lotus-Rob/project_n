@@ -130,6 +130,10 @@ public:
     /// leaves Move() as it was.
     [[nodiscard]] std::optional<ControlEvent> Handle(const platform::InputEvent& input);
 
+    /// The first binding of `control` on the device's inputs: a gamepad's when `device` is the gamepad, else the keyboard's
+    /// or the mouse's. None when it has none there.
+    [[nodiscard]] std::optional<platform::InputCode> InputFor(Control control, platform::Device device) const;
+
     /// Where the held movement points: the keys held, else the stick past its dead zone, at most 1 long.
     [[nodiscard]] core::Vec2 Move() const;
 

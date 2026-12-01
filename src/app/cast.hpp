@@ -25,6 +25,9 @@ namespace app {
 /// specials and 5 the ultimate; none for any other control.
 [[nodiscard]] std::optional<core::Slot> SlotOf(Control control);
 
+/// The control that casts `slot`: SlotOf()'s inverse.
+[[nodiscard]] Control ControlOf(core::Slot slot);
+
 /// Whether a press of `control` selects what is under the pointer instead of casting: the left button outside a
 /// combat scene, or with Alt held (the debug selection, until the game has its own).
 [[nodiscard]] bool SelectsInstead(Control control, bool combat, bool alt);

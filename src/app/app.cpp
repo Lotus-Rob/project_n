@@ -4,6 +4,7 @@
 #include "app/camera_path.hpp"
 #include "app/cast.hpp"
 #include "app/click.hpp"
+#include "app/control_names.hpp"
 #include "app/damage_numbers.hpp"
 #include "app/game.hpp"
 #include "app/loop_end.hpp"
@@ -306,6 +307,7 @@ App::App(platform::Window window, gfx::Renderer renderer, Options options)
   , m_monthStep{ m_options.monthStepAt }
   , m_debugSight{ m_options.debugSight } {
     m_numberTexts.reserve(NUMBER_RESERVE);
+    NameSlotControls();
     if (m_options.failFrames) {
         m_renderer.FailAcquires();
     }
@@ -650,6 +652,7 @@ void App::HandleInput(const platform::WindowState& state) {
     }
     if (m_device.TakeCursor(m_window.Cursor())) {
         PN_LOG_INFO("prompts for {}", DeviceName(m_device.Used(), m_device.Family()));
+        NameSlotControls();
     }
     const std::span actionControls{ ACTION_CONTROLS }; // a span's iterator is a class everywhere, unlike std::array's
     for (const platform::InputEvent& input : m_inputs) {
@@ -739,7 +742,12 @@ bool App::SteerCamera(const ControlEvent& control) {
 void App::NoteDevice(const platform::InputEvent& input) {
     if (m_device.Take(input)) {
         PN_LOG_INFO("prompts for {}", DeviceName(m_device.Used(), m_device.Family()));
+        NameSlotControls();
     }
+}
+
+void App::NameSlotControls() {
+    m_hud.SetSlotControls(SlotControls(m_bindings, m_device.Used(), m_device.Family()));
 }
 
 void App::Cast(const platform::WindowState& state, const ControlEvent& control, platform::Device device, bool combat) {
