@@ -12,7 +12,7 @@ Release only when the user asks; never on your own initiative.
 ## Steps
 
 1. Be on `main`, up to date, with a clean working tree (`release` refuses otherwise).
-2. `pixi run project_n check`, `pixi run project_n check --container` and `pixi run project_n lint --all` all pass. `lint --all` is the only run of clang-tidy over every unit and line of `src/`: a diff's lint (a task's, `check`'s, CI's) reports the changed lines through one unit per changed header, so this is where a finding on a line no diff touched, or one that shows only through another unit, surfaces. Fix what it reports through a normal branch and pull request, then start again from step 1.
+2. `pixi run project_n check`, `pixi run project_n check --container` and `pixi run project_n lint --all` all pass. `lint --all` is the only run of clang-tidy over every unit and file of `src/`: a diff's lint (a task's, `check`'s, CI's) reports the findings in the changed files through one unit per changed header, so this is where a finding in a file no diff touched, or one that shows only through another unit, surfaces. Fix what it reports through a normal branch and pull request, then start again from step 1.
 3. `pixi run project_n release --dry-run` prints the changelog section and the version. Review it:
    - Every commit sits in the right group; a `feat`/`fix` outside `src/` means a mistyped commit (git-commit skill). History on `main` is never rewritten, so tell the user rather than fixing it.
    - The version follows the bump rules below. If it surprises you, explain why to the user before releasing.

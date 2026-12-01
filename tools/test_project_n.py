@@ -448,70 +448,6 @@ class LintUnitsTest(unittest.TestCase):
         return root / "bdir"
 
 
-class ChangedLinesTest(unittest.TestCase):
-    """A diff's findings are those on the lines it changed."""
-
-    def test_hunks_give_the_new_sides_lines(self):
-        diff = ("diff --git a/src/a.cpp b/src/a.cpp\n--- a/src/a.cpp\n+++ b/src/a.cpp\n@@ -3 +3,2 @@ void F()\n-x\n+y\n+z\n"
-                "@@ -9,0 +11 @@\n+++ b/not/a/header\n"
-                "diff --git a/src/my b.hpp b/src/my b.hpp\n--- a/src/my b.hpp\t\n+++ b/src/my b.hpp\t\n@@ -1,2 +1,2 @@\n-a\n-b\n+c\n+d\n")
-        self.assertEqual(project_n.hunk_lines(diff), {"src/a.cpp": [(3, 4), (11, 11)], "src/my b.hpp": [(1, 2)]})
-
-    def test_a_deletion_counts_the_lines_on_either_side_of_it(self):
-        # What it removed can leave a finding there: a variable's last use, a block's only statement.
-        diff = "diff --git a/src/a.cpp b/src/a.cpp\n--- a/src/a.cpp\n+++ b/src/a.cpp\n@@ -5,2 +4,0 @@\n-x\n-y\n@@ -1 +0,0 @@\n-z\n"
-        self.assertEqual(project_n.hunk_lines(diff), {"src/a.cpp": [(4, 5), (1, 1)]})
-
-    def test_a_deleted_file_has_no_lines(self):
-        diff = "diff --git a/src/a.cpp b/src/a.cpp\ndeleted file mode 100644\n--- a/src/a.cpp\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n"
-        self.assertEqual(project_n.hunk_lines(diff), {})
-
-    def test_committed_and_uncommitted_changes_count_and_a_new_file_is_changed_throughout(self):
-        with temp_repo({"src/a.cpp": "1\n2\n3\n4\n5\n", "src/b.hpp": "1\n2\n", "src/c.cpp": "1\n"}) as root:
-            git(root, "switch", "-q", "-c", "topic")
-            (root / "src/a.cpp").write_text("1\ntwo\n3\n4\n5\n")
-            git(root, "commit", "-q", "--no-verify", "-am", "change a")
-            (root / "src/a.cpp").write_text("1\ntwo\n3\n4\nfive\nsix\n")
-            (root / "src/new.hpp").write_text("1\n")
-            self.assertEqual(project_n.changed_lines("main..HEAD", ["src/a.cpp", "src/new.hpp"]),
-                             {"src/a.cpp": [(2, 2), (5, 6)], "src/new.hpp": None})
-            self.assertEqual(project_n.changed_lines("HEAD..HEAD", ["src/a.cpp"]), {"src/a.cpp": [(5, 6)]})
-
-    def test_the_users_diff_settings_change_nothing(self):
-        with temp_repo({"src/a.cpp": "1\n2\n3\n"}) as root:
-            (root / "src/a.cpp").write_text("1\ntwo\n3\n")
-            for setting in ("diff.noprefix", "diff.mnemonicPrefix"):
-                git(root, "config", setting, "true")
-                self.assertEqual(project_n.changed_lines("HEAD..HEAD", ["src/a.cpp"]), {"src/a.cpp": [(2, 2)]}, setting)
-                git(root, "config", "--unset", setting)
-
-    def test_a_line_holding_a_form_feed_is_one_line(self):
-        # Python's splitlines would cut it in two, and the second half reads as the next file's header.
-        diff = ("diff --git a/src/a.cpp b/src/a.cpp\n--- a/src/a.cpp\n+++ b/src/a.cpp\n@@ -1 +1 @@\n-x\n"
-                "+y\x0cdiff --git a/q b/q\n@@ -9 +9 @@\n-x\n+y\x0c@@ -20 +20 @@\n")
-        self.assertEqual(project_n.hunk_lines(diff), {"src/a.cpp": [(1, 1), (9, 9)]})
-
-    def test_a_file_whose_diff_names_no_lines_is_changed_throughout(self):
-        # git quotes a name holding a quote, and prints no hunk for a file it takes for binary.
-        with temp_repo({'src/q"x.hpp': "1\n", "src/bin.hpp": b"1\n", "src/a.cpp": "1\n"}) as root:
-            (root / 'src/q"x.hpp').write_text("one\n")
-            (root / "src/bin.hpp").write_bytes(b"\x00\x01\n")
-            (root / "src/a.cpp").write_text("one\n")
-            self.assertEqual(project_n.changed_lines("HEAD..HEAD", ['src/q"x.hpp', "src/bin.hpp", "src/a.cpp"]),
-                             {'src/q"x.hpp': None, "src/bin.hpp": None, "src/a.cpp": [(1, 1)]})
-
-    def test_the_fix_pass_gets_the_changed_lines(self):
-        lines = {"src/a.cpp": [(2, 2), (5, 6)], "src/new.hpp": None}
-        self.assertEqual(json.loads(project_n.line_filter(lines)),
-                         [{"name": "src/a.cpp", "lines": [[2, 2], [5, 6]]}, {"name": "src/new.hpp"}])
-        with mock.patch.object(project_n.subprocess, "run") as sub, contextlib.redirect_stdout(io.StringIO()):
-            project_n.tidy_fix(Path("build/x"), ["src/a.cpp"], lines)
-            project_n.tidy_fix(Path("build/x"), ["src/a.cpp"])
-        filtered, whole = (call.args[0] for call in sub.call_args_list)
-        self.assertIn(f"--line-filter={project_n.line_filter(lines)}", filtered)
-        self.assertFalse([a for a in whole if str(a).startswith("--line-filter")])
-
-
 TREE_FILES = {"xmake.lua": "x", "tests/xmake.lua": "t", "pixi.lock": "p", "pixi.toml": "m", "tools/env/activate.sh": "e",
               "src/a.cpp": "a", "src/a.hpp": "h"}
 
@@ -595,17 +531,16 @@ class LintSelectionTest(unittest.TestCase):
             return ["src/a.cpp"], [], ["src/a.cpp"] if did.count("units") <= broken_for else []
 
         with mock.patch.multiple(project_n, lint_tree=tree, lint_units=units, database_units=lambda bdir: {},
-                                 run=lambda cmd, env=None: did.append(" ".join(cmd)), xmake_env=lambda bdir: {},
-                                 changed_lines=lambda rng, sources: {f: [(1, 1)] for f in sources}), \
+                                 run=lambda cmd, env=None: did.append(" ".join(cmd)), xmake_env=lambda bdir: {}), \
                 contextlib.redirect_stdout(io.StringIO()):
-            return project_n.lint_selection(sources, changed, "a..b"), did
+            return project_n.lint_selection(sources, changed), did
 
-    def test_a_diff_lints_its_units_and_changed_lines(self):
+    def test_a_diff_lints_its_units_and_judges_its_changed_files(self):
         selection, did = self.select(["src/a.cpp"], {"src/a.cpp"})
-        self.assertEqual(selection, (Path("build/x"), ["src/a.cpp"], {"src/a.cpp": [(1, 1)]}))
+        self.assertEqual(selection, (Path("build/x"), ["src/a.cpp"], {"src/a.cpp"}))
         self.assertEqual(did, ["tree", "units"])
 
-    def test_everything_lints_every_unit_under_src_and_every_line(self):
+    def test_everything_lints_every_unit_under_src_and_every_file(self):
         selection, did = self.select(["src/a.cpp", "src/a.hpp", "src/b.cpp"], None)
         self.assertEqual(selection, (Path("build/x"), ["src/a.cpp", "src/b.cpp"], None))
         self.assertEqual(did, ["tree"])
@@ -3825,9 +3760,9 @@ class ParallelTidyTest(unittest.TestCase):
     QUILL = "/home/dev/.xmake/packages/q/quill/include/quill/core/InlinedVector.h"
     IGNORED = f"{QUILL}:132:7: error: Out of bound access [clang-analyzer-security.ArrayBound,-warnings-as-errors]\n"
 
-    def tidy(self, results, fix=False, lines=None):
-        """tidy_units over the units in `results` ({unit: (output, returncode)}), reporting the changed `lines` (None:
-        every line): (verdict, units run, units the serial fix pass got or None, what was printed)."""
+    def tidy(self, results, fix=False, files=None):
+        """tidy_units over the units in `results` ({unit: (output, returncode)}), reporting the findings in the changed `files` (None:
+        every file): (verdict, units run, units the serial fix pass got or None, what was printed)."""
         ran, fixed = [], []
 
         def one(bdir, unit, cache=None):
@@ -3835,9 +3770,9 @@ class ParallelTidyTest(unittest.TestCase):
             return results[unit]
 
         with mock.patch.object(project_n, "tidy_one", one), \
-                mock.patch.object(project_n, "tidy_fix", lambda bdir, units, lines=None: fixed.append(units)), \
+                mock.patch.object(project_n, "tidy_fix", lambda bdir, units, files=None: fixed.append(units)), \
                 contextlib.redirect_stdout(io.StringIO()) as out:
-            verdict = project_n.tidy_units(Path("build/linux-clang/debug"), list(results), fix, lines=lines)
+            verdict = project_n.tidy_units(Path("build/linux-clang/debug"), list(results), fix, files=files)
         return verdict, ran, fixed, out.getvalue()
 
     def test_clean_units_pass(self):
@@ -3919,78 +3854,89 @@ class ParallelTidyTest(unittest.TestCase):
     def changed(self, name, line):
         return f"{name}:{line}:1: error: use 'using' instead of 'typedef' [modernize-use-using]\n   {line} | typedef int X;\n"
 
-    def test_a_finding_on_a_changed_line_fails_and_one_on_an_unchanged_line_of_the_file_does_not(self):
-        on, off = self.changed(f"{project_n.ROOT}/src/a.cpp", 7), self.changed(f"{project_n.ROOT}/src/a.cpp", 9)
-        verdict, _, fixed, out = self.tidy({"src/a.cpp": (on + off, 1)}, fix=True, lines={"src/a.cpp": [(3, 3), (6, 7)]})
+    def test_a_finding_anywhere_in_a_changed_file_fails_and_one_in_an_unchanged_file_does_not(self):
+        # A change to a signature causes findings two lines below it, and in files that call it.
+        near, far = self.changed(f"{project_n.ROOT}/src/a.cpp", 7), self.changed(f"{project_n.ROOT}/src/a.cpp", 90)
+        other = self.changed(f"{project_n.ROOT}/src/b.cpp", 5)
+        verdict, _, fixed, out = self.tidy({"src/a.cpp": (near + far + other, 1)}, fix=True, files={"src/a.cpp"})
         self.assertEqual(verdict, (True, 0))
-        self.assertEqual(out, on + "lint: 1 finding(s) on unchanged lines not shown (`lint --all` reports them)\n")
+        self.assertEqual(out, near + far + "lint: 1 finding(s) in unchanged files not shown (`lint --all` reports them)\n")
         self.assertEqual(fixed, [["src/a.cpp"]])
-        verdict, _, fixed, out = self.tidy({"src/a.cpp": (off, 1)}, fix=True, lines={"src/a.cpp": [(3, 3), (6, 7)]})
+        verdict, _, fixed, out = self.tidy({"src/a.cpp": (other, 1)}, fix=True, files={"src/a.cpp"})
         self.assertEqual(verdict, (False, 0))
         self.assertNotIn("modernize", out)
         self.assertEqual(fixed, [])
 
     def test_a_changed_headers_finding_is_reported_however_the_unit_spells_its_path(self):
-        lines = {"src/core/types.hpp": [(37, 37)]}
+        files = {"src/core/types.hpp"}
         for spelling in ("./src/core/types.hpp", "src/core/types.hpp", f"{project_n.ROOT}/src/core/types.hpp",
                          f"{project_n.ROOT}/tests/unit/../../src/core/types.hpp"):
-            verdict, _, _, out = self.tidy({"src/a.cpp": (self.changed(spelling, 37), 1)}, lines=lines)
+            verdict, _, _, out = self.tidy({"src/a.cpp": (self.changed(spelling, 37), 1)}, files=files)
             self.assertEqual((verdict, out.count("modernize")), ((True, 0), 1), spelling)
-        # The same header's unchanged line, and an unchanged header of the same name elsewhere.
-        self.assertFalse(self.tidy({"src/a.cpp": (self.changed("src/core/types.hpp", 38), 1)}, lines=lines)[0][0])
-        self.assertFalse(self.tidy({"src/a.cpp": (self.changed("src/gfx/types.hpp", 37), 1)}, lines=lines)[0][0])
+        # An unchanged header of the same name elsewhere.
+        self.assertFalse(self.tidy({"src/a.cpp": (self.changed("src/gfx/types.hpp", 37), 1)}, files=files)[0][0])
 
-    def test_a_finding_whose_note_is_on_a_changed_line_is_reported(self):
-        # An analyzer path: the division is in an unchanged header, the call that passes the zero is the change.
+    def test_a_finding_whose_note_is_in_a_changed_file_is_reported(self):
+        # An analyzer path: the division is in an unchanged header, the call that passes the zero is in the change.
         finding = (f"{project_n.ROOT}/src/h.hpp:3:18: error: Division by zero [clang-analyzer-core.DivideZero,-warnings-as-errors]\n"
                    f"    3 |     return total / parts;\n{project_n.ROOT}/src/b.cpp:2:21: note: Calling 'Share'\n")
-        self.assertTrue(self.tidy({"src/b.cpp": (finding, 1)}, lines={"src/b.cpp": [(2, 2)]})[0][0])
-        self.assertFalse(self.tidy({"src/b.cpp": (finding, 1)}, lines={"src/b.cpp": [(5, 5)]})[0][0])
+        self.assertTrue(self.tidy({"src/b.cpp": (finding, 1)}, files={"src/b.cpp"})[0][0])
+        self.assertFalse(self.tidy({"src/b.cpp": (finding, 1)}, files={"src/c.cpp"})[0][0])
 
-    def test_an_error_without_a_location_fails_beside_findings_on_unchanged_lines(self):
-        # The driver's and the command line's errors name no file: no changed line can claim them.
-        off = self.changed(f"{project_n.ROOT}/src/a.cpp", 9)
+    def test_an_expanded_from_macro_note_counts_by_its_file(self):
+        finding = (self.changed(f"{project_n.ROOT}/src/a.cpp", 9)
+                   + f"{project_n.ROOT}/src/m.hpp:4:1: note: expanded from macro 'M'\n")
+        self.assertTrue(self.tidy({"src/a.cpp": (finding, 1)}, files={"src/m.hpp"})[0][0])
+
+    def test_an_error_without_a_location_fails_beside_findings_in_unchanged_files(self):
+        # The driver's and the command line's errors name no file: no changed file can claim them.
+        off = self.changed(f"{project_n.ROOT}/src/b.cpp", 9)
         error = "error: unknown argument: '-fnew-flag' [clang-diagnostic-error]\n"
-        lines = {"src/a.cpp": [(3, 3)]}
-        self.assertEqual(self.tidy({"src/a.cpp": (off, 1)}, lines=lines)[0], (False, 0))
+        files = {"src/a.cpp"}
+        self.assertEqual(self.tidy({"src/a.cpp": (off, 1)}, files=files)[0], (False, 0))
         for output in (error + off, off + error, self.IGNORED + error):
-            verdict, _, _, out = self.tidy({"src/a.cpp": (output, 1)}, lines=lines)
+            verdict, _, _, out = self.tidy({"src/a.cpp": (output, 1)}, files=files)
             self.assertTrue(verdict[0], output)
             self.assertIn("unknown argument", out)
 
     def test_a_finding_located_outside_the_checkout_alone_is_reported(self):
         # The checkout spelt another way (a bind mount): no location matches a changed file, so none may be dropped.
         finding = self.changed("/another/spelling/src/a.cpp", 9)
-        self.assertTrue(self.tidy({"src/a.cpp": (finding, 1)}, lines={"src/a.cpp": [(3, 3)]})[0][0])
+        self.assertTrue(self.tidy({"src/a.cpp": (finding, 1)}, files={"src/a.cpp"})[0][0])
 
     def test_a_symlinked_spelling_of_the_checkout_is_the_checkout(self):
         with temp_repo({"src/a.cpp": "a"}) as root, tempfile.TemporaryDirectory() as other:
             link = Path(other, "link")
             link.symlink_to(root, target_is_directory=True)
-            lines = {"src/a.cpp": [(3, 3)]}
-            self.assertTrue(self.tidy({"src/a.cpp": (self.changed(f"{link}/src/a.cpp", 3), 1)}, lines=lines)[0][0])
-            self.assertFalse(self.tidy({"src/a.cpp": (self.changed(f"{link}/src/a.cpp", 9), 1)}, lines=lines)[0][0])
+            self.assertTrue(self.tidy({"src/a.cpp": (self.changed(f"{link}/src/a.cpp", 3), 1)}, files={"src/a.cpp"})[0][0])
+            self.assertFalse(self.tidy({"src/a.cpp": (self.changed(f"{link}/src/a.cpp", 3), 1)}, files={"src/b.cpp"})[0][0])
 
-    def test_one_kept_result_serves_every_range(self):
+    def test_one_kept_result_serves_every_set_of_changed_files(self):
         # clang-tidy reports the whole unit and lint filters afterwards, so the judging run takes no line filter.
         self.assertFalse([a for a in project_n.tidy_command(Path("build/x"), "src/a.cpp") if "line-filter" in str(a)])
         kept = (self.changed(f"{project_n.ROOT}/src/a.cpp", 7), 1)
-        self.assertEqual(project_n.tidy_verdict(*kept, {"src/a.cpp": [(7, 7)]}), (True, 0))
-        self.assertEqual(project_n.tidy_verdict(*kept, {"src/a.cpp": [(8, 8)]}), (False, 0))
+        self.assertEqual(project_n.tidy_verdict(*kept, {"src/a.cpp"}), (True, 0))
+        self.assertEqual(project_n.tidy_verdict(*kept, {"src/b.cpp"}), (False, 0))
         self.assertEqual(project_n.tidy_verdict(*kept), (True, 0))
 
-    def test_a_new_file_reports_every_line(self):
-        verdict, _, _, _ = self.tidy({"src/a.cpp": (self.changed("src/a.cpp", 90), 1)}, lines={"src/a.cpp": None})
-        self.assertTrue(verdict[0])
+    def test_the_fix_pass_names_whole_changed_files(self):
+        files = {"src/new.hpp", "src/a.cpp"}
+        self.assertEqual(json.loads(project_n.line_filter(files)), [{"name": "src/a.cpp"}, {"name": "src/new.hpp"}])
+        with mock.patch.object(project_n.subprocess, "run") as sub, contextlib.redirect_stdout(io.StringIO()):
+            project_n.tidy_fix(Path("build/x"), ["src/a.cpp"], files)
+            project_n.tidy_fix(Path("build/x"), ["src/a.cpp"])
+        filtered, whole = (call.args[0] for call in sub.call_args_list)
+        self.assertIn(f"--line-filter={project_n.line_filter(files)}", filtered)
+        self.assertFalse([a for a in whole if str(a).startswith("--line-filter")])
 
-    def test_a_unit_that_does_not_compile_fails_on_any_line(self):
+    def test_a_unit_that_does_not_compile_fails_in_any_file(self):
         out = f"{project_n.ROOT}/src/a.cpp:3:10: error: 'x.hpp' file not found [clang-diagnostic-error]\n"
-        verdict, _, _, printed = self.tidy({"src/a.cpp": (out, 1)}, lines={"src/a.cpp": [(40, 41)]})
+        verdict, _, _, printed = self.tidy({"src/a.cpp": (out, 1)}, files={"src/b.cpp"})
         self.assertTrue(verdict[0])
         self.assertEqual(printed, out)
 
-    def test_an_ignored_finding_stays_ignored_under_changed_lines(self):
-        verdict, _, _, out = self.tidy({"src/a.cpp": (self.IGNORED, 1)}, lines={"src/a.cpp": [(1, 1)]})
+    def test_an_ignored_finding_stays_ignored_under_changed_files(self):
+        verdict, _, _, out = self.tidy({"src/a.cpp": (self.IGNORED, 1)}, files={"src/a.cpp"})
         self.assertEqual((verdict, out), ((False, 1), ""))
 
     def test_a_shared_header_finding_prints_once(self):
@@ -4185,7 +4131,7 @@ class TidyCacheTest(unittest.TestCase):
 
     def test_a_failing_cached_unit_is_still_fixed(self):
         fixed = []
-        with mock.patch.object(project_n, "tidy_fix", lambda bdir, units, lines=None: fixed.append(units)), \
+        with mock.patch.object(project_n, "tidy_fix", lambda bdir, units, files=None: fixed.append(units)), \
                 contextlib.redirect_stdout(io.StringIO()) as out:
             project_n.tidy_units(self.BDIR, [self.UNIT], False, self.cache)
             verdict = project_n.tidy_units(self.BDIR, [self.UNIT], True, self.cache)

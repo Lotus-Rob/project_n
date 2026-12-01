@@ -1343,39 +1343,6 @@ def changed_files(rng):
     return set(git_names("diff", "--name-only", "--no-renames", base) + git_names("ls-files", "--others", "--exclude-standard"))
 
 
-HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
-
-
-def hunk_lines(diff):
-    """Each file of a `git diff -U0` to the (first, last) lines its hunks add or change, numbered as the file is now.
-    A hunk that only deletes counts the lines on either side of the gap: what it removed can leave a finding there (a
-    variable's last use, a block's only statement). A deleted file has none."""
-    lines, path, in_header = {}, None, False
-    for line in diff.split("\n"):  # not splitlines: a form feed inside a line would end it
-        if line.startswith("diff --git "):
-            path, in_header = None, True
-        elif in_header and line.startswith("+++ "):  # only here: an added line of `++ b/x` reads the same in a hunk
-            path = line[6:].rstrip("\t") if line.startswith("+++ b/") else None
-        elif line.startswith("@@"):
-            in_header = False
-            hunk = HUNK_RE.match(line)
-            if path is not None and hunk:
-                first, count = int(hunk[1]), 1 if hunk[2] is None else int(hunk[2])
-                lines.setdefault(path, []).append((first, first + count - 1) if count else (max(first, 1), first + 1))
-    return lines
-
-
-def changed_lines(rng, sources):
-    """Each of `sources` to the lines changed since the range's base, uncommitted ones included, or to None for all of
-    it: a new file, one whose name git quotes in a diff, or one git takes for binary. The options pin what the user's
-    git config may set otherwise (prefixes, hunk merging, renames, drivers): hunk_lines reads one format."""
-    diff = capture(["git", "--literal-pathspecs", "-c", "core.quotePath=false", "diff", "-U0", "--inter-hunk-context=0",
-                    "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/",
-                    diff_base(rng), "--", *sources]) if sources else ""
-    lines = hunk_lines(diff)
-    return {f: lines.get(f) for f in sources}
-
-
 def scoped_sources(args):
     """(sources, changed files) for fmt and lint: the diff against scope_range(), or with --all or a
     change that widens_scope() every source and None."""
@@ -1592,7 +1559,7 @@ def jobs():
 
 
 # Where a finding or one of its notes points: "<path>:<line>:<col>: error|warning|note: ".
-TIDY_LOCATION_RE = re.compile(r"^(.+?):(\d+):\d+: (?:error|warning|note): ", re.MULTILINE)
+TIDY_LOCATION_RE = re.compile(r"^(.+?):\d+:\d+: (?:error|warning|note): ", re.MULTILINE)
 # An error that names no file: the driver's or the command line's (an unknown flag, a missing input).
 TIDY_UNLOCATED_ERROR_RE = re.compile(r"^(?:clang-tidy: )?error: ", re.MULTILINE)
 COMPILER_ERROR = "clang-diagnostic-error"  # clang-tidy's label for an error that stops the unit compiling
@@ -1605,21 +1572,18 @@ def repo_path(path):
     return None if name == os.pardir or name.startswith(os.pardir + os.sep) else Path(name).as_posix()
 
 
-def on_changed_lines(text, checks, lines):
-    """Whether lint reports a finding (`text`: its line, notes and code lines) when only `lines` changed (changed_lines'
-    map; None: everything did). It is reported when it or one of its notes points at a changed line, as clang-tidy's own
-    `--line-filter` decides: an analyzer finding in an unchanged header is this diff's when the call that leads there
-    is. Clang's "expanded from macro" notes count as well, which `--line-filter` never sees: such a finding fails here
-    and `--fix` leaves it, to be fixed by hand. Always reported: a compiler error (the unit wasn't analysed, wherever
-    the error is), text holding an error without a location, and a finding none of whose locations is in the checkout
-    (the checkout spelt in a way no changed file's name matches)."""
-    if lines is None or checks.split(",")[0] == COMPILER_ERROR or TIDY_UNLOCATED_ERROR_RE.search(text):
+def in_changed_files(text, checks, files):
+    """Whether lint reports a finding (`text`: its line, notes and code lines) when only `files` changed (None:
+    everything did). It is reported when it or one of its notes is located in a changed file, on any line: a change to
+    a signature or a type causes findings beside it and in its callers, and a finding in an unchanged file waits for
+    `lint --all`. Clang's "expanded from macro" notes count by their file as well, which `--line-filter` never sees:
+    such a finding fails here and `--fix` leaves it, to be fixed by hand. Always reported: a compiler error (the unit
+    wasn't analysed, wherever the error is), text holding an error without a location, and a finding none of whose
+    locations is in the checkout (the checkout spelt in a way no changed file's name matches)."""
+    if files is None or checks.split(",")[0] == COMPILER_ERROR or TIDY_UNLOCATED_ERROR_RE.search(text):
         return True
-    places = [(repo_path(path), int(line)) for path, line in TIDY_LOCATION_RE.findall(text)]
-    if all(name is None for name, _ in places):
-        return True
-    return any(name in lines and (lines[name] is None or any(first <= line <= last for first, last in lines[name]))
-               for name, line in places)
+    names = [repo_path(path) for path in TIDY_LOCATION_RE.findall(text)]
+    return all(name is None for name in names) or any(name in files for name in names)
 
 
 def tidy_findings(output):
@@ -1627,15 +1591,15 @@ def tidy_findings(output):
     return [(text, *TIDY_FINDING_RE.match(text).groups()) for text, is_finding in tidy_blocks(output) if is_finding]
 
 
-def tidy_verdict(output, returncode, lines=None):
+def tidy_verdict(output, returncode, files=None):
     """Whether a clang-tidy run fails lint, and how many listed findings (IGNORED_FINDINGS) it
     ignored. clang-tidy keeps an analyzer finding located in a library when its path starts in our
-    code: usually our misuse, which fails; only the listed ones don't. With `lines`, only the findings
-    on_changed_lines reports count. A crash always fails, and so does an error without a location: it belongs to no
-    line, and beside findings on unchanged lines nothing else would fail it."""
+    code: usually our misuse, which fails; only the listed ones don't. With `files`, only the findings
+    in_changed_files reports count. A crash always fails, and so does an error without a location: it belongs to no
+    file, and beside findings in unchanged files nothing else would fail it."""
     findings = tidy_findings(output)
     ignored = [f for f in findings if listed_finding(f[1], f[2])]
-    counted = [f for f in findings if not listed_finding(f[1], f[2]) and on_changed_lines(f[0], f[2], lines)]
+    counted = [f for f in findings if not listed_finding(f[1], f[2]) and in_changed_files(f[0], f[2], files)]
     failed = (bool(counted) or returncode not in (0, 1) or (returncode == 1 and not findings)
               or bool(TIDY_UNLOCATED_ERROR_RE.search(output)))
     return failed, len(ignored)
@@ -1643,7 +1607,7 @@ def tidy_verdict(output, returncode, lines=None):
 
 def tidy_command(bdir, unit):
     """clang-tidy on one unit, judging only: fixes come from the serial pass in tidy_fix. Every finding of the unit,
-    whatever lines changed: lint filters them afterwards (on_changed_lines), so a kept result serves every range."""
+    whatever files changed: lint filters them afterwards (in_changed_files), so a kept result serves every change."""
     return ["clang-tidy", "--quiet", "-p", bdir, unit]
 
 
@@ -1783,17 +1747,16 @@ def tidy_one(bdir, unit, cache=None):
     return result.stdout, result.returncode
 
 
-def line_filter(lines):
-    """clang-tidy's `--line-filter` value for changed_lines' map: it then reports, and fixes, those lines only."""
-    return json.dumps([{"name": f, "lines": [list(r) for r in ranges]} if ranges is not None else {"name": f}
-                       for f, ranges in sorted(lines.items())])
+def line_filter(files):
+    """clang-tidy's `--line-filter` value for the changed files: it then reports, and fixes, those files only."""
+    return json.dumps([{"name": f} for f in sorted(files)])
 
 
-def tidy_fix(bdir, units, lines=None):
+def tidy_fix(bdir, units, files=None):
     """clang-tidy --fix over `units` in one serial process, as lint ran it before the pool: exported fixes applied with
     clang-apply-replacements would also apply note fix-its that only silence a warning, and one process never writes a
-    shared header twice. With `lines`, it fixes only what is on them: a diff's fix leaves the rest of a file alone."""
-    fix = ["clang-tidy", "--quiet", "-p", bdir, "--fix", *([f"--line-filter={line_filter(lines)}"] if lines else []), *units]
+    shared header twice. With `files`, it fixes only those: a diff's fix leaves the other files alone."""
+    fix = ["clang-tidy", "--quiet", "-p", bdir, "--fix", *([f"--line-filter={line_filter(files)}"] if files else []), *units]
     print("+", " ".join(str(c) for c in fix), flush=True)
     subprocess.run(resolve(fix), check=False, cwd=ROOT)
 
@@ -1806,11 +1769,11 @@ def tidy_blocks(output):
     return [(output[a:b], a in starts) for a, b in itertools.pairwise(bounds) if a < b]
 
 
-def tidy_units(bdir, units, fix, cache=None, lines=None):
+def tidy_units(bdir, units, fix, cache=None, files=None):
     """(failed, ignored findings) of clang-tidy over `units`, one process per unit across all cores, each judged by
     tidy_verdict: run together, one unit's ignored finding would hide another's error. A finding prints once however
     many units report it; a listed one (IGNORED_FINDINGS) never prints, and counts once. `cache` goes to tidy_one. With
-    `lines` (changed_lines' map), only the findings on_changed_lines reports print and fail; the others are counted in
+    `files` (the changed ones), only the findings in_changed_files reports print and fail; the others are counted in
     one line. With `fix`, the units that failed get one serial clang-tidy --fix afterwards.
 
     Not one process over every unit (serial, minutes) and not `run-clang-tidy`: its exit code is 1 if any file fails,
@@ -1826,17 +1789,17 @@ def tidy_units(bdir, units, fix, cache=None, lines=None):
             if finding and listed_finding(finding.group(1), finding.group(2)) and not TIDY_UNLOCATED_ERROR_RE.search(text):
                 continue
             key = finding_key(text, finding.group(1) if finding else "")
-            if finding and not on_changed_lines(text, finding.group(2), lines):
+            if finding and not in_changed_files(text, finding.group(2), files):
                 unchanged.add(key)
             elif not (is_finding and key in printed):
                 printed.add(key)
                 print(text, end="", flush=True)
     if unchanged:
-        print(f"lint: {len(unchanged)} finding(s) on unchanged lines not shown (`lint --all` reports them)", flush=True)
-    verdicts = [tidy_verdict(output, returncode, lines) for output, returncode in results]
+        print(f"lint: {len(unchanged)} finding(s) in unchanged files not shown (`lint --all` reports them)", flush=True)
+    verdicts = [tidy_verdict(output, returncode, files) for output, returncode in results]
     failing = [unit for unit, (failed, _) in zip(units, verdicts) if failed]
     if fix and failing:
-        tidy_fix(bdir, failing, lines)
+        tidy_fix(bdir, failing, files)
     ignored = {finding_key(m.group(0), m.group(1)) for output, _ in results for m in TIDY_FINDING_RE.finditer(output)
                if listed_finding(m.group(1), m.group(2))}
     return any(failed for failed, _ in verdicts), len(ignored)
@@ -2468,9 +2431,9 @@ def cmd_fmt(args):
     run(["clang-format", *(["--dry-run", "-Werror"] if args.check else ["-i"]), *files])
 
 
-def lint_selection(sources, changed, rng):
-    """(build folder, units, changed lines) of clang-tidy over `sources` (what tidy_lints admits): every unit and every
-    line when everything is in scope (`changed` is None), else lint_units and the lines changed in `rng`. A unit that
+def lint_selection(sources, changed):
+    """(build folder, units, changed files) of clang-tidy over `sources` (what tidy_lints admits): every unit and every
+    file when everything is in scope (`changed` is None), else lint_units and the sources in scope as the changed files. A unit that
     doesn't preprocess against a kept build folder gets the folder configured afresh; one that still doesn't may
     include a header only a build generates, so the build runs, and stops with the compiler's message when the error
     is the code's."""
@@ -2488,7 +2451,7 @@ def lint_selection(sources, changed, rng):
         units, unreached, broken = lint_units(sources, database_units(bdir))
     for header in unreached:
         print(f"lint: {header} reaches no unit clang-tidy lints (nothing under src/ includes it), not linted")
-    return bdir, units, changed_lines(rng, sources)
+    return bdir, units, set(sources)
 
 
 def cmd_lint(args):
@@ -2555,13 +2518,13 @@ def cmd_lint(args):
     if not linted:
         print("lint: no changed C++ sources under src/ for clang-tidy (--all covers every file; tests/ is never linted)")
         return
-    bdir, units, lines = lint_selection(linted, changed, args.range or scope_range())
+    bdir, units, files = lint_selection(linted, changed)
     # Lint is a gate: any finding in our own files fails `check`.
     try:
         print(f"+ clang-tidy --quiet -p {bdir} on {len(units)} unit(s), {jobs()} at a time"
-              + ("" if lines is None else ", findings on the changed lines")
+              + ("" if files is None else ", findings in the changed files")
               + (", then --fix on the units that fail" if args.fix else ""), flush=True)
-        failed, ignored = tidy_units(bdir, units, args.fix, tidy_cache_dir(bdir), lines)
+        failed, ignored = tidy_units(bdir, units, args.fix, tidy_cache_dir(bdir), files)
         if failed:
             raise Fail("clang-tidy failed: findings in our code, a compiler error or a crash (above)")
         if ignored:
@@ -3829,7 +3792,7 @@ def make_parser():
     p.add_argument("--check", action="store_true", help="fail instead of rewriting files")
     p.add_argument("--staged", action="store_true", help="check what is staged, as committed (the pre-commit hook)")
     add_scope(p)
-    p = add("lint", cmd_lint, "run the pinned clang-tidy over the changed sources under src/ and report the changed lines (--all: every source and line, the release check); any finding fails",
+    p = add("lint", cmd_lint, "run the pinned clang-tidy over the changed sources under src/ and report the findings in the changed files (--all: every source, the release check); any finding fails",
             container=True)
     p.add_argument("--fix", action="store_true", help="apply clang-tidy's fixes, then reformat")
     add_scope(p)

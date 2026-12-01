@@ -36,7 +36,7 @@ The workflow (design, plans, waves, gates, reviews, models per seat, context bud
 - Extra history source for `recall-history`: the project memory's `sweep-up-backlog.md`; a backlog item a branch closes leaves it once the branch merges.
 
 ## Finishing a branch
-1. `pixi run project_n lint --fix` (the diff's changed lines under `src/`; `--all`, every unit and line, is the release check's). When the pre-commit hook rejects formatting, `pixi run project_n fmt`, stage again and commit.
+1. `pixi run project_n lint --fix` (findings in the diff's changed files under `src/`; `--all`, every unit and file, is the release check's). When the pre-commit hook rejects formatting, `pixi run project_n fmt`, stage again and commit.
 2. `pixi run project_n check`, plus `--container` for build, environment or dependency changes (from a worktree: CI's container jobs).
 3. The PR: `pixi run gh pr create --fill`; main's ruleset (.github/AGENTS.md) needs CI's nine checks green on a branch up to date with main. GitHub deletes the merged branch.
 4. After the merge: also drop the closed items from `sweep-up-backlog.md`; from the main checkout run `pixi run project_n prune-worktrees` (it fetches and checks `origin/main` itself; never forced).
