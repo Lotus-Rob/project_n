@@ -11,10 +11,23 @@ SpriteBlock BlockOf(const core::SpriteInfo& sprite, u32 edge) {
 }
 
 std::expected<SpriteUpload, core::Error> SpriteUploadOf(const SpriteBlock& colour, const SpriteBlock& field) {
-    const u64 colourBytes = u64{ colour.width } * colour.height * BYTES_PER_TEXEL;
+    constexpr u64 LIMIT = std::numeric_limits<u32>::max();
+    // Each product is bounded before it is multiplied further: two u32 sides fit a u64, but not once scaled by the texel size.
+    const u64 colourTexels = u64{ colour.width } * colour.height;
+    const u64 fieldBytes = u64{ field.width } * field.height;
+    if (colourTexels > LIMIT / BYTES_PER_TEXEL || fieldBytes > LIMIT) {
+        return std::unexpected{ core::Error{ std::format(
+            "an upload of {}x{} colour and {}x{} field texels, past what a u32 counts of bytes",
+            colour.width,
+            colour.height,
+            field.width,
+            field.height
+        ) } };
+    }
+    const u64 colourBytes = colourTexels * BYTES_PER_TEXEL;
     const u64 fieldOffset = (colourBytes + UPLOAD_ALIGNMENT - 1) / UPLOAD_ALIGNMENT * UPLOAD_ALIGNMENT;
-    const u64 bytes = fieldOffset + (u64{ field.width } * field.height);
-    if (bytes > std::numeric_limits<u32>::max()) {
+    const u64 bytes = fieldOffset + fieldBytes;
+    if (bytes > LIMIT) {
         return std::unexpected{ core::Error{ std::format("an upload of {} bytes, past what a u32 counts", bytes) } };
     }
     return SpriteUpload{ .fieldOffset = static_cast<u32>(fieldOffset), .bytes = static_cast<u32>(bytes) };
