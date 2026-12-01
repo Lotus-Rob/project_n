@@ -5,13 +5,13 @@
 # of these keys is refused): damage, element (damage, poison or burn: nothing heals through combat yet) and radius
 # (world units) for all but the dash; speed (world units a second, above 0: the bolt); distance and duration (the dash,
 # which needs both above 0); burn or poison { ticks, damage } (damage over time, once a second), matching the element;
-# swords (the flying swords' volley; times in seconds, distances in world units): count (at least 1); waves (rings formed one after another, inner
-# first, at least 1) and wave_gap (between their starts); ring_radius (the first ring) and ring_step (each next one
-# further out); scatter (how far a sword strays in or out of its ring, a fraction of its radius below 1) and
-# angle_jitter (round it, radians), 0 for even rings; stagger (a wave's swords appear one after another clockwise round
-# its ring over this); out (each fades in at its place, pointing out); hold (every sword stays still); depart_jitter
-# (each then waits up to this more before it leaves); flight; sweep (how far a flight bends) and sweep_jitter (how much
-# each sword's bend differs, a fraction below 1); fade.
+# swords (the flying swords' volley; times in seconds, distances in world units): count (at least 1); waves (rings
+# formed one after another, inner first, at least 1) and wave_gap (between their starts); ring_radius (the first ring)
+# and ring_step (each next one further out); scatter (how far a sword strays in or out of its ring, a fraction of its
+# radius below 1) and angle_jitter (round it, radians), 0 for even rings; stagger (a wave's swords appear one after
+# another clockwise round its ring over this); out (each fades in at its place, pointing out); hold (every sword stays
+# still); depart_jitter (each then waits up to this more before it leaves); flight; sweep (how far a flight bends) and
+# sweep_jitter (how much each sword's bend differs, a fraction below 1); fade.
 # motion (the bolt and the flying swords; a key left out keeps its shipped number): aim_scatter (how far from its
 # target's middle a sword aims at most, world units: swords spread over a creature), short_bend (the bend of a short
 # flight as a fraction of its chord, above 0), turn (seconds a sword takes to turn from pointing out of its ring to
