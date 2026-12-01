@@ -228,7 +228,8 @@ core::Snapshot Published(
     const std::optional<core::Rect>& view = std::nullopt
 ) {
     // Every publish has its own sequence, as core::Logic's do, so the renderer uploads a different snapshot's instances
-    // instead of drawing the last one's. The step leaves room for the derived snapshots that add to it.
+    // instead of drawing the last one's. The step leaves room for the snapshots derived from one by adding to its sequence:
+    // Without()'s +1 and +2 and the world fog's backdrop's +1.
     constexpr u64 FIRST_SEQUENCE = 1000;
     constexpr u64 SEQUENCE_STEP = 8;
     static u64 published = 0;
