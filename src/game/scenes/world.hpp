@@ -10,6 +10,7 @@
 #include "core/frame.hpp"
 #include "core/rect.hpp"
 #include "core/vec2.hpp"
+#include "core/world_map.hpp"
 #include "game/scene.hpp"
 
 #include <optional>
@@ -23,6 +24,12 @@ inline constexpr core::Vec2 WORLD_BUSIEST{ .x = 33'000.0F, .y = 10'800.0F };
 /// Where the portal stands from the start city's tile centre, in world units: up and to the left, on the first screen, in
 /// the quiet country round the start, west of it and off the strip east of the start that `--camera-path` walks along.
 inline constexpr core::Vec2 WORLD_PORTAL_OFFSET{ .x = -560.0F, .y = -200.0F };
+
+/// The world map `map` covers, in world units, from its top-left tile's corner to its bottom-right tile's.
+[[nodiscard]] core::Rect WorldMapArea(const core::WorldMap& map);
+
+/// The world's portal on `map`: the start city's tile centre plus WORLD_PORTAL_OFFSET, held within WorldMapArea() per axis.
+[[nodiscard]] core::Vec2 WorldPortal(const core::WorldMap& map);
 
 /// The world map's scene: the cultivator walking it among the game's world's people, over the map the renderer draws.
 class WorldScene final : public Scene {

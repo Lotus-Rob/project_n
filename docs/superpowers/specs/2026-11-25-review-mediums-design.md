@@ -581,7 +581,8 @@ Rulings made while building it:
   hashed value or save layout did.
 - The world portal sits at a fixed offset from the start, so on a map small enough it fell off the map and was
   unreachable by walking. It is now clamped into the map's area per axis (the user's call; the shipped portal doesn't
-  move, a test pins it). Placing it procedurally for generated maps stays open in the sweep-up backlog.
+  move, a test pins it). On a tile so small that the clamped portal's step area holds a place (the start city, under
+  about 68 units), `game::CheckScenes` refuses the map. Placing it procedurally for generated maps stays open in the sweep-up backlog.
 - Each task's reviews and fixes: Minors included; release builds of linux-gcc and windows-msvc passed after both waves.
 
 ## Outcome: R11 (implemented)

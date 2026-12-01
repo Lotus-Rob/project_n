@@ -116,14 +116,25 @@ TEST_CASE("the world scene needs the world map") {
 }
 
 TEST_CASE("a cultivator faster than the map's tile is refused, one as fast as the tile is not") {
-    constexpr f32 SMALL_TILE = 8.0F;
+    constexpr f32 SMALL_TILE = 100.0F;
     core::GameData data = test::SmallData(false, SMALL_TILE);
     data.cultivator.walkSpeed = SMALL_TILE;
     CHECK(game::CheckScenes(*test::TestManifest(), data).has_value());
     data.cultivator.walkSpeed = SMALL_TILE + 1.0F;
     const std::expected<void, core::Error> refused = game::CheckScenes(*test::TestManifest(), data);
     REQUIRE_FALSE(refused.has_value());
-    CHECK(refused.error().message.contains("walk speed 9 is above the world map's tile size 8"));
+    CHECK(refused.error().message.contains("walk speed 101 is above the world map's tile size 100"));
+}
+
+TEST_CASE("a map whose clamped portal stands on the start city is refused, the small map's 256-unit tile is not") {
+    constexpr f32 TINY_TILE = 8.0F; // the portal is clamped to the corner, 5.7 units from the start city's centre
+    core::GameData tiny = test::SmallData(false, TINY_TILE);
+    tiny.cultivator.walkSpeed = 1.0F;
+    const std::expected<void, core::Error> refused = game::CheckScenes(*test::TestManifest(), tiny);
+    REQUIRE_FALSE(refused.has_value());
+    CHECK(refused.error().message.contains("portal"));
+    CHECK(refused.error().message.contains("stands on the place"));
+    CHECK(game::CheckScenes(*test::TestManifest(), test::SmallData()).has_value());
 }
 
 TEST_CASE("the world's view is the map's size") {

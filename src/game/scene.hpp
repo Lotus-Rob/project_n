@@ -47,6 +47,10 @@ inline constexpr f32 PORTAL_RADIUS = 48.0F;
 /// the simulation.
 inline constexpr f32 PORTAL_DEPTH_RATIO = core::shipped::SEAL_VIEW_RATIO;
 
+/// Whether `point` lies in the step area round `portal`: an ellipse PORTAL_RADIUS across and PORTAL_DEPTH_RATIO as deep,
+/// as the portal's seal is drawn, its rim included.
+[[nodiscard]] bool InStepArea(core::Vec2 point, core::Vec2 portal);
+
 /// The look a portal wears: the `portal` seal of `assets/data/seals.yaml`.
 inline constexpr std::string_view PORTAL_SEAL_NAME = "portal";
 

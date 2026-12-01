@@ -29,24 +29,31 @@ const SceneTraits& WorldScene::Traits() const {
     return WORLD_TRAITS;
 }
 
+core::Rect WorldMapArea(const core::WorldMap& map) {
+    return { .min = {},
+             .max = { .x = static_cast<f32>(map.Columns()) * map.TileSize(),
+                      .y = static_cast<f32>(map.Rows()) * map.TileSize() } };
+}
+
+core::Vec2 WorldPortal(const core::WorldMap& map) {
+    // A map too small for the offset would put the portal where no foot can stand.
+    const core::Vec2 point = map.StartCentre() + WORLD_PORTAL_OFFSET;
+    const core::Rect area = WorldMapArea(map);
+    return { .x = std::clamp(point.x, area.min.x, area.max.x), .y = std::clamp(point.y, area.min.y, area.max.y) };
+}
+
 std::optional<core::Vec2> WorldScene::Portal(const SceneContext& context) const {
     if (context.Data().world == nullptr) {
         return std::nullopt;
     }
-    // A map too small for the offset would put the portal where no foot can stand.
-    const core::Vec2 point = context.Data().world->StartCentre() + WORLD_PORTAL_OFFSET;
-    const core::Rect area = View(context);
-    return core::Vec2{ .x = std::clamp(point.x, area.min.x, area.max.x), .y = std::clamp(point.y, area.min.y, area.max.y) };
+    return WorldPortal(*context.Data().world);
 }
 
 core::Rect WorldScene::View(const SceneContext& context) const {
     if (context.Data().world == nullptr) {
         return {};
     }
-    const core::WorldMap& map = *context.Data().world;
-    return { .min = {},
-             .max = { .x = static_cast<f32>(map.Columns()) * map.TileSize(),
-                      .y = static_cast<f32>(map.Rows()) * map.TileSize() } };
+    return WorldMapArea(*context.Data().world);
 }
 
 void WorldScene::Build(SceneContext& context) const {

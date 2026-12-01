@@ -14,6 +14,7 @@
 #include "core/view_limits.hpp"
 #include "core/world_map.hpp"
 #include "game/random_purposes.hpp"
+#include "game/scenes/world.hpp"
 
 namespace game {
 
@@ -458,13 +459,6 @@ core::Vec2 StepAreaUnits(core::Vec2 point, core::Vec2 portal) {
     return { .x = away.x / PORTAL_RADIUS, .y = away.y / (PORTAL_RADIUS * PORTAL_DEPTH_RATIO) };
 }
 
-/// Whether `point` lies in the step area round `portal`: an ellipse PORTAL_RADIUS across and PORTAL_DEPTH_RATIO as deep,
-/// as the portal's seal is drawn, its rim included.
-bool InStepArea(core::Vec2 point, core::Vec2 portal) {
-    const core::Vec2 units = StepAreaUnits(point, portal);
-    return (units.x * units.x) + (units.y * units.y) <= 1.0F;
-}
-
 /// Clears the running scene out of `state`: each world NPC it brought in goes back to the world domain under its stable
 /// ID (Deactivate()), and the scene's own entities are destroyed.
 void ClearScene(core::State& state) {
@@ -581,9 +575,7 @@ bool ClockFits(u64 worldTicks, u64 months) {
 
 /// The world `map` covers, in world units, from its top-left tile's corner to its bottom-right tile's.
 core::Rect MapArea(const core::WorldMap& map) {
-    return { .min = {},
-             .max = { .x = static_cast<f32>(map.Columns()) * map.TileSize(),
-                      .y = static_cast<f32>(map.Rows()) * map.TileSize() } };
+    return WorldMapArea(map);
 }
 
 /// Whether `world`, read from a save, holds together for `map` (null for a world that never shows the world map: a dev
@@ -899,6 +891,11 @@ const core::WalkClip* TravellerClip(const core::Animations* animations) {
 }
 
 } // namespace
+
+bool InStepArea(core::Vec2 point, core::Vec2 portal) {
+    const core::Vec2 units = StepAreaUnits(point, portal);
+    return (units.x * units.x) + (units.y * units.y) <= 1.0F;
+}
 
 // Hashed once each: core::LayoutHash() isn't constexpr, and the scene section's writer runs on every state hash.
 u64 WorldLayout() {
