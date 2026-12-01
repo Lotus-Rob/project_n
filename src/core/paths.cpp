@@ -193,20 +193,25 @@ std::vector<u32> FindRoute(const WorldMap& map, ProfileIndex profile, u32 from, 
     );
 }
 
-std::vector<u32> FindShortestRoute(const WorldMap& map, u32 from, u32 target) {
+std::vector<u32> FindShortestRoute(const WorldMap& map, u32 from, u32 target, std::optional<u32> avoid) {
     const TilePoint start = map.PointOf(from);
     const TilePoint end = map.PointOf(target);
     const i64 alongColumns = static_cast<i64>(end.column) - static_cast<i64>(start.column);
     const i64 alongRows = static_cast<i64>(end.row) - static_cast<i64>(start.row);
+    const std::optional<u32> blocked = avoid == from || avoid == target ? std::nullopt : avoid;
     const auto price = [&](u32 tile, u32 next) -> u32 {
-        if (map.StepCost(tile, next, WALKING) == IMPASSABLE_COST) {
+        if (map.StepCost(tile, next, WALKING) == IMPASSABLE_COST || next == blocked) {
             return IMPASSABLE_COST;
         }
         const TilePoint stepFrom = map.PointOf(tile);
         const TilePoint stepTo = map.PointOf(next);
-        return stepFrom.column != stepTo.column && stepFrom.row != stepTo.row
-                   ? SHORTEST_STEP * DIAGONAL_NUMERATOR / DIAGONAL_DENOMINATOR
-                   : SHORTEST_STEP;
+        const bool diagonal = stepFrom.column != stepTo.column && stepFrom.row != stepTo.row;
+        if (diagonal && blocked &&
+            (map.TileIndex({ .column = stepTo.column, .row = stepFrom.row }) == *blocked ||
+             map.TileIndex({ .column = stepFrom.column, .row = stepTo.row }) == *blocked)) {
+            return IMPASSABLE_COST; // the corner rule, as for impassable ground
+        }
+        return diagonal ? SHORTEST_STEP * DIAGONAL_NUMERATOR / DIAGONAL_DENOMINATOR : SHORTEST_STEP;
     };
     // The cross product with the line from `from` to `target`: the tile's distance off the line times the line's length,
     // the same factor for every tile, so whole numbers order the tiles as their distances do.

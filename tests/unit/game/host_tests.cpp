@@ -17,9 +17,11 @@
 #include "data/game_data.hpp"
 #include "game/host.hpp"
 #include "game/npcs.hpp"
+#include "game/scenes/world.hpp"
 #include "game/travel.hpp"
 #include "platform/paths.hpp"
 #include "support/fog.hpp"
+#include "support/hand_map.hpp"
 #include "support/host.hpp"
 #include "support/manifest.hpp"
 #include "support/road_curves.hpp"
@@ -2499,10 +2501,11 @@ void WalkTo(game::Host& host, u64 tick, core::Vec2 point, core::HeldInput held =
 }
 
 /// The leg a walk-to from `foot` towards `point` on `map` takes, set out on world tick `clock`: the shortest way on foot
-/// from the foot's tile, starting from the foot itself, at the cultivator's walk speed. REQUIREs a step at least, and a
-/// leg that can be timed.
+/// from the foot's tile, round the world portal's tile, starting from the foot itself, at the cultivator's walk speed.
+/// REQUIREs a step at least, and a leg that can be timed.
 core::Leg LegTo(const core::WorldMap& map, core::Vec2 foot, core::Vec2 point, u64 clock) {
-    const std::vector<u32> tiles = core::FindShortestRoute(map, map.TileAt(foot), map.TileAt(point));
+    const std::vector<u32> tiles =
+        core::FindShortestRoute(map, map.TileAt(foot), map.TileAt(point), map.TileAt(game::WorldPortal(map)));
     REQUIRE(tiles.size() >= 2);
     const std::optional<core::Leg> leg =
         core::MakePacedLeg(map, static_cast<i64>(clock), foot, tiles, test::SmallData().cultivator.walkSpeed);
@@ -3015,6 +3018,180 @@ TEST_CASE("a walk-to lets go of the selection, wherever it points") {
         CHECK(world.host->Selected() == core::StableId{});
         tick += 2;
     }
+}
+
+/// Ticks `host` from `tick` on to the tick after the world clock reaches the end of the player's route, which it REQUIREs,
+/// or until a tick asks for another scene. Returns the tick after the last it ran.
+u64 TickPastRoute(game::Host& host, u64 tick) {
+    const auto end = static_cast<u64>(core::EndTick(RouteOf(host)));
+    const u64 last = tick + (end - host.WorldTicks());
+    for (; tick <= last && !host.Requested().has_value(); ++tick) {
+        TickRange(host, tick, tick);
+    }
+    return tick;
+}
+
+/// Ticks `host` at `tick` with a walk-to towards `point`, then on as TickPastRoute() does. Returns the tick after the last
+/// it ran.
+u64 WalkToEnd(game::Host& host, u64 tick, core::Vec2 point) {
+    WalkTo(host, tick, point);
+    return TickPastRoute(host, tick + 1);
+}
+
+/// The tile `columns` across and `rows` down from `tile` on `map`.
+u32 TileFrom(const core::WorldMap& map, u32 tile, i32 columns, i32 rows) {
+    const core::TilePoint point = map.PointOf(tile);
+    return map.TileIndex(
+        { .column = static_cast<u32>(static_cast<i32>(point.column) + columns),
+          .row = static_cast<u32>(static_cast<i32>(point.row) + rows) }
+    );
+}
+
+/// The point of the straight run from `from` to `to` nearest `portal`, measured in its step area's units, where the area is
+/// a circle: the point of the run deepest in the step area.
+core::Vec2 NearestOnRun(core::Vec2 from, core::Vec2 to, core::Vec2 portal) {
+    const core::Vec2 scale{ .x = 1.0F / game::PORTAL_RADIUS, .y = 1.0F / (game::PORTAL_RADIUS * game::PORTAL_DEPTH_RATIO) };
+    const core::Vec2 start{ .x = (from.x - portal.x) * scale.x, .y = (from.y - portal.y) * scale.y };
+    const core::Vec2 run{ .x = (to.x - from.x) * scale.x, .y = (to.y - from.y) * scale.y };
+    const f32 along = std::clamp(-((start.x * run.x) + (start.y * run.y)) / ((run.x * run.x) + (run.y * run.y)), 0.0F, 1.0F);
+    return from + ((to - from) * along);
+}
+
+// The shipped map in these: the small one holds its portal in its corner tile, where no route runs through or past it.
+
+TEST_CASE("a walk-to whose shortest line crosses the portal walks round it on the world map") {
+    const core::GameData data = test::ShippedData();
+    const core::WorldMap& map = *data.world;
+    game::Host host(test::TestManifest(), game::WORLD_SCENE, data);
+    const std::optional<core::Vec2> portal = host.Portal();
+    REQUIRE(portal.has_value());
+    const u32 portalTile = map.TileAt(portal.value_or(core::Vec2{}));
+    // From the tile up and right of the portal's to the one down and left of it: the diagonal between runs through the
+    // portal's tile, across its step area.
+    const u32 from = TileFrom(map, portalTile, 1, -1);
+    const u32 target = TileFrom(map, portalTile, -1, 1);
+    const u64 tick = WalkToEnd(host, 1, map.TileCentre(from));
+    REQUIRE_FALSE(host.Requested().has_value());
+    REQUIRE(map.TileAt(FootOf(host, host.Player())) == from);
+    REQUIRE(std::ranges::contains(core::FindShortestRoute(map, from, target), portalTile));
+
+    WalkTo(host, tick, map.TileCentre(target));
+    CHECK_FALSE(std::ranges::contains(RouteLegOf(host).tiles, portalTile));
+    TickPastRoute(host, tick + 1);
+    CHECK_FALSE(host.Requested().has_value());
+    CHECK(SamePoint(FootOf(host, host.Player()), map.TileCentre(target)));
+    CHECK_FALSE(host.PlayerRoute().has_value());
+}
+
+/// Takes `host`'s cultivator from the start city through the world map's portal at `portal` by held walking, then round
+/// the scenes back to the world map, where it comes back as a return from the arena leaves it: where it stood before the
+/// step onto the portal, on the portal's tile just outside the step area, on the side it came from. Returns the next tick.
+u64 BackBesidePortal(game::Host& host, core::Vec2 portal) {
+    constexpr u64 MOST_TICKS = 400; // from the start city at 4 units a tick: far more than the walk takes
+    u64 tick = 1;
+    for (; tick <= MOST_TICKS && !host.Requested().has_value(); ++tick) {
+        const core::Vec2 away = portal - FootOf(host, host.Player());
+        const f32 distance = std::hypot(away.x, away.y);
+        Tick(host, At(tick), { .actions = {}, .held = { .move = away * (1.0F / std::max(distance, 1.0F)) } });
+    }
+    REQUIRE(host.Requested().has_value());
+    host.EnterScene();
+    for (std::size_t cycled = 0; cycled < game::Scenes().size() && host.Current().key != game::WORLD_SCENE; ++cycled) {
+        TickWith(host, tick++, core::ActionKind::CycleScene);
+        host.EnterScene();
+    }
+    REQUIRE(host.Current().key == game::WORLD_SCENE);
+    return tick;
+}
+
+TEST_CASE("a walk-to from beside the portal never steps through it") {
+    const core::GameData data = test::ShippedData();
+    const core::WorldMap& map = *data.world;
+    game::Host host(test::TestManifest(), game::WORLD_SCENE, data);
+    const std::optional<core::Vec2> portal = host.Portal();
+    REQUIRE(portal.has_value());
+    const core::Vec2 point = portal.value_or(core::Vec2{});
+    const u32 portalTile = map.TileAt(point);
+    const u64 tick = BackBesidePortal(host, point);
+    const core::Vec2 foot = FootOf(host, host.Player());
+    REQUIRE(map.TileAt(foot) == portalTile);
+    REQUIRE_FALSE(game::InStepArea(foot, point));
+
+    // To the tile on the far side: the straight run there from the foot crosses the step area.
+    const u32 target = TileFrom(map, portalTile, -1, 0);
+    REQUIRE(game::InStepArea(NearestOnRun(foot, map.TileCentre(target), point), point));
+    WalkToEnd(host, tick, map.TileCentre(target));
+    CHECK_FALSE(host.Requested().has_value());
+    CHECK(SamePoint(FootOf(host, host.Player()), map.TileCentre(target)));
+}
+
+TEST_CASE("a walk-to whose one way lies over the portal's tile walks over it and stays on the world map") {
+    // Peaks down the second column but for its top tile, where the portal stands (the start city's centre plus the
+    // portal's offset, 48 units across and 56 down from that tile's centre): the one way to the left column.
+    core::GameData data = test::SmallData();
+    data.world =
+        std::make_shared<const core::WorldMap>(test::hand::MustBuild(test::hand::Source({ ".......", ".^.0...", ".^....." })));
+    const core::WorldMap& map = *data.world;
+    game::Host host(test::TestManifest(), game::WORLD_SCENE, data);
+    const std::optional<core::Vec2> portal = host.Portal();
+    REQUIRE(portal.has_value());
+    const u32 pass = map.TileIndex({ .column = 1, .row = 0 });
+    REQUIRE(map.TileAt(portal.value_or(core::Vec2{})) == pass);
+    const u32 target = map.TileIndex({ .column = 0, .row = 2 });
+
+    WalkTo(host, 1, map.TileCentre(target));
+    CHECK(std::ranges::contains(RouteLegOf(host).tiles, pass));
+    TickPastRoute(host, 2);
+    CHECK_FALSE(host.Requested().has_value());
+    CHECK(SamePoint(FootOf(host, host.Player()), map.TileCentre(target)));
+}
+
+TEST_CASE("a route paused with the cultivator in the portal's step area holds it there") {
+    constexpr u64 MOST_TICKS = 100; // far more than the walk from beside the portal into its step area takes
+    const core::GameData data = test::ShippedData();
+    const core::WorldMap& map = *data.world;
+    game::Host host(test::TestManifest(), game::WORLD_SCENE, data);
+    const std::optional<core::Vec2> portal = host.Portal();
+    REQUIRE(portal.has_value());
+    const core::Vec2 point = portal.value_or(core::Vec2{});
+    u64 tick = BackBesidePortal(host, point);
+    WalkTo(host, tick++, map.TileCentre(TileFrom(map, map.TileAt(point), -1, 0)));
+    const u64 first = tick;
+    for (; tick < first + MOST_TICKS && !game::InStepArea(FootOf(host, host.Player()), point); ++tick) {
+        TickRange(host, tick, tick);
+    }
+    REQUIRE_FALSE(host.Requested().has_value());
+    REQUIRE(game::InStepArea(FootOf(host, host.Player()), point));
+
+    // Held on its route by the pause, it no more steps through than its route would.
+    TickWith(host, tick++, core::ActionKind::ToggleWorldPause);
+    REQUIRE(host.WorldPaused());
+    TickRange(host, tick, tick + 1);
+    CHECK_FALSE(host.Requested().has_value());
+    CHECK(host.PlayerRoute().has_value());
+}
+
+TEST_CASE("a walk-to onto the portal's own tile stops at its centre on the world map") {
+    const core::GameData data = test::ShippedData();
+    const core::WorldMap& map = *data.world;
+    game::Host host(test::TestManifest(), game::WORLD_SCENE, data);
+    const std::optional<core::Vec2> portal = host.Portal();
+    REQUIRE(portal.has_value());
+    const core::Vec2 point = portal.value_or(core::Vec2{});
+    const u32 portalTile = map.TileAt(point);
+    // From the tile down and left of the portal's: the diagonal onto its centre crosses the step area on the way in.
+    const u32 from = TileFrom(map, portalTile, -1, 1);
+    u64 tick = WalkToEnd(host, 1, map.TileCentre(from));
+    REQUIRE_FALSE(host.Requested().has_value());
+    REQUIRE(map.TileAt(FootOf(host, host.Player())) == from);
+    REQUIRE(game::InStepArea(NearestOnRun(FootOf(host, host.Player()), map.TileCentre(portalTile), point), point));
+
+    tick = WalkToEnd(host, tick, map.TileCentre(portalTile));
+    CHECK_FALSE(host.Requested().has_value());
+    CHECK(SamePoint(FootOf(host, host.Player()), map.TileCentre(portalTile)));
+    CHECK_FALSE(host.PlayerRoute().has_value());
+    TickRange(host, tick, tick); // standing on its tile's centre, off the step area
+    CHECK_FALSE(host.Requested().has_value());
 }
 
 TEST_CASE("the paused world holds the cultivator on its route") {

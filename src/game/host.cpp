@@ -1084,13 +1084,14 @@ void Host::Tick(const core::TickCounters& counters, const core::TickInput& input
     TakeActions(input.actions, counters, events);
     const bool clockRuns = Running().Traits().worldMap && !world.paused && !MonthDue() && world.worldTicks < CALENDAR_END;
     const bool dashing = Combat::Dash(world.state, m_player, counters.simulation);
-    if (!dashing) {
-        // A route walks to where the clock is by the end of the tick, so the portal sees the step it takes.
-        Move(input.held.move, clockRuns ? world.worldTicks + 1 : world.worldTicks, counters.simulation);
-    }
+    // A route walks to where the clock is by the end of the tick.
+    const bool routed =
+        !dashing && Move(input.held.move, clockRuns ? world.worldTicks + 1 : world.worldTicks, counters.simulation);
     StepPlayerWalk(dashing);
     ExploreRoundFoot();
-    if (OnPortal()) {
+    // Only held movement and dashes enter the portal: a route keeps off its tile where another way leads, yet a route over,
+    // from or onto that tile may clip the step area, where the pause may hold it.
+    if (!routed && OnPortal()) {
         const core::SceneKey next = NextWalkableScene(m_scene);
         PN_LOG_INFO("tick {}: the cultivator steps through the portal to {}", counters.simulation, SceneName(next));
         Leave(next, true, counters.simulation, events);
@@ -1202,7 +1203,13 @@ void Host::WalkTo(core::Vec2 point, u64 tick) {
     }
     const core::Vec2 foot = PlayerBody().current;
     const u32 target = map.TileAt(point);
-    const std::vector<u32> tiles = core::FindShortestRoute(map, map.TileAt(foot), target);
+    const u32 from = map.TileAt(foot);
+    const std::optional<u32> portalTile = Portal().transform([&map](core::Vec2 portal) { return map.TileAt(portal); });
+    std::vector<u32> tiles = core::FindShortestRoute(map, from, target, portalTile);
+    if (tiles.empty() && portalTile) {
+        // The portal's tile may be the only way there; Tick keeps a route from entering the portal all the same.
+        tiles = core::FindShortestRoute(map, from, target);
+    }
     if (tiles.empty()) {
         PN_LOG_DEBUG("tick {}: a walk-to tile {} is ignored: no way there on foot", tick, target);
         return;
@@ -1234,7 +1241,7 @@ void Host::WalkTo(core::Vec2 point, u64 tick) {
     m_route = std::move(route);
 }
 
-void Host::Move(core::Vec2 move, u64 worldTick, u64 tick) {
+bool Host::Move(core::Vec2 move, u64 worldTick, u64 tick) {
     if (m_route && (move.x != 0.0F || move.y != 0.0F)) {
         m_route.reset();
         PN_LOG_DEBUG("tick {}: held movement ends the cultivator's route", tick);
@@ -1243,14 +1250,15 @@ void Host::Move(core::Vec2 move, u64 worldTick, u64 tick) {
     if (Live().paused) {
         Walk({}); // the cultivator stands, any route held
         ShiftDrawnPlayer(fromTick, worldTick);
-        return;
+        return m_route.has_value();
     }
     if (m_route) {
         FollowRoute(fromTick, worldTick, tick);
-        return;
+        return true;
     }
     Walk(move);
     ShiftDrawnPlayer(fromTick, worldTick);
+    return false;
 }
 
 void Host::FollowRoute(u64 fromTick, u64 worldTick, u64 tick) {

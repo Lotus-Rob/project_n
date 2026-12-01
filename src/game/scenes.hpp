@@ -54,8 +54,8 @@ inline constexpr core::SceneKey WORLD_SCENE{ 4 };
 /// Whether every scene can run from `manifest` with `data`: the manifest names each,
 /// and the scenes with creatures load the sprites `data` gives them, without which they would be invisible; and the
 /// cultivator walks no faster than the world map's tile size a tick, so a held step never skips a tile, and the world's
-/// portal, held on the map, has no place of the map in its step area.
-/// Otherwise, which scene is short of what, or the walk speed that is too fast.
+/// portal, held on the map, has neither a place of the map nor its own tile's centre in its step area.
+/// Otherwise, which scene is short of what, the walk speed that is too fast, or what the portal stands on.
 [[nodiscard]] std::expected<void, core::Error> CheckScenes(const core::Manifest& manifest, const core::GameData& data);
 
 /// Whether every scene loads the sprites of the seals it raises, drawn by `seals`: the seals of its own (SceneTraits::seals),
