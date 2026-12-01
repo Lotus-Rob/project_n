@@ -344,4 +344,21 @@ TEST_CASE("a save written without a backup leaves no backup") {
     CHECK(*slot == Pattern(SECOND));
 }
 
+TEST_CASE("a durable write replaces the file and leaves no temporary") {
+    const Scratch scratch{ "durable" };
+    const std::filesystem::path path = scratch.Folder() / "plain.txt";
+    constexpr std::string_view OLD = "old";
+    constexpr std::string_view NEW = "new";
+    REQUIRE(core::WriteFileDurably(path, std::as_bytes(std::span{ OLD })).has_value());
+    REQUIRE(core::WriteFileDurably(path, std::as_bytes(std::span{ NEW })).has_value());
+
+    std::ifstream input{ path, std::ios::binary };
+    const std::string text{ std::istreambuf_iterator<char>{ input }, std::istreambuf_iterator<char>{} };
+    std::filesystem::path temporary = path;
+    temporary += ".tmp";
+    CHECK(text == NEW);
+    CHECK_FALSE(std::filesystem::exists(temporary));
+    CHECK_FALSE(std::filesystem::exists(core::BackupOf(path)));
+}
+
 } // namespace

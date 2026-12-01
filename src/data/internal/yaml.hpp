@@ -30,7 +30,8 @@ namespace data::internal {
 /// The text in `path`, or why it couldn't be read.
 [[nodiscard]] std::expected<std::string, core::Error> ReadText(const std::filesystem::path& path);
 
-/// Writes `text` to `path`, replacing what was there, or says why it couldn't.
+/// Replaces `path` with `text` through a temporary file, flushed and renamed (core::WriteFileDurably): a failed write
+/// leaves the previous file whole. Says why it couldn't.
 [[nodiscard]] std::expected<void, core::Error> WriteText(const std::filesystem::path& path, std::string_view text);
 
 /// `error` as one of ours: "`what` line N: yaml-cpp's reason" (the line when yaml-cpp knows it).
