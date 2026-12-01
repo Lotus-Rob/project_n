@@ -822,8 +822,10 @@ R5b's plan (`docs/superpowers/plans/2026-12-01-review-r5b-low-game-bugs.md`, sev
   never drops the cultivator into the arena. `CheckScenes` refuses a map whose portal's step area holds its own tile's
   centre. When the portal's tile is the only way through, `WalkTo` falls back to the unavoided route, and the Tick gate
   still keeps it out of the arena. The refusal is one more rule the procedural generator must respect.
-- **Arena NPCs keep off the showcase seals** (GAME-SCENES-02): the six `ACTIVE_CELLS` stand as built, with no swap
-  needed; `WanderArea` is the one wander rectangle and a test ties it to `DecideActive`'s targets. A test checks no
+- **Arena NPCs keep off the showcase seals** (GAME-SCENES-02): three of the six `ACTIVE_CELLS`, those whose wander box
+  overlapped a seal (C+4, 3C+2 and 3C+3), moved to the top row as cells 2, 4 and 6, so the set is
+  `{C+1, C+6, 3C+5, 2, 4, 6}` (`arena_layout.cpp`). No swap to (1,0) or (3,0) was needed for a cut-off NPC.
+  `WanderArea` is the one wander box and a test ties it to `DecideActive`'s targets. A test checks no
   wandering NPC overlaps a seal, the portal's included. Nine `fog_*` and `world_*` pictures that had drifted within
   tolerance were refreshed in their own commit (`test(tests): refresh the world pictures that drifted`).
 - **`CellAt` checks its float-to-integer conversion** (GAME-TRAVEL-NPCS-05): the row is clamped in f64 to
@@ -838,8 +840,8 @@ Rulings made while building it:
 
 - The brief said 191,739 tiles at pace 16; the bound is 191,740 (the tile count is one more than the step count), and 47
   tiles at pace 65,535 stands.
-- The paused-route extension and the `CheckScenes` and `WalkTo` fallback rules came from the walk-to task's reviews, and
-  cost one test and one refusal each.
+- The paused-route extension and the `WalkTo` fallback came from the walk-to task's reviews and each cost a test; the
+  `CheckScenes` rule costs a test and one more refusal.
 - A click can't take the cultivator through the world portal now; only held movement and dashes enter it. Mouse-only
   entry to the arena waits for the middle-mouse radial wheel or a later portal action (backlog).
 - Each task's reviews and fixes: Minors included; release builds of linux-gcc and windows-msvc passed after each wave.
@@ -971,7 +973,7 @@ Every medium finding, with the area that closes it. Each area's pull request upd
 | CORE-SIM-01 | R5b | fixed (a month's step waits for the scene change's end; Outcome: R5b) |
 | GAME-HOST-A-02 | R5b | fixed (a route goes round the portal; Outcome: R5b) |
 | GAME-HOST-B-01 | R5b | fixed (a route ends with its cultivator; Outcome: R5b) |
-| GAME-SCENES-02 | R5b | fixed (six arena cells off the seals; Outcome: R5b) |
+| GAME-SCENES-02 | R5b | fixed (three of six arena cells moved off the seals; Outcome: R5b) |
 | GAME-TRAVEL-NPCS-05 | R5b | fixed (the row clamped in f64; Outcome: R5b) |
 | X-CPP-SAFETY-03 | R5b | fixed (a map whose pace could overflow is refused; Outcome: R5b) |
 | GFX-TEXT-01 | R6 | fixed (text with a NUL or bad UTF-8 refused; Outcome: R6) |
