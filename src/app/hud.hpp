@@ -123,6 +123,10 @@ public:
         std::vector<gfx::HudLine>& lines
     );
 
+    /// App calls exactly one of BuildQuitPrompt() and BuildNotice() each HUD frame: the prompt marks the notice it
+    /// covers as held and the next BuildNotice() restarts that notice's clock, so a frame calling neither would leave the
+    /// hold set.
+    ///
     /// Appends to `lines` the quit prompt, "Press `control` again to quit" (`control` named in the HUD's language), laid out
     /// on the notice's row exactly as BuildNotice() lays a notice out, in HudText (the ink, as the date line's, with
     /// neither outline nor shadow). Nothing is laid out again until `control`, `width`, the text options or the layout

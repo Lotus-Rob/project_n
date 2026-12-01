@@ -165,6 +165,7 @@ reduce flashing, stick dead zones). X-ACCESSIBILITY-03: Escape no longer quits a
 confirms, shown on the HUD); the gamepad's Start does the same; platform gains the Start, East, West and trigger buttons.
 DATA-YAML-CORE-08 (low): settings are written to a temporary file and renamed, never
 rewritten in place. X-TEXT-L10N-03: the HUD names each control from its binding and the device last used, through one translatable template.
+**Implemented** (Outcome: R8, below).
 
 **R9. HiDPI** (full; plan only). PLATFORM-01. The window asks for high pixel density; `WindowState` carries pixel size and
 content scale beside the window size, updated on pixel-size and display-scale events; mouse input stays in window units;
@@ -744,6 +745,63 @@ Rulings made while building it:
 - Each task's reviews and fixes: Minors included; release builds of linux-gcc and windows-msvc passed after every wave
   (waves 3 and 4 together, at the end).
 
+## Outcome: R8 (implemented)
+
+R8's plan (`docs/superpowers/plans/2026-12-01-review-r8-input-and-settings.md`, eight tasks in four waves) is built, with
+its calls as the user approved them.
+
+- **Held input is let go** (X-ACCESSIBILITY-01, with backlog audit 5): `platform` reports a gamepad's removal in the
+  event stream as `InputCode::PadRemoved` (the last code; `family` is the removed pad's as SDL still reports it).
+  `Bindings` handles it by releasing every gamepad's held buttons and zeroing both sticks, and `Bindings::ReleaseAll`
+  lets go of everything when the window loses the focus (`App::NoteFocus`, run after the frame's input so a same-frame
+  stick event can't deflect again). A held camera pan no longer outlives the focus. `DeviceInUse` clears its sticks on a
+  removal too, so a removal never switches the prompts.
+- **Settings are written whole and read whole** (X-ACCESSIBILITY-05, DATA-YAML-CORE-01): `SaveSettings` writes every
+  field, and a round trip over all of them is tested. `core::Settings` gains `textScale` (0.75 to 2, default 1),
+  `reduceMotion` and `reduceFlashing` (off) and `StickDeadZones` (left and right, 0.05 to 0.9, default 0.2); a value out
+  of range or of the wrong type keeps its default with a warning. The hooks that already read them are driven from the
+  settings (`App`'s accessibility wiring): text scale, the seals' spin, light glows (half opacity),
+  pulsing glows (held at their average strength) and the seals' brightness.
+- **A settings file is replaced, never rewritten in place** (DATA-YAML-CORE-08): the write goes to a temporary file that
+  is renamed over the file (`core`'s durable write, with the backup option off for settings); a failed write leaves the
+  old file.
+- **Quitting asks twice** (X-ACCESSIBILITY-03): `app::QuitGuard` arms on a first Escape or Start and quits on a second
+  within `QUIT_CONFIRM_NS` (3 seconds); the HUD shows "Press {control} again to quit" on the notice's row
+  (`Hud::BuildQuitPrompt`). `platform` gained the Start, East and West buttons and the two triggers; Start is bound to
+  Quit.
+- **Triggers are axes** (0 to 1, clamped), and the press point is left to whoever binds them: no control uses a trigger
+  yet, and the area that binds casts to keyboard and gamepad (R10) sets and tests it. `TRIGGER_IN_USE` (0.5) only decides
+  when a pulled trigger switches the prompts to the gamepad, so a resting trigger's noise doesn't.
+- **The HUD names each control from its binding and the device last used** (X-TEXT-L10N-03): one `slot_line` template
+  (`{control}  {ability}  {cooldown}`) in `strings.yaml`, with each key and the Start button as its own string
+  (`key_1` to `key_5`, `key_escape`, `pad_start_xbox`, `pad_start_playstation`, `pad_start_nintendo`) and
+  `quit_confirm`; `app::SlotControls` and `InputName` (`app/control_names`) pick them from `Bindings::InputFor`, falling
+  back to the keyboard-or-mouse binding where the pad has none.
+
+Rulings made while building it:
+
+- An unknown gamepad's Start is named "Menu" (`InputName(PadStart, Other)` is the Xbox name): `GamepadFamily::Other`
+  documents the Xbox layout's names, and a separate "Start" string would be unused.
+- `Settings`, `StickDeadZones` and `UiColours` have no `operator==`: a defaulted one on floats needs `-Wfloat-equal`
+  pragmas, and only tests compared them (field by field through a helper).
+- `DeviceOf` stays an `||` chain with a `static_assert` that every emitted pad button is a gamepad code, because an
+  exhaustive enum switch fails `-Wswitch-default` or `-Wcovered-switch-default` under one compiler or the other.
+- `PadRemoved` carries `family = FamilyOf(which)`, though SDL may already report Other for a removed pad: nothing reads a
+  removal's family.
+- A removal releases every pad's held state, not only the removed one's (the remaining pad's next stick movement or
+  press restores it): per-pad state has no user yet.
+- `BuildQuitPrompt` takes a `core::StringId` and resolves it in the HUD's language, as the slot controls are, not a
+  `string_view`.
+- A save notice the quit prompt covers is held and gets its full time again when the prompt ends, because a failed save's
+  reason must stay readable (accessibility first). App calls exactly one of `BuildQuitPrompt` and `BuildNotice` per HUD
+  frame, which the hold relies on (stated in `hud.hpp`).
+- No test-only `Bindings` constructor: the named-pad and empty-slot fallbacks of `SlotControls` can't be reached with the
+  default bindings, so rebinding adds its table constructor and those cases.
+- The strings fuzz seed was stale before this area and is refreshed from the shipped file.
+- Each task's reviews and fixes: Minors included; release builds of linux-gcc and windows-msvc passed after every wave.
+  The windows-msvc round trip of the float settings (0.1, 0.35 bit-exact through yaml-cpp) is proven by `check`'s
+  windows-msvc test run.
+
 ## The findings and their areas
 
 Every medium finding, with the area that closes it. Each area's pull request updates its rows' Closing column.
@@ -757,7 +815,7 @@ Every medium finding, with the area that closes it. Each area's pull request upd
 | CORE-WORLD-01 | S | |
 | CORE-WORLD-02 | S | |
 | DATA-COMBAT-01 | R5 | fixed (one ranged f32 reader; Outcome: R5) |
-| DATA-YAML-CORE-01 | R8 | |
+| DATA-YAML-CORE-01 | R8 | fixed (every setting written and read back; Outcome: R8) |
 | DESIGN-DOCS-01 | R12 | |
 | DESIGN-DOCS-02 | R1 | amended |
 | DESIGN-DOCS-03 | R12 | |
@@ -826,11 +884,11 @@ Every medium finding, with the area that closes it. Each area's pull request upd
 | TESTS-GAME-02 | R11 | fixed |
 | TESTS-GAME-03 | R4 | fixed (every refusal asserts its reason) |
 | TESTS-GAME-04 | R4 | fixed (the seeds are loaded by a test) |
-| X-ACCESSIBILITY-01 | R8 | |
+| X-ACCESSIBILITY-01 | R8 | fixed (held input released on a pad's removal and on focus loss; Outcome: R8) |
 | X-ACCESSIBILITY-02 | R10 | |
-| X-ACCESSIBILITY-03 | R8 | |
+| X-ACCESSIBILITY-03 | R8 | fixed (a second Escape or Start within 3 seconds quits; Outcome: R8) |
 | X-ACCESSIBILITY-04 | R7 | |
-| X-ACCESSIBILITY-05 | R8 | |
+| X-ACCESSIBILITY-05 | R8 | fixed (every setting written and read back; Outcome: R8) |
 | X-ARCHITECTURE-01 | D3 | |
 | X-ARCHITECTURE-02 | D2 | |
 | X-ARCHITECTURE-03 | S | |
@@ -854,7 +912,7 @@ Every medium finding, with the area that closes it. Each area's pull request upd
 | X-RESILIENCE-06 | R4 | fixed (the HUD notice) |
 | X-TEXT-L10N-01 | R11 | fixed |
 | X-TEXT-L10N-02 | R2 | fixed |
-| X-TEXT-L10N-03 | R8 | |
+| X-TEXT-L10N-03 | R8 | fixed (each control named from its binding and device; Outcome: R8) |
 | X-UNTRUSTED-INPUT-01 | R2 | fixed |
 | X-UNTRUSTED-INPUT-02 | R2 | fixed |
 
@@ -876,7 +934,7 @@ Every medium finding, with the area that closes it. Each area's pull request upd
 | X-CPP-SAFETY-03 | R5b | |
 | GFX-TEXT-01 | R6 | fixed (text with a NUL or bad UTF-8 refused; Outcome: R6) |
 | X-UNTRUSTED-INPUT-05 | R6 | fixed (page geometry refused before any size; Outcome: R6) |
-| DATA-YAML-CORE-08 | R8 | |
+| DATA-YAML-CORE-08 | R8 | fixed (settings replaced through a temporary file; Outcome: R8) |
 
 ### Backlog items folded into the areas
 
@@ -890,7 +948,7 @@ closes anyway.
 | Audit 2: a malformed replay's claimed tick count reserves gigabytes (`ReadTicks`) | R4, with the amplification bounds |
 | Audit 3: `check --sanitizers` reports "every supported sanitizer" though Linux skips windows-msvc's ASan | R11 |
 | Audit 4: keyboard and gamepad casts aim at the mouse cursor | R10, already (the aim model) |
-| Audit 5: the held camera pan ignores focus | R8, with the focus-loss release |
+| Audit 5: the held camera pan ignores focus | R8, with the focus-loss release; fixed (Outcome: R8) |
 | Audit 6: `creatures.yaml`'s `walk_speed` is read unranged | R5, through DATA-COMBAT-01's shared ranged reader |
 | Audit 7: scene loading creates a transfer buffer and submit per sprite | R13 |
 | Audit 9: `reference` flags committed pictures with no case only under `--update` | R11 |

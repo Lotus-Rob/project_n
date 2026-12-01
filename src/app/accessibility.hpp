@@ -11,7 +11,7 @@
 
 namespace app {
 
-/// How much reduce motion slows the seals' spins and particles.
+/// How much reduce motion slows the seals' spins.
 inline constexpr f32 REDUCED_MOTION_SPIN = 0.5F;
 
 /// The text options `settings` ask for: the language, the outline and shadow, and the text scale.
