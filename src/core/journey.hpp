@@ -101,9 +101,10 @@ struct Journey {
     }
 };
 
-/// A tile route leg along `tiles` (at least one, each step between adjacent tiles that `profile` can walk) by `profile`,
-/// starting on `startTick` from `origin`: its first step takes the cost of entering `tiles[1]`, each step's ticks being
-/// its whole-number cost (WorldMap::StepCost) times the profile's ticks per cost.
+/// A tile route leg along `tiles` (at least one, each step between adjacent tiles that `profile` can walk, no tile visited
+/// twice) by `profile`, starting on `startTick` from `origin`: its first step takes the cost of entering `tiles[1]`, each
+/// step's ticks being its whole-number cost (WorldMap::StepCost) times the profile's ticks per cost. The ticks fit 32 bits
+/// because WorldMap::Build bounds each pace for routes of at most the map's tile count.
 [[nodiscard]] Leg MakeTileLeg(
     const WorldMap& map,
     ProfileIndex profile,

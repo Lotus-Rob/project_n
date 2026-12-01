@@ -305,7 +305,10 @@ Leg MakeTileLeg(const WorldMap& map, ProfileIndex profile, i64 startTick, Vec2 o
         const u32 cost = map.StepCost(tiles[index - 1], tiles[index], profile);
         PN_ASSERT(cost != IMPASSABLE_COST, "a leg steps between adjacent tiles its profile can walk");
         ticks += u64{ cost } * ticksPerCost;
-        PN_ASSERT(ticks <= std::numeric_limits<u32>::max(), "a leg's ticks fit its arrive ticks");
+        PN_ASSERT(
+            ticks <= std::numeric_limits<u32>::max(),
+            "a leg's ticks fit its arrive ticks: WorldMap::Build keeps (tiles - 1) * MOST_STEP_COST * pace within 32 bits"
+        );
         leg.arrive.push_back(static_cast<u32>(ticks));
     }
     return leg;
