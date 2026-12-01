@@ -621,6 +621,17 @@ void App::ApplyEffects(const core::Effects& effects) {
     m_hud.SetEffects(effects);
 }
 
+void App::NoteFocus(bool focused) {
+    if (focused == m_focused) {
+        return;
+    }
+    m_focused = focused;
+    if (!focused) {
+        m_bindings.ReleaseAll();
+        PN_LOG_INFO("the window lost the focus: held movement and camera pan let go");
+    }
+}
+
 void App::HandleInput(const platform::WindowState& state) {
     PN_PROFILE_ZONE();
     if (platform::PausesGame(state) != m_paused) {
@@ -679,6 +690,8 @@ void App::HandleInput(const platform::WindowState& state) {
     if (m_paused) {
         m_drag.End(); // after this frame's presses too: a button's release may never come while paused
     }
+    // After the frame's events: a stick event pumped in the same frame as the focus loss would deflect the stick again.
+    NoteFocus(state.focused);
     SteerCursor();
     SendHeld();
 }

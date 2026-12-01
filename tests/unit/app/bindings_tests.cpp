@@ -1,5 +1,6 @@
 #include "app/bindings.hpp"
 #include "core/cxx23.hpp" // IWYU pragma: keep
+#include "core/settings.hpp"
 #include "platform/window.hpp"
 
 #include <doctest/doctest.h>
@@ -53,14 +54,14 @@ TEST_CASE("a movement key pressed and released in one frame leaves movement at r
 }
 
 TEST_CASE("the stick inside its dead zone is at rest") {
-    constexpr f32 INSIDE = app::STICK_DEAD_ZONE * 0.9F;
+    constexpr f32 INSIDE = core::DEFAULT_DEAD_ZONE * 0.9F;
     app::Bindings bindings;
     static_cast<void>(bindings.Handle(Stick(InputCode::PadLeftX, INSIDE)));
     CHECK(bindings.Move().x == 0.0F);
 }
 
 TEST_CASE("the stick just past its dead zone moves slowly, from zero") {
-    constexpr f32 JUST_PAST = app::STICK_DEAD_ZONE + 0.01F;
+    constexpr f32 JUST_PAST = core::DEFAULT_DEAD_ZONE + 0.01F;
     app::Bindings bindings;
     static_cast<void>(bindings.Handle(Stick(InputCode::PadLeftX, JUST_PAST)));
     CHECK(bindings.Move().x > 0.0F);
@@ -114,8 +115,8 @@ TEST_CASE("pan keys and the right stick together add up to at most 1, and the ri
 }
 
 TEST_CASE("the right stick inside its dead zone doesn't pan") {
-    constexpr f32 ONE_AXIS = app::STICK_DEAD_ZONE * 0.75F;
-    constexpr f32 BOTH_AXES = app::STICK_DEAD_ZONE * 0.5F;
+    constexpr f32 ONE_AXIS = core::DEFAULT_DEAD_ZONE * 0.75F;
+    constexpr f32 BOTH_AXES = core::DEFAULT_DEAD_ZONE * 0.5F;
     app::Bindings bindings;
     // The dead zone is radial, as Move()'s: 0.15 on one axis, or 0.1 on both (length 0.14), is inside it.
     static_cast<void>(bindings.Handle(Stick(InputCode::PadRightX, ONE_AXIS)));
@@ -331,6 +332,10 @@ platform::InputEvent Pad(InputCode code, bool pressed) {
     return { .device = platform::Device::Gamepad, .code = code, .pressed = pressed, .value = pressed ? 1.0F : 0.0F };
 }
 
+platform::InputEvent Removed() {
+    return { .device = platform::Device::Gamepad, .code = InputCode::PadRemoved };
+}
+
 TEST_CASE("T and the gamepad's Y show the target cursor, Enter and A confirm it") {
     app::Bindings bindings;
     const auto control = [&bindings](const platform::InputEvent& input) {
@@ -351,6 +356,78 @@ TEST_CASE("the d-pad moves like the arrow keys") {
     CHECK(bindings.Move().y == doctest::Approx(1.0F));
     static_cast<void>(bindings.Handle(Pad(InputCode::PadDpadDown, false)));
     CHECK(bindings.Move().y == 0.0F);
+}
+
+TEST_CASE("a gamepad's removal lets go of its sticks and d-pad, and keeps the keyboard's keys") {
+    app::Bindings bindings;
+    static_cast<void>(bindings.Handle(Stick(InputCode::PadLeftX, 0.9F)));
+    static_cast<void>(bindings.Handle(Stick(InputCode::PadRightY, 0.9F)));
+    static_cast<void>(bindings.Handle(Pad(InputCode::PadDpadUp, true)));
+    static_cast<void>(bindings.Handle(Key(InputCode::KeyW, true)));
+    const std::optional<app::ControlEvent> removed = bindings.Handle(Removed());
+    CHECK_FALSE(removed.has_value());
+    CHECK(bindings.Pan().y == 0.0F);
+    CHECK(bindings.Pan().x == 0.0F);
+    CHECK(bindings.Move().x == doctest::Approx(0.0F));
+    CHECK(bindings.Move().y == doctest::Approx(-1.0F));
+    static_cast<void>(bindings.Handle(Key(InputCode::KeyW, false)));
+    CHECK(bindings.Move().x == 0.0F);
+    CHECK(bindings.Move().y == 0.0F);
+}
+
+TEST_CASE("letting go of everything stops the walk and the pan") {
+    app::Bindings bindings;
+    static_cast<void>(bindings.Handle(Key(InputCode::KeyW, true)));
+    static_cast<void>(bindings.Handle(Key(InputCode::KeyI, true)));
+    static_cast<void>(bindings.Handle(Stick(InputCode::PadLeftX, 0.9F)));
+    static_cast<void>(bindings.Handle(Stick(InputCode::PadRightX, 0.9F)));
+    bindings.ReleaseAll();
+    CHECK(bindings.Move().x == 0.0F);
+    CHECK(bindings.Move().y == 0.0F);
+    CHECK(bindings.Pan().x == 0.0F);
+    CHECK(bindings.Pan().y == 0.0F);
+    static_cast<void>(bindings.Handle(Key(InputCode::KeyW, false)));
+    CHECK(bindings.Move().y == 0.0F);
+    CHECK(bindings.Pan().y == 0.0F);
+}
+
+TEST_CASE("a gamepad's removal never puts the gamepad in use") {
+    app::DeviceInUse device;
+    static_cast<void>(device.Take({ .device = platform::Device::Mouse, .code = InputCode::MouseLeft, .pressed = true }));
+    CHECK_FALSE(device.Take(Removed()));
+    CHECK(device.Used() == platform::Device::Mouse);
+}
+
+TEST_CASE("a removal zeroes the sticks the device in use remembers") {
+    app::DeviceInUse device;
+    static_cast<void>(device.Take(Stick(InputCode::PadLeftX, 0.15F)));
+    static_cast<void>(device.Take(Removed()));
+    static_cast<void>(device.Take({ .device = platform::Device::Mouse, .code = InputCode::MouseLeft, .pressed = true }));
+    CHECK_FALSE(device.Take(Stick(InputCode::PadLeftY, 0.15F))); // 0.15 alone is inside the zone; a kept 0.15 x would not be
+    CHECK(device.Used() == platform::Device::Mouse);
+}
+
+TEST_CASE("each stick's dead zone is the settings'") {
+    app::Bindings bindings{ core::StickDeadZones{ .left = 0.4F, .right = 0.1F } };
+    static_cast<void>(bindings.Handle(Stick(InputCode::PadLeftX, 0.35F)));
+    CHECK(bindings.Move().x == 0.0F);
+    static_cast<void>(bindings.Handle(Stick(InputCode::PadLeftX, 0.45F)));
+    CHECK(bindings.Move().x > 0.0F);
+    static_cast<void>(bindings.Handle(Stick(InputCode::PadRightX, 0.15F)));
+    CHECK(bindings.Pan().x > 0.0F);
+    app::DeviceInUse device{ core::StickDeadZones{ .left = 0.4F, .right = 0.1F } };
+    static_cast<void>(device.Take({ .device = platform::Device::Mouse, .code = InputCode::MouseLeft, .pressed = true }));
+    CHECK_FALSE(device.Take(Stick(InputCode::PadLeftX, 0.35F)));
+    CHECK(device.Take(Stick(InputCode::PadRightX, 0.15F)));
+}
+
+TEST_CASE("a trigger past half a pull puts the gamepad in use, one resting doesn't") {
+    app::DeviceInUse device;
+    static_cast<void>(device.Take({ .device = platform::Device::Mouse, .code = InputCode::MouseLeft, .pressed = true }));
+    CHECK_FALSE(device.Take(Stick(InputCode::PadLeftTrigger, 0.1F)));
+    CHECK(device.Used() == platform::Device::Mouse);
+    CHECK(device.Take(Stick(InputCode::PadRightTrigger, 0.6F)));
+    CHECK(device.Used() == platform::Device::Gamepad);
 }
 
 } // namespace

@@ -5,6 +5,7 @@
 /// Bindings: the table from the player's physical inputs to the game's
 /// controls, and the held movement they add up to. Pure: tested with constructed input events.
 
+#include "core/settings.hpp"
 #include "core/types.hpp"
 #include "core/vec2.hpp"
 #include "platform/window.hpp"
@@ -68,15 +69,22 @@ struct Binding {
     core::Vec2 direction{};
 };
 
-/// The stick's radial dead zone: a stick pushed less far than this, of its full travel, is at rest.
-inline constexpr f32 STICK_DEAD_ZONE = 0.2F;
+/// How far a trigger is pulled, of its full travel, before it counts as the player's hand: half a pull, so a resting
+/// trigger's noise never switches the prompts.
+inline constexpr f32 TRIGGER_IN_USE = 0.5F;
 
 /// The device the player used last: what prompts will show, and whether the mouse cursor hovers.
 class DeviceInUse {
 public:
+    /// A device in use judging each stick by its own dead zone.
+    explicit DeviceInUse(core::StickDeadZones deadZones = {})
+      : m_deadZones(deadZones) {
+    }
+
     /// Notes the device `input` came from; true when what prompts show changed (a gamepad after the
-    /// keyboard or mouse, or the other way, or a gamepad of another family). The stick counts as
-    /// used only past its dead zone (either stick), judged on both axes as Bindings::Move() judges it.
+    /// keyboard or mouse, or the other way, or a gamepad of another family). A stick counts as
+    /// used only past its dead zone (either stick), judged on both axes as Bindings::Move() and Pan() judge them, each by its
+    /// own dead zone, and a trigger only past TRIGGER_IN_USE. A gamepad's removal zeroes the sticks and changes nothing else.
     [[nodiscard]] bool Take(const platform::InputEvent& input);
 
     /// Notes where the mouse cursor is over the window (none when it isn't): its moving is the mouse
@@ -94,6 +102,7 @@ public:
     }
 
 private:
+    core::StickDeadZones m_deadZones;
     platform::Device m_device = platform::Device::Keyboard;
     platform::GamepadFamily m_family = platform::GamepadFamily::Other;
     core::Vec2 m_stick{};                              // the left stick's position as its axis events last put it
@@ -111,9 +120,12 @@ public:
     /// the world; T and the gamepad's Y show or hide the target cursor, Enter and the gamepad's A walk to its tile; M, F2, F3,
     /// F5, F9, F6 and F10 are the debug keys. Code, not data; bindings become data (a YAML table the player's rebinds save
     /// over) when rebinding lands with the settings screen.
-    Bindings();
+    ///
+    /// The left stick's dead zone judges Move() and the right stick's judges Pan().
+    explicit Bindings(core::StickDeadZones deadZones = {});
 
-    /// The control `input` presses or releases, if any. Movement inputs update Move() instead and
+    /// The control `input` presses or releases, if any. Any gamepad's removal lets go of all gamepad input, the
+    /// removed pad's or not: held buttons and both sticks, and gives none. Movement inputs update Move() instead and
     /// give none, so a key pressed and released between two frames still gives both events but
     /// leaves Move() as it was.
     [[nodiscard]] std::optional<ControlEvent> Handle(const platform::InputEvent& input);
@@ -124,7 +136,11 @@ public:
     /// Where the held camera pan points: I, J, K and L held, else the right stick past its dead zone, at most 1 long.
     [[nodiscard]] core::Vec2 Pan() const;
 
+    /// Lets go of every held key and puts both sticks at rest: Move() and Pan() are zero until the next press.
+    void ReleaseAll();
+
 private:
+    core::StickDeadZones m_deadZones;
     std::vector<Binding> m_table;
     u64 m_heldKeys = 0; // a bit per InputCode of a Move or PanCamera key held down
     core::Vec2 m_stick{};
