@@ -2,7 +2,8 @@
 # file when it changes. Distances are world units (1920 across the arena), speeds per tick (60 a
 # second). health: at full. sight: how far it sees over the world map, in tiles. sprite: an image in assets/sprites/, by
 # name. orbit: the circle a creature walks, if any, around the player (around: player) or the player's starting point
-# (around: start, the default).
+# (around: start, the default). The cultivator's walk_speed may not exceed world.yaml's tile_size: the game refuses to
+# start, and a reload keeps the old data, when a step could skip a tile.
 cultivator:
   sprite: cultivator
   health: 1000
