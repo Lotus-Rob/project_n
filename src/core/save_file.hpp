@@ -26,10 +26,10 @@ inline constexpr u32 SAVE_FILE_VERSION = 2;
 /// within what Zstandard compresses in one frame.
 inline constexpr std::size_t MAX_SAVE_BYTES = std::size_t{ 1 } << 30U;
 
-/// Whether a write keeps the save it replaces.
+/// Whether a write keeps the file it replaces.
 enum class Backup : u8 {
-    Keep, ///< The previous save stays beside the slot as BackupOf(slot).
-    None, ///< The previous save is replaced and not kept: for a file that is one specific recording.
+    Keep, ///< The previous file stays beside the slot as BackupOf(slot).
+    None, ///< The previous file is replaced and not kept: for a file that is one specific recording, such as the settings.
 };
 
 /// Why a save wasn't written: the kind the player is told and the log's full reason.

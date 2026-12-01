@@ -255,7 +255,7 @@ std::expected<void, SaveFileError> WriteFileDurably(
     if (const auto written = WriteDurably(temporary, bytes); !written) {
         return fail(written.error());
     }
-    // Only a file is a save: whatever else sits at the slot is left for the final rename to refuse.
+    // Only a regular file is kept as a backup: whatever else sits at `path` is left for the final rename to refuse.
     bool keptBackup = false;
     if (backup == Backup::Keep && std::filesystem::is_regular_file(path, error)) {
         error = Rename(path, BackupOf(path));
@@ -267,7 +267,7 @@ std::expected<void, SaveFileError> WriteFileDurably(
     error = Rename(temporary, path);
     if (error) {
         if (keptBackup) {
-            // Best effort: with the slot back, the previous save stays where a load looks first.
+            // Best effort: with `path` back, the previous file stays where it was.
             std::ignore = Rename(BackupOf(path), path);
         }
         return fail(WriteFailure("couldn't replace", path, error));
