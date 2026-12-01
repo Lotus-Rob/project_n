@@ -321,7 +321,7 @@ void PushAxis(SDL_GamepadAxis axis, i16 value) {
     REQUIRE(SDL_PushEvent(&event));
 }
 
-TEST_CASE("the sticks' axes become inputs scaled to -1 to 1, and the triggers are ignored") {
+TEST_CASE("the sticks' axes become inputs scaled to -1 to 1, and the triggers from 0 to 1") {
     struct Sample {
         SDL_GamepadAxis axis;
         i16 raw;
@@ -350,12 +350,20 @@ TEST_CASE("the sticks' axes become inputs scaled to -1 to 1, and the triggers ar
                 .code = platform::InputCode::PadRightY,
                 .value = 1.0F },
         Sample{ .axis = SDL_GAMEPAD_AXIS_RIGHTY, .raw = 0, .code = platform::InputCode::PadRightY, .value = 0.0F },
+        Sample{ .axis = SDL_GAMEPAD_AXIS_LEFT_TRIGGER, .raw = 0, .code = platform::InputCode::PadLeftTrigger, .value = 0.0F },
+        Sample{ .axis = SDL_GAMEPAD_AXIS_LEFT_TRIGGER,
+                .raw = SDL_JOYSTICK_AXIS_MAX,
+                .code = platform::InputCode::PadLeftTrigger,
+                .value = 1.0F },
+        Sample{ .axis = SDL_GAMEPAD_AXIS_RIGHT_TRIGGER,
+                .raw = 16'384,
+                .code = platform::InputCode::PadRightTrigger,
+                .value = 0.5F },
     };
     std::expected<platform::Window, core::Error> window = OpenWindow();
     for (const Sample& sample : SAMPLES) {
         PushAxis(sample.axis, sample.raw);
     }
-    PushAxis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, SDL_JOYSTICK_AXIS_MAX);
     std::vector<platform::InputEvent> inputs;
     static_cast<void>(window->Poll(0, inputs));
     REQUIRE(inputs.size() == SAMPLES.size());
@@ -374,17 +382,20 @@ void PushPadButton(SDL_GamepadButton button, bool down) {
     REQUIRE(SDL_PushEvent(&event));
 }
 
-TEST_CASE("the shoulders, the right stick's click and Back become inputs, other buttons are ignored") {
+TEST_CASE("the shoulders, the right stick's click, Back, Start, East and West become inputs, other buttons are ignored") {
     std::expected<platform::Window, core::Error> window = OpenWindow();
     PushPadButton(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, true);
     PushPadButton(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, true);
     PushPadButton(SDL_GAMEPAD_BUTTON_RIGHT_STICK, true);
     PushPadButton(SDL_GAMEPAD_BUTTON_RIGHT_STICK, false);
     PushPadButton(SDL_GAMEPAD_BUTTON_BACK, true);
-    PushPadButton(SDL_GAMEPAD_BUTTON_LEFT_STICK, true);
+    PushPadButton(SDL_GAMEPAD_BUTTON_START, true);
+    PushPadButton(SDL_GAMEPAD_BUTTON_EAST, true);
+    PushPadButton(SDL_GAMEPAD_BUTTON_WEST, true);
+    PushPadButton(SDL_GAMEPAD_BUTTON_GUIDE, true);
     std::vector<platform::InputEvent> inputs;
     static_cast<void>(window->Poll(0, inputs));
-    REQUIRE(inputs.size() == 5);
+    REQUIRE(inputs.size() == 8);
     CHECK(inputs[0].code == platform::InputCode::PadLeftShoulder);
     CHECK(inputs[1].code == platform::InputCode::PadRightShoulder);
     CHECK(inputs[2].code == platform::InputCode::PadRightStick);
@@ -392,6 +403,9 @@ TEST_CASE("the shoulders, the right stick's click and Back become inputs, other 
     CHECK(inputs[3].code == platform::InputCode::PadRightStick);
     CHECK_FALSE(inputs[3].pressed);
     CHECK(inputs[4].code == platform::InputCode::PadBack);
+    CHECK(inputs[5].code == platform::InputCode::PadStart);
+    CHECK(inputs[6].code == platform::InputCode::PadEast);
+    CHECK(inputs[7].code == platform::InputCode::PadWest);
 }
 
 TEST_CASE("the face buttons A and Y and the d-pad become inputs") {
@@ -411,13 +425,46 @@ TEST_CASE("the face buttons A and Y and the d-pad become inputs") {
     for (const Pair& pair : PAIRS) {
         PushPadButton(pair.button, true);
     }
-    PushPadButton(SDL_GAMEPAD_BUTTON_EAST, true);
+    PushPadButton(SDL_GAMEPAD_BUTTON_LEFT_STICK, true);
     std::vector<platform::InputEvent> inputs;
     static_cast<void>(window->Poll(0, inputs));
     REQUIRE(inputs.size() == PAIRS.size());
     for (std::size_t index = 0; index < PAIRS.size(); ++index) {
         CHECK(inputs[index].code == PAIRS[index].code);
         CHECK(inputs[index].pressed);
+    }
+}
+
+TEST_CASE("a gamepad's removal becomes an input after the inputs before it") {
+    std::expected<platform::Window, core::Error> window = OpenWindow();
+    PushPadButton(SDL_GAMEPAD_BUTTON_SOUTH, true);
+    Push(SDL_EVENT_GAMEPAD_REMOVED);
+    std::vector<platform::InputEvent> inputs;
+    static_cast<void>(window->Poll(0, inputs));
+    REQUIRE(inputs.size() == 2);
+    CHECK(inputs[0].code == platform::InputCode::PadSouth);
+    CHECK(inputs[0].pressed);
+    CHECK(inputs[1].code == platform::InputCode::PadRemoved);
+    CHECK(inputs[1].device == platform::Device::Gamepad);
+}
+
+TEST_CASE("each input code names its device") {
+    struct Sample {
+        platform::InputCode code;
+        platform::Device device;
+    };
+    constexpr std::array SAMPLES{
+        Sample{ .code = platform::InputCode::KeyW, .device = platform::Device::Keyboard },
+        Sample{ .code = platform::InputCode::KeyEscape, .device = platform::Device::Keyboard },
+        Sample{ .code = platform::InputCode::MouseLeft, .device = platform::Device::Mouse },
+        Sample{ .code = platform::InputCode::MouseWheel, .device = platform::Device::Mouse },
+        Sample{ .code = platform::InputCode::PadLeftX, .device = platform::Device::Gamepad },
+        Sample{ .code = platform::InputCode::PadStart, .device = platform::Device::Gamepad },
+        Sample{ .code = platform::InputCode::PadRightTrigger, .device = platform::Device::Gamepad },
+        Sample{ .code = platform::InputCode::PadRemoved, .device = platform::Device::Gamepad },
+    };
+    for (const Sample& sample : SAMPLES) {
+        CHECK(platform::DeviceOf(sample.code) == sample.device);
     }
 }
 

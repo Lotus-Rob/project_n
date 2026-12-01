@@ -108,6 +108,14 @@ InputEvent WheelInput(const SDL_MouseWheelEvent& wheel) {
 
 std::optional<InputEvent> AxisInput(const SDL_GamepadAxisEvent& axis) {
     InputCode code = InputCode::PadLeftX;
+    if (axis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || axis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) {
+        constexpr f32 TRIGGER_MAX = 32'767.0F;
+        return InputEvent{ .device = Device::Gamepad,
+                           .family = FamilyOf(axis.which),
+                           .code = axis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER ? InputCode::PadLeftTrigger
+                                                                              : InputCode::PadRightTrigger,
+                           .value = std::clamp(static_cast<f32>(axis.value) / TRIGGER_MAX, 0.0F, 1.0F) };
+    }
     if (axis.axis == SDL_GAMEPAD_AXIS_LEFTY) {
         code = InputCode::PadLeftY;
     }
@@ -143,6 +151,9 @@ std::optional<InputEvent> PadButtonInput(const SDL_GamepadButtonEvent& button) {
         PadButton{ .button = SDL_GAMEPAD_BUTTON_DPAD_DOWN, .code = InputCode::PadDpadDown },
         PadButton{ .button = SDL_GAMEPAD_BUTTON_DPAD_LEFT, .code = InputCode::PadDpadLeft },
         PadButton{ .button = SDL_GAMEPAD_BUTTON_DPAD_RIGHT, .code = InputCode::PadDpadRight },
+        PadButton{ .button = SDL_GAMEPAD_BUTTON_START, .code = InputCode::PadStart },
+        PadButton{ .button = SDL_GAMEPAD_BUTTON_EAST, .code = InputCode::PadEast },
+        PadButton{ .button = SDL_GAMEPAD_BUTTON_WEST, .code = InputCode::PadWest },
     };
     const std::span buttons{ BUTTONS }; // a span's iterator is a class everywhere, unlike std::array's
     const auto found = std::ranges::find(buttons, static_cast<SDL_GamepadButton>(button.button), &PadButton::button);
@@ -327,6 +338,10 @@ const WindowState& Window::Poll(u64 hiddenWaitNs, std::vector<InputEvent>& input
                 m_impl->OpenGamepad(event.gdevice.which);
                 break;
             case SDL_EVENT_GAMEPAD_REMOVED:
+                inputs.push_back(
+                    InputEvent{
+                        .device = Device::Gamepad, .family = FamilyOf(event.gdevice.which), .code = InputCode::PadRemoved }
+                );
                 m_impl->CloseGamepad(event.gdevice.which);
                 break;
             case SDL_EVENT_WINDOW_RESIZED:
