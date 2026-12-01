@@ -149,6 +149,7 @@ ribbons and seals, forwarded from `Impl::Submitted`. GFX-COMBAT-DRAW-01: the red
 seal's appear and fade; a seal's peak opacity under reduced motion is never below its peak at full motion. Low ones the review puts first:
 GFX-TEXT-01 (a NUL in a string hangs start-up) and X-UNTRUSTED-INPUT-05 (manifest page geometry checked before any
 transfer size is computed: a latent heap overflow). Parallel with R5.
+**Implemented** (Outcome: R6, below).
 
 **R7. Pause** (full; **own spec**). GAP1-CLOCK-DISCIPLINE-PAUSE-01, X-ACCESSIBILITY-04, GAP1-CLOCK-DISCIPLINE-PAUSE-02;
 it also closes backlog audit item 12. The world's pause stops the simulation tick (orbits, spins, combat, respawns),
@@ -622,6 +623,58 @@ Measurements and the rulings they led to:
   (step 10) closes across all eight test files that share the pattern. The empty clang-arm64 table, raised by three
   models, was the planned fill from the macOS CI log, not a defect of the design; it is filled now.
 
+## Outcome: R6 (implemented)
+
+R6's plan (`docs/superpowers/plans/2026-11-30-review-r6-rendering-bugs.md`, eight tasks in five waves, with the prep
+refactor) is built, with its calls as the user approved them.
+
+- **A snapshot is uploaded by its publish** (GAP1-SCENE-TRANSITION-FLOW-01, with GFX-RENDERER-02): `core::Logic` stamps
+  every snapshot with `Snapshot::sequence`, counted by `m_publishes` in `RunBurst` and never saved, recorded or hashed;
+  the renderer's held instance upload is keyed on it, so a scene change that lands on the old wall tick uploads the new
+  scene's instances. `SnapshotId` and `UploadedSnapshot` are gone; 0002 §5 names the sequence.
+- **One type for every once-per-version upload** (GFX-FEATURES-01, with GAP1-SWEEP-UP-BACKLOG-VS-CODE-05; backlog audit
+  1): `HeldUpload<Key>` holds an upload's recorded and submitted states together (the prep commit, which gained
+  `HoldsAny` and `Forget`). `QuadIndexBuffer` (in `gfx/internal/features/quad_indices.{hpp,cpp}`) is owned by meshes,
+  ribbons, line ribbons and seals and counted as uploaded only when its frame is submitted, forwarded from
+  `Impl::Submitted`; a failed index fill draws nothing. The seal pack, line-ribbon vertices, ground field, fog revision,
+  terrain and glow table use the same type. A frame whose capture is cancelled after its uploads now redraws them: the
+  GPU-side cancel is tested through `Renderer::CancelNextCapture`, which cancels the next capture where the draw passes
+  run (a reference case compares a cancelled-then-retried renderer with a fresh one: 288071 differing pixels before the
+  fix, 0 after).
+- **Reduce motion no longer stretches a seal's appear and fade** (GFX-COMBAT-DRAW-01): `SealLifeTimes` and `SealLifeAt`
+  (`seal_draw`) read the life in real seconds, so a spin scale below 1 only shortens them, and 0 makes them instant; a
+  seal's peak under reduced motion is never below its peak at full motion (one test, the worst asserted once). Spins and
+  particle age are unchanged.
+- **Text the game can't show is refused** (GFX-TEXT-01): `TextFault` (`data/internal/text.hpp`) refuses control
+  characters (NUL, DEL, C1) and invalid UTF-8 (stray or missing continuation, overlong forms, surrogates, above
+  U+10FFFF) in `strings.yaml` and `names.yaml`; `WarnMissing` steps over a NUL, which hung start-up.
+- **A manifest page geometry the GPU can't take is refused** (X-UNTRUSTED-INPUT-05, with DATA-YAML-CORE-13 and
+  DATA-YAML-CORE-14): `page_size` a power of two up to 16384 and at least 2^(mips-1), 1 to 2048 pages, no empty region,
+  no file outside `assets/`, no empty or repeated scene name, all before any transfer size is computed;
+  `gfx::SpriteUploadOf` computes the size and offsets and `UploadSprite` names the file on an error.
+- **`renderer.cpp`'s world-map upload block is its own file** (the backlog item): `renderer.cpp` went from 1801 to 1355
+  lines; `renderer_world_map.cpp` is 157 and `internal/renderer_impl.hpp` (`Renderer::Impl` and the types its members
+  name) 397. A pure move, checked mechanically.
+
+Spike, measured:
+
+- S1: yaml-cpp 0.9.0 passes raw non-UTF-8 bytes through to `Scalar()` unchanged (plain `x\xFFy`, double-quoted `"x\xFFy"`
+  and `"x\xC3"` all kept their bytes, no replacement, no exception), so the text check has to refuse them and its tests
+  feed raw bytes.
+
+Rulings made while building it:
+
+- Task 3's glow "no upload on frame one" is left untested: no honest seam (a frame-one upload writes identical bytes, so
+  no picture differs; a test-only counter isn't worth the API).
+- `Renderer::Impl` sits between `/// @cond PRIVATE_IMPL` and `/// @endcond`: Doxygen can't tell an out-of-line private
+  nested class is private, and reports every member undocumented otherwise (`src/AGENTS.md` Gotchas says so).
+- SDL_ttf reads text as a C string, so a layout ends at a NUL: only the text before it draws (pinned by a test).
+- A manifest with `page_size` 16384 can only parse with a few mips (a 16384 gutter leaves no room otherwise), so the
+  largest-page test uses 5.
+- The nine `fog_*` and `world_*` reference pictures drift within tolerance, the same on main; they are refreshed on
+  their own branch (the user, 2026-12-01).
+- Each task's reviews and fixes: Minors included; release builds of linux-gcc and windows-msvc passed after every wave.
+
 ## The findings and their areas
 
 Every medium finding, with the area that closes it. Each area's pull request updates its rows' Closing column.
@@ -648,7 +701,7 @@ Every medium finding, with the area that closes it. Each area's pull request upd
 | GAP1-CLOCK-DISCIPLINE-PAUSE-02 | R7 | |
 | GAP1-LOGGING-AND-COMMENT-RULE-CONFORMANCE-01 | R4 | fixed (one WARNING naming the check) |
 | GAP1-LOGGING-AND-COMMENT-RULE-CONFORMANCE-02 | R3 | fixed (the start-up banner) |
-| GAP1-SCENE-TRANSITION-FLOW-01 | R6 | |
+| GAP1-SCENE-TRANSITION-FLOW-01 | R6 | fixed (a publish sequence keys the upload; Outcome: R6) |
 | GAP1-SWEEP-UP-BACKLOG-VS-CODE-01 | R12 | |
 | GAP1-SWEEP-UP-BACKLOG-VS-CODE-02 | R12 | |
 | GAP1-THIRD-PARTY-LIBRARY-USAGE-01 | R11 | fixed (measured by the A/B; Outcome: R11) |
@@ -688,8 +741,8 @@ Every medium finding, with the area that closes it. Each area's pull request upd
 | GD-WORLD-SIM-02 | R4 | fixed (the base world hash; S1, Outcome: R4) |
 | GD-WORLD-SIM-03 | D1 | |
 | GD-WORLD-SIM-04 | S | |
-| GFX-COMBAT-DRAW-01 | R6 | |
-| GFX-FEATURES-01 | R6 | |
+| GFX-COMBAT-DRAW-01 | R6 | fixed (appear and fade stay in real seconds; Outcome: R6) |
+| GFX-FEATURES-01 | R6 | fixed (one quad-index type, submitted with its frame; Outcome: R6) |
 | GFX-RENDERER-01 | D2 | |
 | GFX-WORLD-DRAW-01 | D2 | |
 | PLATFORM-01 | R9 | |
@@ -752,8 +805,8 @@ Every medium finding, with the area that closes it. Each area's pull request upd
 | GAME-SCENES-02 | R5b | |
 | GAME-TRAVEL-NPCS-05 | R5b | |
 | X-CPP-SAFETY-03 | R5b | |
-| GFX-TEXT-01 | R6 | |
-| X-UNTRUSTED-INPUT-05 | R6 | |
+| GFX-TEXT-01 | R6 | fixed (text with a NUL or bad UTF-8 refused; Outcome: R6) |
+| X-UNTRUSTED-INPUT-05 | R6 | fixed (page geometry refused before any size; Outcome: R6) |
 | DATA-YAML-CORE-08 | R8 | |
 
 ### Backlog items folded into the areas
