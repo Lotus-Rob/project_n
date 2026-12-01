@@ -257,4 +257,15 @@ TEST_CASE("settings are written and read back in a folder named outside the ANSI
     CHECK(data::LoadSettings(scratch.File()).windowWidth == WIDTH);
 }
 
+TEST_CASE("a settings write that fails leaves the previous file whole") {
+    const Scratch scratch{ "durable_failure" };
+    Write(scratch.File(), "language: zh\n");
+    std::filesystem::path temporary = scratch.File();
+    temporary += ".tmp";
+    std::filesystem::create_directory(temporary);
+
+    CHECK_FALSE(data::SaveSettings(scratch.File(), core::Settings{}).has_value());
+    CHECK(Contents(scratch.File()) == "language: zh\n");
+}
+
 } // namespace

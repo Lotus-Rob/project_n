@@ -45,7 +45,7 @@ struct SaveFileError {
 /// may not write, or anything else. Compared by condition, so Win32 codes map as POSIX ones do.
 [[nodiscard]] SaveFailure SaveFailureOf(std::error_code error);
 
-/// Writes `state` (at most MAX_SAVE_BYTES) compressed to `path`, creating its folder. The bytes go to a
+/// Writes `bytes` to `path`, creating its folder. The bytes go to a
 /// temporary file beside `path` and are flushed to the disk, the previous save at `path` is renamed to
 /// BackupOf(path), and the temporary file is renamed to `path`. A crash between the renames leaves the
 /// backup and no slot. With Backup::None the first rename is skipped: the temporary file replaces `path`
@@ -63,6 +63,14 @@ struct SaveFileError {
 /// slot was renamed to the backup, the backup is renamed back (best effort), so the slot keeps the
 /// previous save; only if that fails too is there no slot, the previous save only at BackupOf(path),
 /// which Saves::Read recovers.
+[[nodiscard]] std::expected<void, SaveFileError> WriteFileDurably(
+    const std::filesystem::path& path,
+    std::span<const std::byte> bytes,
+    Backup backup = Backup::None
+);
+
+/// Writes `state` (at most MAX_SAVE_BYTES) compressed, under a header, to `path` through WriteFileDurably, which
+/// documents the renames, the backup and what survives a power loss.
 [[nodiscard]] std::expected<void, SaveFileError> WriteSaveFile(
     const std::filesystem::path& path,
     std::span<const std::byte> state,

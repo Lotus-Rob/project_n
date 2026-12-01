@@ -220,30 +220,12 @@ SaveFailure SaveFailureOf(std::error_code error) {
     return SaveFailure::Other;
 }
 
-std::expected<void, SaveFileError> WriteSaveFile(
+std::expected<void, SaveFileError> WriteFileDurably(
     const std::filesystem::path& path,
-    std::span<const std::byte> state,
+    std::span<const std::byte> bytes,
     Backup backup
 ) {
     PN_PROFILE_ZONE();
-    if (state.size() > MAX_SAVE_BYTES) {
-        return std::unexpected{ SaveFileError{
-            .message = FileMessage("couldn't save", path, std::format("{} bytes is over the limit", state.size())) } };
-    }
-    std::vector<std::byte> compressed(ZSTD_compressBound(state.size()));
-    const std::size_t count =
-        ZSTD_compress(compressed.data(), compressed.size(), state.data(), state.size(), COMPRESSION_LEVEL);
-    if (ZSTD_isError(count) != 0U) {
-        return std::unexpected{ SaveFileError{
-            .message = FileMessage("couldn't save", path, std::format("Zstandard failed: {}", ZSTD_getErrorName(count))) } };
-    }
-    compressed.resize(count);
-    std::vector<std::byte> file;
-    file.reserve(HEADER_BYTES + compressed.size());
-    Writer header{ file };
-    header(MAGIC, SAVE_FILE_VERSION, u64{ state.size() }, u64{ compressed.size() }, Checksum(state));
-    file.insert(file.end(), compressed.begin(), compressed.end());
-
     std::error_code error;
     const std::filesystem::path folder = path.parent_path();
 #ifndef _WIN32
@@ -270,7 +252,7 @@ std::expected<void, SaveFileError> WriteSaveFile(
         std::filesystem::remove(temporary, ignored);
         return std::unexpected{ std::move(failure) };
     };
-    if (const auto written = WriteDurably(temporary, file); !written) {
+    if (const auto written = WriteDurably(temporary, bytes); !written) {
         return fail(written.error());
     }
     // Only a file is a save: whatever else sits at the slot is left for the final rename to refuse.
@@ -294,6 +276,33 @@ std::expected<void, SaveFileError> WriteSaveFile(
     FlushFolder(folder.empty() ? std::filesystem::path{ "." } : folder);
 #endif
     return {};
+}
+
+std::expected<void, SaveFileError> WriteSaveFile(
+    const std::filesystem::path& path,
+    std::span<const std::byte> state,
+    Backup backup
+) {
+    PN_PROFILE_ZONE();
+    if (state.size() > MAX_SAVE_BYTES) {
+        return std::unexpected{ SaveFileError{
+            .message = FileMessage("couldn't save", path, std::format("{} bytes is over the limit", state.size())) } };
+    }
+    std::vector<std::byte> compressed(ZSTD_compressBound(state.size()));
+    const std::size_t count =
+        ZSTD_compress(compressed.data(), compressed.size(), state.data(), state.size(), COMPRESSION_LEVEL);
+    if (ZSTD_isError(count) != 0U) {
+        return std::unexpected{ SaveFileError{
+            .message = FileMessage("couldn't save", path, std::format("Zstandard failed: {}", ZSTD_getErrorName(count))) } };
+    }
+    compressed.resize(count);
+    std::vector<std::byte> file;
+    file.reserve(HEADER_BYTES + compressed.size());
+    Writer header{ file };
+    header(MAGIC, SAVE_FILE_VERSION, u64{ state.size() }, u64{ compressed.size() }, Checksum(state));
+    file.insert(file.end(), compressed.begin(), compressed.end());
+
+    return WriteFileDurably(path, file, backup);
 }
 
 std::expected<std::vector<std::byte>, LoadRefusal> ReadSaveFile(const std::filesystem::path& path) {
