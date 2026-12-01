@@ -201,6 +201,7 @@ notice_load_failed:
 notice_loaded_backup:
   en: "Loaded the backup save: the save was missing or damaged"
   zh: "已读取备份存档：存档缺失或已损坏"
+# The quit prompt (app/hud.hpp). {control} is the key or button that was pressed, by its own name (Escape, Start, Options).
 quit_confirm:
   en: "Press {control} again to quit"
   zh: "再按{control}退出游戏"
