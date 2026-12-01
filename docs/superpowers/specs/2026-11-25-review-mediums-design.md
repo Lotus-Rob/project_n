@@ -135,6 +135,7 @@ ends its use (`EndUses` emits UseEnded for pending strikes and clears them). GAM
 map's area on world-map scenes, and a load refuses an off-map place. GD-TOI-COVERAGE-07: `abilities.yaml` refuses
 `healing` on an ability that targets enemies and an affliction key that doesn't match the element. DATA-COMBAT-01: one shared
 ranged f32 reader in `data/internal` used by abilities, effects and seals. After R4 (both edit `host.cpp`).
+**Implemented** (Outcome: R5, below).
 
 **R5b. Low game bugs the review puts first** (full; plan only; one task per bug, test-first). CORE-SIM-01: a month due on a
 scene-change tick no longer carries its calendar step across the change. GAME-HOST-B-01: a held route ends with the player
@@ -527,6 +528,54 @@ Rulings made while building it:
   allocate 1 GiB" (the cap is `MAX_SAVE_BYTES`, reached only by a valid frame stating that size, which damage can't
   make). Not tested: the backup put back after a failed final rename (no portable way makes only that rename fail).
 
+## Outcome: R5 (implemented)
+
+R5's plan (`docs/superpowers/plans/2026-11-30-review-r5-game-and-data-bugs.md`, nine tasks) is built, with its seven calls
+as decided.
+
+- **One ranged f32 reader (DATA-COMBAT-01, DATA-COMBAT-03, DATA-COMBAT-02's `RefuseAbilities`):** abilities, effects and
+  seals read through `NarrowedF32`, `TunedF32` and `RequiredF32` in `data/internal`, which refuse a number an f32 can't
+  hold (a denormal, or beyond about 3.4e38) after the key's unit scaling, by the unscaled value; the data files' headers
+  say so. Abilities refuse through `internal::RefusalAt`. The reader classes' merger stays for the low pass.
+- **Creatures' `walk_speed` and orbit are ranged (backlog audit 6):** `walk_speed` reads over 0 to `MAX_WALK_SPEED`
+  (`core/game_data.hpp`), orbit radius and wobble from 0, orbit speed over any finite number, each through the shared
+  reader and worded as such (an unbounded range reads "a finite number"). `MAX_WALK_SPEED` is 64 world units a tick, a
+  quarter tile: the cultivator walks 4, so it leaves room for a creature sixteen times faster, and past it a creature
+  crosses a tile within one tick.
+- **Abilities refuse what never fires (GD-TOI-COVERAGE-07, GAME-COMBAT-02, -03, -04, GD-COMBAT-SYSTEMS-12, -13, -14):**
+  `healing` is refused on every ability (each one that hits targets enemies, and no ally targeting exists), an
+  affliction block must match the element (`burn:` with `burn`, `poison:` with `poison`) and an affliction on a `damage`
+  ability is refused, a field an ability's kind never reads is refused (a table per kind), a fire bolt needs a speed above
+  0, flying swords need a `swords:` block with a count of at least 1. Unknown keys still only warn.
+- **A lance's use ends on the portal tick (GAME-COMBAT-01):** `Combat::EndUses` ends flights cast on the tick and every
+  queued lance strike's use (`UseEnded`), then clears the strikes; `Host::Leave` takes the tick.
+- **The cultivator stays on the world map (GAME-HOST-A-01, GAME-HOST-B-05's map half):** held walking clamps the player
+  into the map's area per axis on world-map scenes, a load refuses a kept place off the map, and a world-map scene's
+  player body off the map is refused as `Refused::OffMap`. Terrain stays walkable over (GAME-HOST-B-05's terrain half and
+  SPECS-BUILT-B-10: ruled deliberate, the player-walk spec); GD-WORLD-SIM-06 is decided in D1.
+- **A reloaded `sight` applies (backlog audit 15):** `Host::SetData` sets the world's sight radius (at most `MAX_SIGHT`)
+  from the reloaded creatures, as health follows. It lives there and not in `ApplyData`, which a load also runs and
+  which would overwrite the saved radius; the sight is hashed world state, which a reload already changes.
+- **Seals are checked against the scene's sprite list (backlog "seal sprites"):** `game::CheckSeals` sits beside
+  `CheckScenes` (it knows which scene raises which seal; each scene's own seals are in its traits, the portal's and the
+  abilities' follow from the scene's flags). It refuses a seal whose flourish, emblem, script glyphs or satellites (to the
+  depth `LoadSeals` bounds) a scene showing it doesn't load, naming the seal as a modder knows it. Start-up checks it
+  after the seals load, and a reload checks reloaded seals against the running data and reloaded data against the running
+  seals (`app::CheckReload`).
+- **Unknown-key warnings are bounded (backlog "YAML alias amplification"):** a key an alias repeats warns once, and a
+  file's warnings stop at 100 (`MOST_WARNINGS`) with one line saying more were skipped.
+
+Rulings made while building it:
+
+- The same unknown key of the same kind at a listed line warns once, so two maps on one line sharing an unknown key warn
+  once (the message carries no column; an exact record would change the reader's signature).
+- Speed and retarget speed are scaled per tick by multiplying with 1/60, not dividing; no shipped value changed, and no
+  hashed value or save layout did.
+- A found gap, not fixed: the portal sits at a fixed offset from the start (`src/game/world.cpp`), so on a map small
+  enough it falls off the map and is now unreachable by walking. It went to the sweep-up backlog (the shipped map is
+  unaffected).
+- Each task's reviews and fixes: Minors included.
+
 ## Outcome: R11 (implemented)
 
 R11's plan (`docs/superpowers/plans/2026-11-26-review-r11-tests-tooling.md`, nine tasks in three waves, the Tracy task
@@ -698,7 +747,7 @@ Every medium finding, with the area that closes it. Each area's pull request upd
 | CORE-PERSIST-01 | R4 | fixed (synced writes and a backup; Outcome: R4) |
 | CORE-WORLD-01 | S | |
 | CORE-WORLD-02 | S | |
-| DATA-COMBAT-01 | R5 | |
+| DATA-COMBAT-01 | R5 | fixed (one ranged f32 reader; Outcome: R5) |
 | DATA-YAML-CORE-01 | R8 | |
 | DESIGN-DOCS-01 | R12 | |
 | DESIGN-DOCS-02 | R1 | amended |
@@ -706,8 +755,8 @@ Every medium finding, with the area that closes it. Each area's pull request upd
 | DESIGN-DOCS-04 | R4 | fixed (0002 §7.6) |
 | DESIGN-DOCS-05 | R4 | fixed (0002 §7.6) |
 | DESIGN-DOCS-06 | R3 | fixed |
-| GAME-COMBAT-01 | R5 | |
-| GAME-HOST-A-01 | R5 | |
+| GAME-COMBAT-01 | R5 | fixed (a lance's use ends on the portal tick; Outcome: R5) |
+| GAME-HOST-A-01 | R5 | fixed (walking clamped to the map, a load refuses an off-map place; Outcome: R5) |
 | GAP1-CLOCK-DISCIPLINE-PAUSE-01 | R7 | |
 | GAP1-CLOCK-DISCIPLINE-PAUSE-02 | R7 | |
 | GAP1-LOGGING-AND-COMMENT-RULE-CONFORMANCE-01 | R4 | fixed (one WARNING naming the check) |
@@ -745,7 +794,7 @@ Every medium finding, with the area that closes it. Each area's pull request upd
 | GD-TOI-COVERAGE-04 | D1 | |
 | GD-TOI-COVERAGE-05 | D1 | |
 | GD-TOI-COVERAGE-06 | D3 | |
-| GD-TOI-COVERAGE-07 | R5 | |
+| GD-TOI-COVERAGE-07 | R5 | fixed (healing and a mismatched affliction refused; Outcome: R5) |
 | GD-TOI-COVERAGE-08 | D3 | |
 | GD-TOI-COVERAGE-09 | D4 | |
 | GD-WORLD-SIM-01 | D2 | |
