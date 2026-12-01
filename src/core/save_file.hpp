@@ -45,11 +45,11 @@ struct SaveFileError {
 /// may not write, or anything else. Compared by condition, so Win32 codes map as POSIX ones do.
 [[nodiscard]] SaveFailure SaveFailureOf(std::error_code error);
 
-/// Writes `bytes` to `path`, creating its folder. The bytes go to a
-/// temporary file beside `path` and are flushed to the disk, the previous save at `path` is renamed to
-/// BackupOf(path), and the temporary file is renamed to `path`. A crash between the renames leaves the
-/// backup and no slot. With Backup::None the first rename is skipped: the temporary file replaces `path`
-/// and an existing backup stays. The temporary file is removed on every failure.
+/// Writes `bytes` to `path`, creating its folder. The bytes go to a temporary file beside `path` and are flushed to
+/// the disk, the previous file at `path` is renamed to BackupOf(path), and the temporary file is renamed to `path`.
+/// A crash between the renames leaves the backup and no file at `path`. With Backup::None the first rename is
+/// skipped: the temporary file replaces `path` and an existing backup stays. The temporary file is removed on every
+/// failure.
 ///
 /// What survives a power loss once it returns: on Linux and the other POSIX systems, the file (fsync) and
 /// the folder holding the renames, and each folder a write created in its parent, are flushed
@@ -59,10 +59,9 @@ struct SaveFileError {
 /// MoveFileEx with write-through, which returns once the move is on the disk; a new folder's entry is
 /// left to the filesystem.
 ///
-/// The previous save is kept in every failure but one: when the rename into the slot fails after the
-/// slot was renamed to the backup, the backup is renamed back (best effort), so the slot keeps the
-/// previous save; only if that fails too is there no slot, the previous save only at BackupOf(path),
-/// which Saves::Read recovers.
+/// The previous file is kept in every failure but one: when the rename into `path` fails after `path` was
+/// renamed to the backup, the backup is renamed back (best effort), so `path` keeps the previous file; only if
+/// that fails too is there no file at `path`, the previous one only at BackupOf(path).
 [[nodiscard]] std::expected<void, SaveFileError> WriteFileDurably(
     const std::filesystem::path& path,
     std::span<const std::byte> bytes,
@@ -70,7 +69,8 @@ struct SaveFileError {
 );
 
 /// Writes `state` (at most MAX_SAVE_BYTES) compressed, under a header, to `path` through WriteFileDurably, which
-/// documents the renames, the backup and what survives a power loss.
+/// documents the renames, the backup and what survives a power loss. When the previous save is left only at
+/// BackupOf(path), Saves::Read recovers it.
 [[nodiscard]] std::expected<void, SaveFileError> WriteSaveFile(
     const std::filesystem::path& path,
     std::span<const std::byte> state,
