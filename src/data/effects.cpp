@@ -43,7 +43,7 @@ public:
         if (m_error) {
             return;
         }
-        const std::expected<f64, core::Error> value = internal::TunedNumber("effects", m_map, m_name, key, field, range);
+        const std::expected<f64, core::Error> value = internal::TunedNormalNumber("effects", m_map, m_name, key, field, range);
         if (!value) {
             m_error = value.error();
             return;

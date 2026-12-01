@@ -197,8 +197,27 @@ TEST_CASE("a dash without a distance or a duration is refused") {
         CAPTURE(broken);
         const core::Error error = ErrorFor(With(DASH, broken));
         CHECK(error.message.contains("line 7"));
-        CHECK(error.message.contains("dash is a movement ability and needs a distance and a duration"));
+        CHECK(error.message.contains("dash needs a distance and a duration above 0"));
     }
+}
+
+TEST_CASE("a fire bolt in the movement slot loads, as a bolt never needs a distance") {
+    std::string text = With("slot: generator", "slot: movement");
+    text.replace(
+        text.find("generator: fire_bolt, spender: poison_lance, movement: dash"),
+        std::string_view{ "generator: fire_bolt, spender: poison_lance, movement: dash" }.size(),
+        "spender: poison_lance, movement: fire_bolt"
+    );
+    const std::expected<core::Abilities, core::Error> abilities = data::ParseAbilities(text);
+    REQUIRE_MESSAGE(abilities.has_value(), abilities.error_or(core::Error{}).message);
+    CHECK(abilities->Of(core::AbilityKind::FireBolt).slot == core::SlotKind::Movement);
+}
+
+TEST_CASE("a dash outside the movement slot still needs a distance and a duration") {
+    constexpr std::string_view DASH = "dash:          { slot: movement, cooldown: 1.0, distance: 260, duration: 0.15 }";
+    const core::Error error = ErrorFor(With(DASH, "dash:          { slot: special, cooldown: 1.0 }"));
+    CHECK(error.message.contains("line 7"));
+    CHECK(error.message.contains("dash needs a distance and a duration above 0"));
 }
 
 TEST_CASE("a volley of more swords than the limit is refused, naming the limit") {
@@ -631,6 +650,10 @@ TEST_CASE("an ability's number too large for an f32 is refused") {
 TEST_CASE("an ability's number above 0 that an f32 holds as 0 is refused") {
     CheckRefusedAt(WithMotion("retarget_speed: 1e-50"), "retarget_speed", "too small for an f32");
     CheckRefusedAt(WithMotion("short_bend: 1e-50"), "short_bend", "too small for an f32");
+}
+
+TEST_CASE("an ability's cooldown in seconds that an f32 holds as 0 is refused, not rounded up to a tick") {
+    CheckRefusedAt(With("cooldown: 0.5", "cooldown: 1e-50"), "cooldown", "too small for an f32");
 }
 
 TEST_CASE("a nonzero number that narrows to a denormal is refused") {
