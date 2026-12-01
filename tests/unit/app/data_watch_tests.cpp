@@ -248,15 +248,31 @@ TEST_CASE("reloaded seals drawing an unloaded sprite are refused while the game 
     CHECK(data.has_value());
 }
 
-TEST_CASE("reloaded seals that the reloaded data's ability would raise drawing an unloaded sprite are refused") {
-    core::GameData edited = test::ShippedData();
-    RaiseSwordsSeal(edited, core::SealKeyOf("showcase_flame"));
-    std::expected<core::Seals, core::Error> seals = DrawingUnloaded("showcase_flame");
-    std::expected<core::GameData, core::Error> data = edited;
-    app::CheckReload(*test::TestManifest(), test::ShippedData(), test::ShippedSeals(), seals, data);
-    REQUIRE_FALSE(seals.has_value());
-    CHECK(seals.error().message.contains("showcase_flame"));
-    CHECK(data.has_value());
+// The shipped data without the seal the flying swords raise.
+core::GameData WithoutSwordsSeal() {
+    core::GameData data = test::ShippedData();
+    data.abilities.table.at(std::to_underlying(core::AbilityKind::FlyingSwords)).seal = std::nullopt;
+    return data;
+}
+
+TEST_CASE("reloaded seals and data that clash only together refuse the data and keep the seals") {
+    // No scene raises sword_formation but the swords' combat scenes, which the reloaded data makes raise it.
+    std::expected<core::Seals, core::Error> seals = DrawingUnloaded("sword_formation");
+    std::expected<core::GameData, core::Error> data = test::ShippedData();
+    app::CheckReload(*test::TestManifest(), WithoutSwordsSeal(), test::ShippedSeals(), seals, data);
+    CHECK(seals.has_value());
+    REQUIRE_FALSE(data.has_value());
+    CHECK(data.error().message.contains("the seal of the ability flying_swords draws"));
+}
+
+TEST_CASE("reloaded data raising a seal the running seals draw unloaded is refused alone, the unchanged seals kept") {
+    const core::Seals current = DrawingUnloaded("sword_formation");
+    std::expected<core::Seals, core::Error> seals = current; // re-read unchanged
+    std::expected<core::GameData, core::Error> data = test::ShippedData();
+    app::CheckReload(*test::TestManifest(), WithoutSwordsSeal(), current, seals, data);
+    CHECK(seals.has_value());
+    REQUIRE_FALSE(data.has_value());
+    CHECK(data.error().message.contains("the seal of the ability flying_swords draws"));
 }
 
 TEST_CASE("reloaded game data that can't be used with the unreadable seals running is refused") {

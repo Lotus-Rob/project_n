@@ -234,15 +234,33 @@ void CheckReload(
             data = std::unexpected{ runs.error() };
         }
     }
+    // Each part is blamed for what fails with the table it didn't change: a part is refused alone only when it fails
+    // against the other table as it runs now, and the data when they clash only together.
+    if (seals && data) {
+        const std::expected<void, core::Error> together = game::CheckSeals(manifest, *data, *seals);
+        if (together) {
+            return;
+        }
+        const std::expected<void, core::Error> sealsAlone = game::CheckSeals(manifest, running, *seals);
+        const std::expected<void, core::Error> dataAlone = game::CheckSeals(manifest, *data, current);
+        if (!sealsAlone) {
+            seals = std::unexpected{ sealsAlone.error() };
+        }
+        if (!dataAlone) {
+            data = std::unexpected{ dataAlone.error() };
+        }
+        if (sealsAlone && dataAlone) {
+            data = std::unexpected{ together.error() };
+        }
+        return;
+    }
     if (seals) {
-        if (const std::expected<void, core::Error> loaded = game::CheckSeals(manifest, data ? *data : running, *seals);
-            !loaded) {
+        if (const std::expected<void, core::Error> loaded = game::CheckSeals(manifest, running, *seals); !loaded) {
             seals = std::unexpected{ loaded.error() };
         }
     }
-    if (data) {
-        if (const std::expected<void, core::Error> loaded = game::CheckSeals(manifest, *data, seals ? *seals : current);
-            !loaded) {
+    else if (data) {
+        if (const std::expected<void, core::Error> loaded = game::CheckSeals(manifest, *data, current); !loaded) {
             data = std::unexpected{ loaded.error() };
         }
     }

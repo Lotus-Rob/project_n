@@ -192,9 +192,10 @@ void KeepWorld(const core::GameData& running, std::expected<core::GameData, core
 [[nodiscard]] bool KeepSeals(core::Seals& current, std::expected<core::Seals, core::Error> read);
 
 /// Checks the game data and the seals `read` after an edit against the scenes and each other, turning what a scene would
-/// draw unloaded into an error in the one that can't be used: the data must pass game::CheckScenes(); the seals must pass
-/// game::CheckSeals() with the new data when it reads (else with `running`); the data must pass it with the new seals
-/// when they read (else with `current`, the seals running). A part that couldn't be read is left as it is.
+/// draw unloaded into an error in the one that can't be used: the data must pass game::CheckScenes(); the pair, when both
+/// read, must pass game::CheckSeals(). When it doesn't, the seals are refused if they fail against `running` and the data
+/// if it fails against `current` (the seals running), each by what it fails with alone; when neither does, the data is
+/// refused. A table read alone must pass against the other as it runs. A part that couldn't be read is left as it is.
 void CheckReload(
     const core::Manifest& manifest,
     const core::GameData& running,
