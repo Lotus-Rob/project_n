@@ -1772,9 +1772,10 @@ def tidy_blocks(output):
 def tidy_units(bdir, units, fix, cache=None, files=None):
     """(failed, ignored findings) of clang-tidy over `units`, one process per unit across all cores, each judged by
     tidy_verdict: run together, one unit's ignored finding would hide another's error. A finding prints once however
-    many units report it; a listed one (IGNORED_FINDINGS) prints only when its text holds an error without a location, and counts once. `cache` goes to tidy_one. With
-    `files` (the changed ones), only the findings in_changed_files reports print and fail; the others are counted in
-    one line. With `fix`, the units that failed get one serial clang-tidy --fix afterwards.
+    many units report it; a listed one (IGNORED_FINDINGS) prints only when its text holds an error without a location,
+    and counts once. `cache` goes to tidy_one. With `files` (the changed ones), only the findings in_changed_files
+    reports print and fail; the others are counted in one line. With `fix`, the units that failed get one serial
+    clang-tidy --fix afterwards.
 
     Not one process over every unit (serial, minutes) and not `run-clang-tidy`: its exit code is 1 if any file fails,
     so a file erroring without a finding beside files with only ignored findings would pass."""
