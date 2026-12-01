@@ -10,7 +10,6 @@
 #include "core/tick_clock.hpp"
 #include "gfx/cloud_draw.hpp"
 #include "gfx/glow_table.hpp"
-#include "gfx/ground.hpp"
 #include "gfx/internal/features/composite.hpp"
 #include "gfx/internal/features/ground.hpp"
 #include "gfx/internal/features/line_ribbons.hpp"
@@ -20,11 +19,10 @@
 #include "gfx/internal/features/sprites.hpp"
 #include "gfx/internal/frame/frame.hpp"
 #include "gfx/internal/gpu.hpp"
+#include "gfx/internal/renderer_impl.hpp"
 #include "gfx/internal/resources/scene_target.hpp"
 #include "gfx/internal/resources/sprite_array.hpp"
 #include "gfx/labels.hpp"
-#include "gfx/river_draw.hpp"
-#include "gfx/road_draw.hpp"
 #include "gfx/route_draw.hpp"
 #include "gfx/seal_draw.hpp"
 #include "gfx/sprite_block.hpp"
@@ -127,62 +125,8 @@ std::expected<internal::Gpu<SDL_GPUTexture>, core::Error> CreateGlyphPage(SDL_GP
     }
     return page;
 }
-
-/// A scene loading: its sprites decode on the job system, then upload a few each frame.
-struct SceneLoad {
-    SceneLoad(
-        core::SceneId loading,
-        std::vector<core::atlas::SpriteId> missing,
-        const std::filesystem::path& assets,
-        const std::shared_ptr<const core::Manifest>& manifest,
-        core::Jobs& jobs
-    )
-      : scene{ loading }
-      , sprites{ std::move(missing) }
-      , decoded(sprites.size())
-      , decoding{ jobs.Start(
-            static_cast<u32>(sprites.size()),
-            [assets, manifest, names = std::span<const core::atlas::SpriteId>{ sprites }, slots = std::span{ decoded }](
-                u32 chunk
-            ) { slots[chunk] = internal::DecodeSprite(assets, manifest->Sprite(names[chunk])); }
-        ) } {
-    }
-
-    core::SceneId scene;
-    std::vector<core::atlas::SpriteId> sprites;                               // those not in the atlas when it began
-    std::vector<std::expected<internal::DecodedSprite, core::Error>> decoded; // a slot per sprite
-    u64 transformNs = 0;                                                      // the fields' total time, summed as they upload
-    std::size_t uploaded = 0;
-    core::Jobs::Pending decoding; // last: destroyed first, waiting for the decodes before their slots go
-};
-
-/// How wide a label stack of one string is laid out, once measured in a frame, in base pixels (a label scales it by its
-/// own pixel size: a place name and a creature's label may share a string).
-struct MeasuredStack {
-    f32 width = -1.0F; // unmeasured
-    bool complete = false;
-};
-
-/// A label stack's widths in a frame, at each count it is measured at.
-struct StackWidths {
-    MeasuredStack widest;  // at the frame's widest count
-    MeasuredStack earlier; // at the widest count before it changed
-};
-
 /// A waiting label's index in the frame's label inputs while it hasn't gone in.
 constexpr std::size_t NOT_IN = std::numeric_limits<std::size_t>::max();
-
-/// Which count a label's stack text is measured at.
-enum class StackCount : u8 {
-    Widest,  ///< the frame's widest (WidestCount() of its label count): what a stack's room is kept for
-    Earlier, ///< the widest before it last changed: stands in, from the cache only, while the frame's is laid out
-};
-
-/// Where a text not yet measured this frame gets its layout.
-enum class Laying : u8 {
-    CachedOnly, ///< only from the cache, complete, never made: a label laid out at once, without spending the budget
-    InBudget,   ///< TextLayout::TryLay(), within the frame's budget: a label's turn
-};
 
 /// `item`'s label priority, raised to the hovered or selected priority when it names those.
 core::LabelPriority PriorityOf(const core::TextItem& item, core::StableId hovered, core::StableId selected) {
@@ -196,265 +140,6 @@ core::LabelPriority PriorityOf(const core::TextItem& item, core::StableId hovere
 }
 
 } // namespace
-
-struct Renderer::Impl {
-    Impl() = default;
-    Impl(const Impl&) = delete;
-    Impl& operator=(const Impl&) = delete;
-    Impl(Impl&&) = delete;
-    Impl& operator=(Impl&&) = delete;
-    ~Impl() = default;
-
-    /// What a frame or a capture shows, and on a target how large.
-    struct Shown {
-        const core::Snapshot* snapshot = nullptr;
-        std::span<const core::TextItem> extra; // the main thread's texts, drawn after the snapshot's
-        HudDraw hud;                           // drawn over everything, in target pixels
-        const View* view = nullptr;
-        u32 width = 0;
-        u32 height = 0;
-    };
-
-    /// Once a swapchain texture is acquired, the frame is submitted even on an error: SDL requires it.
-    std::expected<void, core::Error> Frame(const internal::Frame& acquired, const Shown& shown, core::Jobs& jobs);
-    /// Uploads the snapshot's instances when they're new, and every frame the overlay's sprites and the trails (the
-    /// HUD's bars first, then the bursts, health bars and swords at the render time), the texts' quads (the HUD's lines
-    /// first, drawn last) and the glyph fields they need; then ends the glyph cache's frame. A recorded copy counts as
-    /// uploaded only once its commands are submitted (Submitted()): a dropped buffer must upload again.
-    std::expected<void, core::Error> Upload(SDL_GPUCommandBuffer* commands, const Shown& shown, core::Jobs& jobs);
-    /// Lays out and copies the world map's sprites (DrawTerrain()) for the world `shown` shows at its zoom, when it shows the
-    /// map and they differ from what the buffer holds; returns how many instances didn't fit.
-    std::expected<std::size_t, core::Error> UploadTerrain(SDL_GPUCopyPass* copy, const Shown& shown);
-    /// Builds and copies the world map's ground field, rivers and roads when the map or the look changed, and works out the
-    /// part of the view the ground covers and its uniforms, when `shown` shows the map; nothing of either draws otherwise.
-    std::expected<void, core::Error> UploadGround(SDL_GPUCopyPass* copy, const Shown& shown);
-    /// Creates the world map's ground, river and road pipelines on `gpu`, or says why it couldn't.
-    std::expected<void, core::Error> CreateGround(SDL_GPUDevice* gpu);
-    /// The world the camera shows, as a rectangle, for the window's size.
-    static core::Rect ViewRect(const Shown& shown);
-    /// Lays out the route and the cursor tile for the frame and copies each into its buffer, none when neither shows; the
-    /// route's overflow, if any.
-    std::expected<std::size_t, core::Error> UploadRoute(SDL_GPUCopyPass* copy, const Shown& shown);
-    /// Lays out the fog's clouds for the view and the frame clock and copies them, none without fog on the world map; the
-    /// buffer's overflow, if any.
-    std::expected<std::size_t, core::Error> UploadClouds(SDL_GPUCopyPass* copy, const Shown& shown);
-    /// Lays out the snapshot's seals at the render time into sealDrawing, its showcase seals only when `showcase`, and logs
-    /// once each seal key the table lacks among those drawn.
-    void LaySeals(const core::Snapshot& snapshot, f64 renderTick, bool showcase);
-    /// Makes the glyph pages the cache's fields are on.
-    std::expected<void, core::Error> MakeGlyphPages();
-    /// What `item` says, in the language shown.
-    std::string_view TextOf(const core::TextItem& item);
-    /// Lays out the texts into meshVertices and meshRuns, in target pixels, unrounded: captions, then the labels as the
-    /// label pass places them, then numbers (on `jobs`), so each draws over the one before.
-    void PlaceTexts(const Shown& shown, core::Jobs& jobs);
-    /// The numbers that start from their creature's label (NumberOrigin), from this frame's labels as placed.
-    void FindNumberOrigins();
-    /// Each quad of numberPages from meshVertices' quad `firstQuad` on, into meshRuns.
-    void AddNumberRuns(u32 firstQuad);
-    /// `item`, laid out as `layout`, at its own anchor and size, its colour scaled by `opacity`.
-    void PlaceText(const core::TextItem& item, const Layout& layout, f32 opacity);
-    /// `item`, a number running top to bottom, shaped and drawn at `pixels`, moved by its scatter and risen by its lift
-    /// from its anchor, or from its creature's NumberOrigin. Numbers across are composed instead (PlaceNumbers()).
-    void PlaceNumber(const core::TextItem& item);
-    /// Puts labelItems into labelInputs. One too small to read goes in only when its name is cached, and measures no
-    /// stack text: it covers no room. A readable one whose name and stack text are cached and complete goes in at once;
-    /// so does one whose stack text at the widest count isn't but at the earlier count is, which then waits its turn to
-    /// lay out the new text. The others wait and take their turns (OrderWaiting()) laying out their name, then their
-    /// stack text, within the frame's layout budget, until it is spent: that label and every later one stay out this
-    /// frame (or keep the earlier stack width). One the fog hides wholly (FogOpacity() 0) stays out: it would take room
-    /// and win overlaps against labels that show.
-    void GatherLabels(core::StableId hovered, core::StableId selected);
-    /// GatherLabels()' turns: the waiting labels in OrderWaiting()'s order, each laying out what it lacks within the
-    /// frame's layout budget, until it is spent.
-    void TakeTurns();
-    /// The label pass's input for `item`, a label at `priority` whose anchor point is at `anchor` (TextAnchor()), laid out
-    /// as `layout`, its stack text measured as `stack`; without one it keeps no room for a stack.
-    [[nodiscard]] LabelInput LabelOf(
-        const core::TextItem& item,
-        core::LabelPriority priority,
-        core::Vec2 anchor,
-        const Layout& layout,
-        std::optional<MeasuredStack> stack
-    ) const;
-    /// The pixel size `item`, a label or a place's name, is drawn at this frame.
-    [[nodiscard]] f32 LabelPixels(const core::TextItem& item) const {
-        return item.kind == core::TextKind::Place ? textFrame.placePixels : textFrame.labelPixels;
-    }
-    /// How wide `item`'s name is as a stack counting `count` (stackCount or earlierStackCount): measured once a frame per
-    /// name, direction and count, then kept, laid out as `laying` says the first time; none when that gives no layout.
-    [[nodiscard]] std::optional<MeasuredStack> StackOf(const core::TextItem& item, StackCount count, Laying laying);
-    /// A label, `item`, showing `count` (its name, or the stack with that count) at `opacity` of its colour, its box's
-    /// bottom middle at `anchor`, drawn at `pixels`.
-    void PlaceLabel(const core::TextItem& item, u32 count, f32 opacity, core::Vec2 anchor, f32 pixels);
-    /// `layout` drawn at `pixels` with its `align` point at `anchor`, in `colour`.
-    void PlaceLayout(const Layout& layout, core::Vec2 anchor, core::TextAlign align, f32 pixels, u32 colour);
-    /// `layout` drawn at `pixels` with its box's top left at `topLeft`, in `colour`, its quads added to the last run when
-    /// they share its page and it is openRun or later.
-    void PlaceAt(const Layout& layout, core::Vec2 topLeft, f32 pixels, u32 colour);
-    /// The HUD's lines, placed first, so the quads' room is theirs before the world's texts take any: the runs before
-    /// hudRuns, drawn after every other text.
-    void PlaceHudLines(std::span<const HudLine> lines);
-    /// How wide a HUD line laid out as `layout` draws, in target pixels at the text scale.
-    [[nodiscard]] f32 HudWidth(const Layout& layout) const {
-        return layout.width * (HUD_PIXELS * textOptions.scale / SDF_BASE_PIXELS);
-    }
-    std::expected<void, core::Error> UploadGlyphs(SDL_GPUCopyPass* copy);
-    /// The command buffer holding the last Upload() was submitted, or failed to be, or was cancelled.
-    void Submitted(bool submitted);
-    void Report(const std::expected<void, core::Error>& drawn, bool judged);
-    void ForgetFailures();
-    [[nodiscard]] bool Holds(core::SceneId scene) const;
-    /// The world pass into the scene target, fitted to `width` by `height`, then the final pass into `target`.
-    std::expected<void, core::Error> DrawPasses(
-        SDL_GPUCommandBuffer* commands,
-        SDL_GPUTexture* target,
-        u32 width,
-        u32 height,
-        const core::Snapshot& snapshot,
-        const View& view
-    );
-    void DrawWorld(SDL_GPUCommandBuffer* commands, const core::Snapshot& snapshot, const View& view) const;
-    /// What every glow of the frame showing `snapshot` as `view` shows it shares.
-    [[nodiscard]] internal::GlowFrame GlowFrameOf(const core::Snapshot& snapshot, const View& view) const;
-    /// The glow table changed (new effects or palette): the next Upload() copies it again.
-    void GlowsChanged();
-    void DrawFinal(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* target) const;
-
-    /// Resources: the device and what lasts as long as it.
-    SDL_Window* window = nullptr;
-    internal::Device device = nullptr; // first: destroyed after everything it made
-    internal::Gpu<SDL_Window> claim = nullptr;
-    internal::SpriteArray sprites{};
-    std::vector<internal::Gpu<SDL_GPUTexture>> glyphPages;
-    std::unique_ptr<TextLayout> text = nullptr; // made by Create(): never null after
-    std::shared_ptr<const core::Manifest> manifest = nullptr;
-    std::shared_ptr<const core::Strings> strings = nullptr;
-    std::shared_ptr<const core::Names> names = nullptr; // null until SetNames(): a named label says nothing
-    TextOptions textOptions{};
-    core::UiColours uiColours{};
-    core::Effects effects{};
-    core::Seals sealLooks{};                                  // empty until SetSeals(): no seal is drawn
-    std::shared_ptr<const core::WorldMap> worldMap = nullptr; // null until SetWorld(): no map is drawn
-    core::WorldLook worldLook{};
-    std::vector<std::vector<core::Vec2>> roadCurves; // worldMap's, made by SetWorld(): the ribbons and bridges follow them
-    std::filesystem::path assets;
-    std::vector<bool> resident;
-    std::optional<SceneLoad> load = std::nullopt;
-    /// Features: what draws, each with its pipelines and buffers.
-    internal::SpriteRenderer instances{};
-    internal::MeshRenderer meshes{};
-    internal::GroundRenderer ground{};     // the world map's painted ground, under everything on it
-    internal::LineRibbonRenderer rivers{}; // the world map's rivers, over the ground
-    internal::LineRibbonRenderer roads{};  // the world map's roads, over the rivers
-    internal::SpriteRenderer terrain{};    // the world map's crossings, stamps and markers (TerrainDrawing)
-    internal::SpriteRenderer route{};      // the player's route (TerrainDrawing), over the map
-    internal::SpriteRenderer clouds{};     // the fog's clouds (CloudDrawing), over the world's sprites
-    internal::SpriteRenderer cursor{};     // the cursor's tile (TerrainDrawing), over the clouds
-    internal::SpriteRenderer overlay{};    // the per-frame sprites: swords, bursts and health bars (VolleyDrawing)
-    internal::GlowTableBuffer glowTable{};
-    internal::FogTexture fog{}; // the world map's fog, which every sprite draw is shaded by
-    internal::RibbonRenderer ribbons{};
-    internal::SealRenderer seals{}; // with the table's pack
-    internal::Compositor compositor{};
-    internal::SceneTarget sceneTarget{};
-    /// What every text of a frame shares, worked out once a frame by PlaceTexts(): the functions it calls for each text
-    /// (TextOf(), LabelOf(), LabelPixels(), StackOf(), PlaceText(), PlaceNumber(), PlaceLabel(), PlaceLayout()) read it
-    /// and have no zones, as a zone costs more than one text's work (core/profile.hpp); PlaceTexts()' zone measures them.
-    struct TextFrame {
-        ClipTransform clip{};
-        f32 alpha = 1.0F;
-        u32 width = 0;
-        u32 height = 0;
-        f32 perUnit = 0.0F; // PixelsPerUnit()
-        f32 labelPixels = 0.0F;
-        f32 placePixels = 0.0F;
-        f32 captionPixels = 0.0F;
-        f32 numberPixels = 0.0F;
-        FogFrame fog{}; // the view's: labels fade by it (FogOpacity())
-    };
-    TextFrame textFrame{};
-    /// Per-frame state: the frame in flight, what its uploads hold, and the failures being counted.
-    std::optional<internal::Frame> frame = std::nullopt; // acquired by Acquire(), submitted by Draw()
-    bool cancelNextCapture = false;                      // CancelNextCapture(): the next capture is cancelled after its uploads
-    HeldUpload<u64> uploaded{};                          // the publish whose instances the storage buffer holds
-    /// The glow table's upload: the latest version (effects and palette), and the one the table holds on the GPU.
-    u64 glowVersion = 0;
-    HeldUpload<u64> glowUploaded{};
-    bool reduceFlashing = false;
-    std::size_t glyphsRecorded = 0; // of the cache's pending fields, in the command buffer not yet submitted
-    std::string number;             // a number's text, made again for each
-    NameTexts nameTexts;            // the NPC names this frame's labels show, each composed once
-    std::unordered_map<u64, StackWidths> measuredNames; // a named label's stack widths per NameKey and direction
-    std::vector<std::array<StackWidths, 2>> measured;   // a label stack's widths per string and direction, likewise
-    std::string stacked;                                // a label stack's text, likewise
-    u32 stackCount = 0;                                 // the widest count of the last frame that had labels (WidestCount())
-    u32 earlierStackCount = 0;                          // the widest count before stackCount changed to what it is
-    LabelPass labels;
-    CaptionFades captionFades;
-    std::vector<const core::TextItem*> labelItems; // the frame's labels and place names, in the snapshot's order
-    std::vector<WaitingLabel> waitingLabels;       // the labels in labelItems not laid out yet, in their turns
-    std::vector<std::size_t> waitingInputs;        // per label in labelItems: its index in labelInputs while it waits
-    std::vector<LabelInput> labelInputs;
-    std::vector<NumberOrigin> numberOrigins; // by entity: where this frame's tiny creatures' numbers start
-    std::vector<u32> numberPages;            // the glyph page of each quad PlaceNumbers() placed this frame
-    std::vector<std::size_t> numberQuads;    // PlaceNumbers()' scratch: each chunk's first quad
-    std::vector<MeshVertex> meshVertices;
-    std::vector<internal::MeshRun> meshRuns;
-    /// What the terrain's buffer holds is what TerrainDrawing laid out for the tiles `span` reaches at `zoom` (stamps thin
-    /// out with it) and the map and look `version` counts (SetWorld()): laid out and copied again only when that changes.
-    /// Held once its commands are submitted.
-    struct TerrainKey {
-        core::TileSpan span;
-        f32 zoom = 1.0F;
-        u64 version = 0;
-        [[nodiscard]] bool operator==(const TerrainKey& other) const {
-            return version == other.version && std::bit_cast<u32>(zoom) == std::bit_cast<u32>(other.zoom) &&
-                   span.firstColumn == other.span.firstColumn && span.lastColumn == other.span.lastColumn &&
-                   span.firstRow == other.span.firstRow && span.lastRow == other.span.lastRow;
-        }
-    };
-    TerrainDrawing terrainDrawing;                        // the last layout, which the buffer holds when terrainShown
-    std::optional<TerrainKey> terrainLaid = std::nullopt; // what terrainDrawing was laid out for
-    HeldUpload<TerrainKey> terrainUploaded{};
-    u64 worldVersion = 0;
-    TerrainDrawing routeDrawing;  // this frame's route, laid out again each frame; held when routeShown
-    TerrainDrawing targetDrawing; // this frame's cursor tile, laid out again each frame; held when targetShown
-    CloudDrawing cloudDrawing;    // this frame's clouds, laid out again each frame; held when cloudsShown
-    bool targetShown = false;     // whether this frame draws the cursor's tile
-    bool cloudsShown = false;     // whether this frame draws the clouds
-    std::optional<core::Vec2> targetTile = std::nullopt; // SetTargetTile(): the cursor tile's centre, if it shows
-    bool routeShown = false;                             // whether this frame draws the route buffer: it holds something
-    bool terrainShown = false; // whether this frame draws the terrain: the snapshot shows the map and its buffer is current
-    std::optional<core::Rect> groundQuad =
-        std::nullopt;                    // the part of this frame's view the ground, rivers and roads cover, if any
-    GroundUniforms groundUniforms{};     // what this frame's ground is painted by
-    GroundUniforms veilUniforms{};       // what this frame's veil is painted by
-    GroundUniforms cloudShadeUniforms{}; // what this frame's shade under the clouds is painted by
-    // The map and look version and whether paper alone was asked for when the three uniforms were last made.
-    std::optional<std::pair<u64, bool>> groundUniformsFor = std::nullopt;
-    VolleyDrawing volleyDrawing; // this frame's health bars and swords, placed at the render time, and the HUD's bars
-    SealDrawing sealDrawing;     // this frame's seals, laid out at the render time
-    std::vector<core::SealKey> sealsMissing; // the seal keys the table lacked, each logged once
-    std::size_t hudRuns = 0;                 // meshRuns' first runs, which draw the HUD's lines
-    std::size_t openRun = 0;                 // the first of meshRuns a quad may join: none of the HUD's takes the world's texts
-    std::vector<BarShown> barsShown;         // by entity: how much of each creature's health bar shows, from its label
-    core::FrameFailures failures;
-    bool failAcquires = false; // `--fail-frames`
-    core::RepeatedFailure overflows;
-    core::RepeatedFailure meshOverflows;
-    core::RepeatedFailure overlayOverflows;
-    core::RepeatedFailure terrainOverflows;
-    core::RepeatedFailure routeOverflows;
-    core::RepeatedFailure cloudOverflows;
-    core::RepeatedFailure ribbonOverflows;
-    core::RepeatedFailure swordOverflows;
-    core::RepeatedFailure sealOverflows;
-    core::RepeatedFailure tinySealFailures;
-    core::RepeatedFailure sealQuadOverflows;
-    core::RepeatedFailure sealParticleOverflows;
-    core::RepeatedFailure uploadFailures;
-};
 
 std::expected<void, core::Error> Renderer::Impl::Upload(SDL_GPUCommandBuffer* commands, const Shown& shown, core::Jobs& jobs) {
     PN_PROFILE_ZONE();
@@ -575,143 +260,6 @@ std::expected<void, core::Error> Renderer::Impl::Upload(SDL_GPUCommandBuffer* co
             )
         )
     );
-}
-
-core::Rect Renderer::Impl::ViewRect(const Shown& shown) {
-    const ClipTransform transform = WorldToClip(shown.view->camera, std::max(shown.width, 1U), std::max(shown.height, 1U));
-    return { .min = ClipToWorld(transform, { .x = -1.0F, .y = 1.0F }),
-             .max = ClipToWorld(transform, { .x = 1.0F, .y = -1.0F }) };
-}
-
-std::expected<std::size_t, core::Error> Renderer::Impl::UploadTerrain(SDL_GPUCopyPass* copy, const Shown& shown) {
-    PN_PROFILE_ZONE();
-    terrainShown = false;
-    if (!shown.snapshot->worldMap || worldMap == nullptr || !Holds(shown.snapshot->scene)) {
-        return std::size_t{ 0 };
-    }
-    // The world the camera shows, whole tiles of it: nothing culls ahead, so the map never lags the camera.
-    const core::Rect view = ViewRect(shown);
-    const f32 zoom = shown.view->camera.zoom;
-    const TerrainKey key{ .span = worldMap->TilesIn(view), .zoom = zoom, .version = worldVersion };
-    if (terrainUploaded.Holds(key) && terrainLaid == key) {
-        terrainShown = true;
-        return std::size_t{ 0 };
-    }
-    DrawTerrain(*worldMap, worldLook, roadCurves, *manifest, view, zoom, terrainDrawing);
-    terrainLaid = key;
-    const std::expected<std::size_t, core::Error> dropped = terrain.Upload(copy, terrainDrawing.instances);
-    if (dropped) {
-        terrainUploaded.Recorded(key);
-        terrainShown = true;
-    }
-    return dropped;
-}
-
-std::expected<void, core::Error> Renderer::Impl::UploadGround(SDL_GPUCopyPass* copy, const Shown& shown) {
-    PN_PROFILE_ZONE();
-    groundQuad.reset();
-    if (!shown.snapshot->worldMap || worldMap == nullptr || !Holds(shown.snapshot->scene)) {
-        return {};
-    }
-    // SetWorld() counts each new map or look, which is all the field and the ribbons are built from.
-    const std::expected<void, core::Error> field = ground.Update(copy, *worldMap, worldLook, worldVersion);
-    const std::expected<void, core::Error> riversLaid = rivers.Update(copy, worldVersion, [&](std::vector<RibbonVertex>& into) {
-        const RibbonShape shape = RibbonShapeOf(*worldMap, worldLook.river);
-        // DrawRivers() leaves out whole the rivers past MAX_RIVER_QUADS, and logs it.
-        const std::array<u8, 2> water{ { worldLook.ground.shallowKind, worldLook.ground.deepKind } };
-        DrawRivers(*worldMap, shape, water, into);
-        return RimStart(shape.coreWidth, shape.edgeWidth);
-    });
-    const std::expected<void, core::Error> roadsLaid = roads.Update(copy, worldVersion, [&](std::vector<RibbonVertex>& into) {
-        const RibbonShape shape = RibbonShapeOf(*worldMap, worldLook.road);
-        // DrawRoads() leaves out whole the roads past MAX_ROAD_QUADS, and logs it.
-        DrawRoads(roadCurves, shape, into);
-        return RimStart(shape.coreWidth, shape.edgeWidth);
-    });
-    groundQuad = GroundQuad(ViewRect(shown), *worldMap);
-    const bool paperOnly = shown.view->terrainParts == TerrainParts::PaperOnly;
-    // Turning the look's colours linear takes some sixty of core's deterministic powers, so it waits for a new map or look;
-    // only the zoom follows the camera.
-    const std::pair<u64, bool> uniformsFor{ worldVersion, paperOnly };
-    if (groundUniformsFor != uniformsFor) {
-        groundUniforms = GroundUniformsOf(*worldMap, worldLook, paperOnly ? GROUND_MODE_PAPER : GROUND_MODE_GROUND);
-        veilUniforms = groundUniforms;
-        veilUniforms.mode = GROUND_MODE_VEIL;
-        cloudShadeUniforms = groundUniforms;
-        cloudShadeUniforms.mode = GROUND_MODE_CLOUD_SHADE;
-        groundUniformsFor = uniformsFor;
-    }
-    groundUniforms.zoom = shown.view->camera.zoom;
-    veilUniforms.zoom = groundUniforms.zoom;
-    cloudShadeUniforms.zoom = groundUniforms.zoom;
-    return core::Combine(field, core::Combine(riversLaid, roadsLaid));
-}
-
-std::expected<void, core::Error> Renderer::Impl::CreateGround(SDL_GPUDevice* gpu) {
-    std::expected<internal::GroundRenderer, core::Error> madeGround =
-        internal::GroundRenderer::Create(gpu, internal::SCENE_FORMAT);
-    if (!madeGround) {
-        return std::unexpected{ std::move(madeGround.error()) };
-    }
-    ground = std::move(*madeGround);
-    std::expected<internal::LineRibbonRenderer, core::Error> madeRivers =
-        internal::LineRibbonRenderer::Create(gpu, internal::SCENE_FORMAT, MAX_RIVER_QUADS, "river");
-    if (!madeRivers) {
-        return std::unexpected{ std::move(madeRivers.error()) };
-    }
-    rivers = std::move(*madeRivers);
-    std::expected<internal::LineRibbonRenderer, core::Error> madeRoads =
-        internal::LineRibbonRenderer::Create(gpu, internal::SCENE_FORMAT, MAX_ROAD_QUADS, "road");
-    if (!madeRoads) {
-        return std::unexpected{ std::move(madeRoads.error()) };
-    }
-    roads = std::move(*madeRoads);
-    return {};
-}
-
-std::expected<std::size_t, core::Error> Renderer::Impl::UploadRoute(SDL_GPUCopyPass* copy, const Shown& shown) {
-    PN_PROFILE_ZONE();
-    routeShown = false;
-    targetShown = false;
-    if (!shown.snapshot->worldMap || worldMap == nullptr || !Holds(shown.snapshot->scene)) {
-        return std::size_t{ 0 };
-    }
-    routeDrawing.instances.clear();
-    routeDrawing.batches.clear();
-    DrawRoute(shown.snapshot->route, worldLook.route, *manifest, routeDrawing);
-    targetDrawing.instances.clear();
-    targetDrawing.batches.clear();
-    DrawTargetTile(targetTile, worldLook.route, *manifest, targetDrawing);
-    if (!targetDrawing.instances.empty()) {
-        // One instance in a buffer of one: it can't overflow, only fail.
-        const std::expected<std::size_t, core::Error> placed = cursor.Upload(copy, targetDrawing.instances);
-        targetShown = placed.has_value();
-        if (!placed) {
-            return placed;
-        }
-    }
-    if (routeDrawing.instances.empty()) {
-        return std::size_t{ 0 };
-    }
-    const std::expected<std::size_t, core::Error> dropped = route.Upload(copy, routeDrawing.instances);
-    routeShown = dropped.has_value();
-    return dropped;
-}
-
-std::expected<std::size_t, core::Error> Renderer::Impl::UploadClouds(SDL_GPUCopyPass* copy, const Shown& shown) {
-    PN_PROFILE_ZONE();
-    cloudsShown = false;
-    if (!shown.snapshot->worldMap || worldMap == nullptr || !Holds(shown.snapshot->scene) || shown.view->fog.columns == 0) {
-        return std::size_t{ 0 };
-    }
-    const core::Rect view = ViewRect(shown);
-    DrawClouds(shown.view->fog, worldLook.fog, *manifest, view, shown.view->camera.zoom, shown.view->frameClock, cloudDrawing);
-    if (cloudDrawing.instances.empty()) {
-        return std::size_t{ 0 };
-    }
-    const std::expected<std::size_t, core::Error> dropped = clouds.Upload(copy, cloudDrawing.instances);
-    cloudsShown = dropped.has_value();
-    return dropped.transform([&](std::size_t left) { return left + cloudDrawing.dropped; });
 }
 
 void Renderer::Impl::LaySeals(const core::Snapshot& snapshot, f64 renderTick, bool showcase) {
@@ -922,13 +470,14 @@ void Renderer::Impl::GatherLabels(core::StableId hovered, core::StableId selecte
         }
         // A cached layout missing a glyph waits, as its turn makes it again once the glyph has landed.
         const bool named = name != nullptr && name->complete;
-        if (const std::optional<MeasuredStack> stack =
-                named ? StackOf(item, StackCount::Widest, Laying::CachedOnly) : std::nullopt) {
+        if (const std::optional<internal::MeasuredStack> stack =
+                named ? StackOf(item, internal::StackCount::Widest, internal::Laying::CachedOnly) : std::nullopt) {
             labelInputs.push_back(LabelOf(item, priority, anchor, *name, stack));
             continue;
         }
-        if (const std::optional<MeasuredStack> earlier =
-                named && earlierStackCount != 0 ? StackOf(item, StackCount::Earlier, Laying::CachedOnly) : std::nullopt) {
+        if (const std::optional<internal::MeasuredStack> earlier =
+                named && earlierStackCount != 0 ? StackOf(item, internal::StackCount::Earlier, internal::Laying::CachedOnly)
+                                                : std::nullopt) {
             waitingInputs[index] = labelInputs.size();
             labelInputs.push_back(LabelOf(item, priority, anchor, *name, earlier));
         }
@@ -945,7 +494,8 @@ void Renderer::Impl::TakeTurns() {
     for (const WaitingLabel& waiting : waitingLabels) {
         const core::TextItem& item = *labelItems[waiting.item];
         if (const std::size_t input = waitingInputs[waiting.item]; input != NOT_IN) {
-            const std::optional<MeasuredStack> stack = StackOf(item, StackCount::Widest, Laying::InBudget);
+            const std::optional<internal::MeasuredStack> stack =
+                StackOf(item, internal::StackCount::Widest, internal::Laying::InBudget);
             if (!stack) {
                 break; // the budget is spent: the rest keep their turns for the frames after
             }
@@ -957,8 +507,8 @@ void Renderer::Impl::TakeTurns() {
             continue;
         }
         const Layout* name = text->TryLay(TextOf(item), item.direction);
-        const std::optional<MeasuredStack> stack =
-            name != nullptr ? StackOf(item, StackCount::Widest, Laying::InBudget) : std::nullopt;
+        const std::optional<internal::MeasuredStack> stack =
+            name != nullptr ? StackOf(item, internal::StackCount::Widest, internal::Laying::InBudget) : std::nullopt;
         if (!stack) {
             break;
         }
@@ -966,21 +516,25 @@ void Renderer::Impl::TakeTurns() {
     }
 }
 
-std::optional<MeasuredStack> Renderer::Impl::StackOf(const core::TextItem& item, StackCount count, Laying laying) {
-    StackWidths& widths = item.npcName
-                              ? measuredNames[(u64{ core::NameKey(*item.npcName) } << 1U) | std::to_underlying(item.direction)]
-                              : measured.at(std::to_underlying(item.string)).at(std::to_underlying(item.direction));
-    MeasuredStack& stackText = count == StackCount::Widest ? widths.widest : widths.earlier;
+std::optional<internal::MeasuredStack> Renderer::Impl::StackOf(
+    const core::TextItem& item,
+    internal::StackCount count,
+    internal::Laying laying
+) {
+    internal::StackWidths& widths =
+        item.npcName ? measuredNames[(u64{ core::NameKey(*item.npcName) } << 1U) | std::to_underlying(item.direction)]
+                     : measured.at(std::to_underlying(item.string)).at(std::to_underlying(item.direction));
+    internal::MeasuredStack& stackText = count == internal::StackCount::Widest ? widths.widest : widths.earlier;
     if (stackText.width < 0.0F) {
         StackText(
             stacked,
             strings->Text(core::StringId::LabelStack, textOptions.language),
             TextOf(item),
-            count == StackCount::Widest ? stackCount : earlierStackCount
+            count == internal::StackCount::Widest ? stackCount : earlierStackCount
         );
-        const Layout* layout =
-            laying == Laying::InBudget ? text->TryLay(stacked, item.direction) : text->Cached(stacked, item.direction);
-        if (layout == nullptr || (laying == Laying::CachedOnly && !layout->complete)) {
+        const Layout* layout = laying == internal::Laying::InBudget ? text->TryLay(stacked, item.direction)
+                                                                    : text->Cached(stacked, item.direction);
+        if (layout == nullptr || (laying == internal::Laying::CachedOnly && !layout->complete)) {
             return std::nullopt;
         }
         stackText = { .width = layout->width, .complete = layout->complete };
@@ -1013,7 +567,7 @@ LabelInput Renderer::Impl::LabelOf(
     core::LabelPriority priority,
     core::Vec2 anchor,
     const Layout& layout,
-    std::optional<MeasuredStack> stack
+    std::optional<internal::MeasuredStack> stack
 ) const {
     const f32 pixels = LabelPixels(item);
     const f32 scale = pixels / SDF_BASE_PIXELS;
@@ -1535,7 +1089,7 @@ std::expected<bool, core::Error> Renderer::ContinueScene(u64 budgetNs) {
     if (!impl.load) {
         return true;
     }
-    SceneLoad& load = *impl.load;
+    internal::SceneLoad& load = *impl.load;
     if (!load.decoding.Done()) {
         return false;
     }
