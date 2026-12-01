@@ -536,17 +536,21 @@ as decided.
 - **One ranged f32 reader (DATA-COMBAT-01, DATA-COMBAT-03, DATA-COMBAT-02's `RefuseAbilities`):** abilities, effects and
   seals read through `NarrowedF32`, `TunedF32` and `RequiredF32` in `data/internal`, which refuse a number an f32 can't
   hold (a denormal, or beyond about 3.4e38) after the key's unit scaling, by the unscaled value; the data files' headers
-  say so. Abilities refuse through `internal::RefusalAt`. The reader classes' merger stays for the low pass.
+  say so, and the seconds those files read as f64 (effects' `notice`, seals' `appear` and `fade`, abilities' cooldowns and
+  durations) are held to the same rule (`TunedNormalNumber`). Abilities refuse through `internal::RefusalAt`. The reader classes' merger stays for the low pass.
 - **Creatures' `walk_speed` and orbit are ranged (backlog audit 6):** `walk_speed` reads over 0 to `MAX_WALK_SPEED`
   (`core/game_data.hpp`), orbit radius and wobble from 0, orbit speed over any finite number, each through the shared
   reader and worded as such (an unbounded range reads "a finite number"). `MAX_WALK_SPEED` is 64 world units a tick, a
-  quarter tile: the cultivator walks 4, so it leaves room for a creature sixteen times faster, and past it a creature
-  crosses a tile within one tick.
+  quarter of the shipped map's 256-unit tile: the cultivator walks 4, so it leaves room for a creature sixteen times
+  faster. The tile size is data, so the cap alone doesn't keep a held step from skipping a tile: `game::CheckScenes`
+  also refuses a cultivator whose walk speed is above the loaded map's tile size (a speed equal to it loads).
 - **Abilities refuse what never fires (GD-TOI-COVERAGE-07, GAME-COMBAT-02, -03, -04, GD-COMBAT-SYSTEMS-12, -13, -14):**
   `healing` is refused on every ability (each one that hits targets enemies, and no ally targeting exists), an
   affliction block must match the element (`burn:` with `burn`, `poison:` with `poison`) and an affliction on a `damage`
-  ability is refused, a field an ability's kind never reads is refused (a table per kind), a fire bolt needs a speed above
-  0, flying swords need a `swords:` block with a count of at least 1. Unknown keys still only warn.
+  ability is refused, a key not among those its kind takes is refused (a table per kind: the bolt's seal would still raise, but
+  only the flying swords may carry one, the set `CheckSeals` walks), a fire bolt needs a speed above 0, flying swords
+  need a `swords:` block with a count of at least 1, and the distance and duration a dash needs are keyed on the dash
+  kind, not the movement slot (a bolt in the movement slot loads). Unknown keys still only warn.
 - **A lance's use ends on the portal tick (GAME-COMBAT-01):** `Combat::EndUses` ends flights cast on the tick and every
   queued lance strike's use (`UseEnded`), then clears the strikes; `Host::Leave` takes the tick.
 - **The cultivator stays on the world map (GAME-HOST-A-01, GAME-HOST-B-05's map half):** held walking clamps the player
@@ -555,15 +559,19 @@ as decided.
   SPECS-BUILT-B-10: ruled deliberate, the player-walk spec); GD-WORLD-SIM-06 is decided in D1.
 - **A reloaded `sight` applies (backlog audit 15):** `Host::SetData` sets the world's sight radius (at most `MAX_SIGHT`)
   from the reloaded creatures, as health follows. It lives there and not in `ApplyData`, which a load also runs and
-  which would overwrite the saved radius; the sight is hashed world state, which a reload already changes.
+  which would overwrite the saved radius; the sight is hashed world state, which a reload already changes. The radius
+  is set only when the map or the data's sight changed (a loaded save's radius survives an unrelated reload), and
+  becomes 0 when the map is gone.
 - **Seals are checked against the scene's sprite list (backlog "seal sprites"):** `game::CheckSeals` sits beside
   `CheckScenes` (it knows which scene raises which seal; each scene's own seals are in its traits, the portal's and the
   abilities' follow from the scene's flags). It refuses a seal whose flourish, emblem, script glyphs or satellites (to the
   depth `LoadSeals` bounds) a scene showing it doesn't load, naming the seal as a modder knows it. Start-up checks it
-  after the seals load, and a reload checks reloaded seals against the running data and reloaded data against the running
-  seals (`app::CheckReload`).
+  after the seals load, and a reload checks the reloaded pair together first; when it fails, the seals are refused if they
+  fail against the running data, the data if it fails against the running seals, and the data when they clash only
+  together (`app::CheckReload`).
 - **Unknown-key warnings are bounded (backlog "YAML alias amplification"):** a key an alias repeats warns once, and a
-  file's warnings stop at 100 (`MOST_WARNINGS`) with one line saying more were skipped.
+  file's warnings stop at 100 (`MOST_WARNINGS`) with one line saying more were skipped, added once even when other
+  readers' warnings took the list past 100 first.
 
 Rulings made while building it:
 
@@ -571,9 +579,9 @@ Rulings made while building it:
   once (the message carries no column; an exact record would change the reader's signature).
 - Speed and retarget speed are scaled per tick by multiplying with 1/60, not dividing; no shipped value changed, and no
   hashed value or save layout did.
-- A found gap, not fixed: the portal sits at a fixed offset from the start (`src/game/world.cpp`), so on a map small
-  enough it falls off the map and is now unreachable by walking. It went to the sweep-up backlog (the shipped map is
-  unaffected).
+- The world portal sits at a fixed offset from the start, so on a map small enough it fell off the map and was
+  unreachable by walking. It is now clamped into the map's area per axis (the user's call; the shipped portal doesn't
+  move, a test pins it). Placing it procedurally for generated maps stays open in the sweep-up backlog.
 - Each task's reviews and fixes: Minors included; release builds of linux-gcc and windows-msvc passed after both waves.
 
 ## Outcome: R11 (implemented)
