@@ -574,7 +574,7 @@ Rulings made while building it:
 - A found gap, not fixed: the portal sits at a fixed offset from the start (`src/game/world.cpp`), so on a map small
   enough it falls off the map and is now unreachable by walking. It went to the sweep-up backlog (the shipped map is
   unaffected).
-- Each task's reviews and fixes: Minors included.
+- Each task's reviews and fixes: Minors included; release builds of linux-gcc and windows-msvc passed after both waves.
 
 ## Outcome: R11 (implemented)
 
