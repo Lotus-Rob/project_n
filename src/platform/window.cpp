@@ -328,6 +328,7 @@ const WindowState& Window::Poll(u64 hiddenWaitNs, std::vector<InputEvent>& input
     PN_PROFILE_ZONE();
     WindowState& state = m_impl->state;
     inputs.clear();
+    state.focusLost = false;
     SDL_Event event;
     bool pending =
         state.visible ? SDL_PollEvent(&event) : SDL_WaitEventTimeout(&event, static_cast<i32>(hiddenWaitNs / SDL_NS_PER_MS));
@@ -378,6 +379,7 @@ const WindowState& Window::Poll(u64 hiddenWaitNs, std::vector<InputEvent>& input
                 break;
             case SDL_EVENT_WINDOW_FOCUS_LOST:
                 state.focused = false;
+                state.focusLost = true;
                 break;
             case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
             case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:

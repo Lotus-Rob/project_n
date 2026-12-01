@@ -77,15 +77,16 @@ inline constexpr f32 TRIGGER_IN_USE = 0.5F;
 class DeviceInUse {
 public:
     /// A device in use judging each stick by its own dead zone.
-    explicit DeviceInUse(core::StickDeadZones deadZones = {})
-      : m_deadZones(deadZones) {
-    }
+    explicit DeviceInUse(core::StickDeadZones deadZones = {});
 
     /// Notes the device `input` came from; true when what prompts show changed (a gamepad after the
     /// keyboard or mouse, or the other way, or a gamepad of another family). A stick counts as
     /// used only past its dead zone (either stick), judged on both axes as Bindings::Move() and Pan() judge them, each by its
     /// own dead zone, and a trigger only past TRIGGER_IN_USE. A gamepad's removal zeroes the sticks and changes nothing else.
     [[nodiscard]] bool Take(const platform::InputEvent& input);
+
+    /// Forgets where the sticks were, as a removed gamepad does: a window that lost the focus never hears them return to rest.
+    void ReleaseSticks();
 
     /// Notes where the mouse cursor is over the window (none when it isn't): its moving is the mouse
     /// in use, though no input event says so. True when what prompts show changed, as Take().

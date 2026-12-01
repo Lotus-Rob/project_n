@@ -36,6 +36,11 @@ struct StickDeadZones {
     f32 left = DEFAULT_DEAD_ZONE;
     /// The right stick's dead zone, from MIN_DEAD_ZONE to MAX_DEAD_ZONE.
     f32 right = DEFAULT_DEAD_ZONE;
+
+    /// Whether both zones are at least 0 and under 1, so a stick keeps some travel past them (what is left of 1 is divided by).
+    [[nodiscard]] constexpr bool LeavesTravel() const {
+        return left >= 0.0F && left < 1.0F && right >= 0.0F && right < 1.0F;
+    }
 };
 
 /// How a damage number moves after it appears.

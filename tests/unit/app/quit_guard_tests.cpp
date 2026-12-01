@@ -59,4 +59,15 @@ TEST_CASE("a confirmed quit leaves nothing armed") {
     CHECK_FALSE(guard.ArmedAt(START + 2).has_value());
 }
 
+TEST_CASE("a gamepad's removal disarms a guard a gamepad armed, not a key's") {
+    app::QuitGuard pad;
+    CHECK_FALSE(pad.Press(InputCode::PadStart, GamepadFamily::Nintendo, START));
+    pad.DropGamepad();
+    CHECK_FALSE(pad.ArmedAt(START).has_value());
+    app::QuitGuard key;
+    CHECK_FALSE(key.Press(InputCode::KeyEscape, GamepadFamily::Other, START));
+    key.DropGamepad();
+    CHECK(key.ArmedAt(START).has_value());
+}
+
 } // namespace

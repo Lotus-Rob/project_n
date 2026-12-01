@@ -416,6 +416,15 @@ TEST_CASE("a removal zeroes the sticks the device in use remembers") {
     CHECK(device.Used() == platform::Device::Mouse);
 }
 
+TEST_CASE("releasing the device in use zeroes the sticks it remembers") {
+    app::DeviceInUse device;
+    static_cast<void>(device.Take(Stick(InputCode::PadLeftX, 0.9F)));
+    device.ReleaseSticks();
+    static_cast<void>(device.Take({ .device = platform::Device::Mouse, .code = InputCode::MouseLeft, .pressed = true }));
+    CHECK_FALSE(device.Take(Stick(InputCode::PadLeftY, 0.15F))); // a kept 0.9 x would put the gamepad back in use
+    CHECK(device.Used() == platform::Device::Mouse);
+}
+
 TEST_CASE("each stick's dead zone is the settings'") {
     app::Bindings bindings{ core::StickDeadZones{ .left = 0.4F, .right = 0.1F } };
     static_cast<void>(bindings.Handle(Stick(InputCode::PadLeftX, 0.35F)));
