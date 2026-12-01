@@ -2571,6 +2571,30 @@ TEST_CASE("a walk-to sends the cultivator along the route") {
     CHECK(SamePoint(FootOf(*world.host, world.player), walked));
 }
 
+TEST_CASE("a cultivator that dies on its route ends the route, and the game saves and loads") {
+    const TravelWorld world = TravelWorldOf({}, true);
+    game::Host& host = *world.host;
+    WalkTo(host, 1, world.map->TileCentre(RouteRoad(*world.map)[ROUTE_TILES]));
+    TickRange(host, 2, 2);
+    REQUIRE(host.PlayerRoute().has_value());
+
+    host.Damage(world.player, test::SmallData().cultivator.health + 1, 3);
+    const u64 dying = test::SmallData().combat.dyingTicks;
+    TickRange(host, 4, 3 + dying + 1); // it dissolves first, then is gone
+    REQUIRE(host.Player() == core::StableId{});
+    REQUIRE_FALSE(host.PlayerRoute().has_value());
+
+    const u64 months = host.Months();
+    test::StepMonth(host, 5 + dying);
+    CHECK(host.Months() == months + 1);
+
+    std::vector<std::byte> bytes;
+    core::Writer writer{ bytes };
+    host.Save(writer);
+    core::Reader reader{ bytes };
+    CHECK(host.Load(reader, 5 + dying));
+}
+
 /// A cultivator walking a route along StaircaseWorld()'s road towards its far city, stopped on the route's road tile
 /// whose centre stands farthest off the road's curve.
 struct CornerWalk {

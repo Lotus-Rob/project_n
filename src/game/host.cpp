@@ -1125,6 +1125,8 @@ void Host::Tick(const core::TickCounters& counters, const core::TickInput& input
     if (m_player != core::StableId{} && !world.state.DomainOf(m_player)) {
         PN_LOG_INFO("tick {}: the player's cultivator died and is gone", counters.simulation);
         m_player = {};
+        m_route.reset(); // a route belongs to the cultivator that walks it
+        RestartDrawnShift();
     }
     WorldContext context = LiveContext();
     for (u32 index = 0; index < respawns; ++index) {
