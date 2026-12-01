@@ -871,7 +871,9 @@ std::expected<void, HostRefusal> CheckScene(
     }
     if (routeMap != nullptr && scene.player != core::StableId{} &&
         !core::Contains(MapArea(*routeMap), state[ACTIVE].Entities().get<Body>(state[ACTIVE].Find(scene.player)).current)) {
-        return Refuse(SECTION, Refused::OffMap, std::format("player {} stands off the map", std::to_underlying(scene.player)));
+        return Refuse(
+            SECTION, Refused::PlayerOffMap, std::format("player {} stands off the map", std::to_underlying(scene.player))
+        );
     }
     if (!RouteFits(scene.route, scene.player, routeMap, running.worldTicks)) {
         return Refuse(SECTION, Refused::RouteDoesntFit);
@@ -1967,6 +1969,7 @@ core::LoadFailure FailureOf(Refused reason) {
         Malformed,    // AimsAtMissing
         Malformed,    // FlashesStartLate
         Malformed,    // SealsStartLate
+        Malformed,    // PlayerOffMap
     });
     static_assert(KINDS.size() == REFUSED_REASONS, "a kind for every check");
     return KINDS.at(std::to_underlying(reason));
@@ -2010,6 +2013,7 @@ std::string Describe(const HostRefusal& refusal) {
         "holds a volley aiming at a living target that is no creature there",
         "holds a flash that starts after the save was made",
         "holds a seal that starts after the save was made",
+        "has the player standing off its map",
     });
     static_assert(FAILED.size() == REFUSED_REASONS, "words for every check");
     std::string text =

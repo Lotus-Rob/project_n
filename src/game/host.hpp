@@ -135,7 +135,7 @@ enum class Refused : u8 {
     Combat,               ///< The fight is malformed (Combat::Load()).
     TrailingBytes,        ///< Bytes follow the end of the state.
     Inconsistent,         ///< Its entities' components don't fit together.
-    OffMap,               ///< Its NPCs, clock, pause, place, explored tiles, sight or world-map player don't fit its map.
+    OffMap,               ///< Its NPCs, clock, pause, place, explored tiles or sight don't fit its map.
     RelationshipsOutside, ///< A relationship names an NPC in neither domain (Relationships::Within()).
     OnPortal,             ///< The place the cultivator comes back to on the world map lies in its portal's step area.
     PlayerMissing,        ///< The player names no entity of the scene with a body.
@@ -143,10 +143,11 @@ enum class Refused : u8 {
     AimsAtMissing,        ///< A volley aims at a living target that is no creature there.
     FlashesStartLate,     ///< A flash starts after the tick the save was made at.
     SealsStartLate,       ///< A seal starts after the tick the save was made at.
+    PlayerOffMap,         ///< The scene shows the world map and its player stands off it.
 };
-/// How many reasons Refused names (SealsStartLate is the last): FailureOf() and Describe() hold an entry for each, so a
+/// How many reasons Refused names (PlayerOffMap is the last): FailureOf() and Describe() hold an entry for each, so a
 /// reason appended moves the last named here.
-inline constexpr u8 REFUSED_REASONS = static_cast<u8>(std::to_underlying(Refused::SealsStartLate) + 1U);
+inline constexpr u8 REFUSED_REASONS = static_cast<u8>(std::to_underlying(Refused::PlayerOffMap) + 1U);
 
 /// Why Host::Read() refused a save: the section, the first check it failed there and what the check found, in words.
 struct HostRefusal {
