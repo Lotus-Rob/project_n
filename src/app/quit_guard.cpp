@@ -14,6 +14,12 @@ bool QuitGuard::Press(platform::InputCode code, platform::GamepadFamily family, 
     return false;
 }
 
+void QuitGuard::DropGamepad() {
+    if (m_armed && platform::DeviceOf(m_armed->code) == platform::Device::Gamepad) {
+        m_armed.reset();
+    }
+}
+
 std::optional<QuitGuard::Armed> QuitGuard::ArmedAt(u64 nowNs) const {
     if (m_armed && nowNs >= m_armedNs && nowNs - m_armedNs < QUIT_CONFIRM_NS) {
         return m_armed;

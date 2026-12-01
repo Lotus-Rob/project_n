@@ -11,6 +11,7 @@
 #include "app/camera_path.hpp"
 #include "app/cast.hpp"
 #include "app/damage_numbers.hpp"
+#include "app/focus_watch.hpp"
 #include "app/fog_fade.hpp"
 #include "app/game.hpp"
 #include "app/hud.hpp"
@@ -263,8 +264,8 @@ private:
     // Asks the logic thread to stop and waits for it; once is as good as many.
     void StopLogic();
     void RunLogic(const std::stop_token& stop, GameSetup setup);
-    // Lets go of held movement and pan when the focus goes, once.
-    void NoteFocus(bool focused);
+    // Lets go of held movement, stick positions and pan when the focus goes, once, even when it came back within the poll.
+    void NoteFocus(const platform::WindowState& state);
     void HandleInput(const platform::WindowState& state);
     void NoteDevice(const platform::InputEvent& input);
     // A quit press: the second within QUIT_CONFIRM_NS quits, the first arms the guard.
@@ -356,7 +357,7 @@ private:
     PathMonthStep m_monthStep;                               // `--month-step-at`'s one step
     DataWatch m_dataWatch;
     DeviceInUse m_device{ m_options.settings.deadZones };
-    bool m_focused = true; // whether the window had the focus at the last frame
+    FocusWatch m_focus;
     bool m_quit = false;
     bool m_showcase = true; // whether the arena's showcase seals are drawn (F8)
     bool m_debugSight =

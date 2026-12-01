@@ -29,6 +29,9 @@ public:
     /// True when this press confirms (any quit input, `nowNs` within [armed, armed + QUIT_CONFIRM_NS)); else arms it.
     [[nodiscard]] bool Press(platform::InputCode code, platform::GamepadFamily family, u64 nowNs);
 
+    /// Disarms a guard a gamepad's input armed (its prompt names a button of hardware that is gone); a key's stays.
+    void DropGamepad();
+
     /// The arming press while the window is open at `nowNs`.
     [[nodiscard]] std::optional<Armed> ArmedAt(u64 nowNs) const;
 

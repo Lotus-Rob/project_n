@@ -623,13 +623,11 @@ void App::ApplyEffects(const core::Effects& effects) {
     m_hud.SetEffects(effects);
 }
 
-void App::NoteFocus(bool focused) {
-    if (focused == m_focused) {
-        return;
-    }
-    m_focused = focused;
-    if (!focused) {
+void App::NoteFocus(const platform::WindowState& state) {
+    if (m_focus.Take(state.focused, state.focusLost)) {
         m_bindings.ReleaseAll();
+        m_device.ReleaseSticks();
+        m_camera.LoseFocus();
         PN_LOG_INFO("the window lost the focus: held movement and camera pan let go");
     }
 }
@@ -694,7 +692,7 @@ void App::HandleInput(const platform::WindowState& state) {
         m_drag.End(); // after this frame's presses too: a button's release may never come while paused
     }
     // After the frame's events: a stick event pumped in the same frame as the focus loss would deflect the stick again.
-    NoteFocus(state.focused);
+    NoteFocus(state);
     SteerCursor();
     SendHeld();
 }
@@ -749,6 +747,9 @@ void App::AskToQuit(const platform::InputEvent& input) {
 }
 
 void App::NoteDevice(const platform::InputEvent& input) {
+    if (input.code == platform::InputCode::PadRemoved) {
+        m_quitGuard.DropGamepad(); // its prompt would name a button of hardware that is gone
+    }
     if (m_device.Take(input)) {
         PN_LOG_INFO("prompts for {}", DeviceName(m_device.Used(), m_device.Family()));
         NameSlotControls();

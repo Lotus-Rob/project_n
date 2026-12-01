@@ -26,6 +26,7 @@ constexpr std::array SLOT_CONTROLS{
     SlotControl{ .control = Control::Special4, .slot = core::Slot::Special4 },
     SlotControl{ .control = Control::Ultimate, .slot = core::Slot::Ultimate },
 };
+static_assert(SLOT_CONTROLS.size() == core::SLOTS, "ControlOf() finds a control for every slot");
 
 } // namespace
 
@@ -41,7 +42,7 @@ std::optional<core::Slot> SlotOf(Control control) {
 Control ControlOf(core::Slot slot) {
     const std::span controls{ SLOT_CONTROLS };
     const auto found = std::ranges::find(controls, slot, &SlotControl::slot);
-    return found == controls.end() ? Control::Primary : found->control; // every slot has one
+    return found == controls.end() ? Control::Primary : found->control; // the table has every slot
 }
 
 bool SelectsInstead(Control control, bool combat, bool alt) {

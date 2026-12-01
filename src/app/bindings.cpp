@@ -1,5 +1,6 @@
 #include "app/bindings.hpp"
 
+#include "core/assert.hpp"
 #include "core/cxx23.hpp" // IWYU pragma: keep
 #include "core/profile.hpp"
 
@@ -118,6 +119,7 @@ Bindings::Bindings(core::StickDeadZones deadZones)
       { .code = InputCode::KeyF8, .control = Control::ToggleShowcase },
       { .code = InputCode::KeyF10, .control = Control::PlayReplay },
   } {
+    PN_ASSERT(deadZones.LeavesTravel(), "a dead zone is at least 0 and under 1");
 }
 
 std::optional<ControlEvent> Bindings::Handle(const platform::InputEvent& input) {
@@ -176,11 +178,15 @@ std::optional<ControlEvent> Bindings::Handle(const platform::InputEvent& input) 
     };
 }
 
+DeviceInUse::DeviceInUse(core::StickDeadZones deadZones)
+  : m_deadZones{ deadZones } {
+    PN_ASSERT(deadZones.LeavesTravel(), "a dead zone is at least 0 and under 1");
+}
+
 bool DeviceInUse::Take(const platform::InputEvent& input) {
     PN_PROFILE_ZONE();
     if (input.code == InputCode::PadRemoved) {
-        m_stick = {};
-        m_rightStick = {};
+        ReleaseSticks();
         return false;
     }
     if ((input.code == InputCode::PadLeftTrigger || input.code == InputCode::PadRightTrigger) &&
@@ -202,6 +208,11 @@ bool DeviceInUse::Take(const platform::InputEvent& input) {
     m_device = input.device;
     m_family = input.family;
     return !same;
+}
+
+void DeviceInUse::ReleaseSticks() {
+    m_stick = {};
+    m_rightStick = {};
 }
 
 bool DeviceInUse::TakeCursor(std::optional<core::Vec2> cursor) {

@@ -52,6 +52,8 @@ struct WindowState {
     bool visible = true;
     /// The window has the keyboard focus.
     bool focused = true;
+    /// The window lost the keyboard focus during the last Poll, though it may have it again (`focused`).
+    bool focusLost = false;
     /// The window is minimised (unlike `visible`, not merely covered by another window).
     bool minimised = false;
     /// The window's width in window coordinates, the ones InputEvent::position uses.
