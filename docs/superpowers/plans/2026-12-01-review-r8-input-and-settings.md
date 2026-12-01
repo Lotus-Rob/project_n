@@ -8,7 +8,7 @@
 
 **Tech Stack:** C++23, SDL3, yaml-cpp, doctest.
 
-**Status:** draft, for the user's review.
+**Status:** approved 2026-12-01; amended by the rulings in Outcome: R8.
 
 **Spec:** `docs/superpowers/specs/2026-11-25-review-mediums-design.md`, area **R8. Input and settings** (full; plan only), and its rows in "Backlog items folded into the areas" (audit 5: the held camera pan ignores focus). Findings, all in `docs/reviews/2026-11-25-full-codebase-review/`: X-ACCESSIBILITY-01, X-ACCESSIBILITY-03, X-ACCESSIBILITY-05 (+ DATA-YAML-CORE-01), DATA-YAML-CORE-08 (low), X-TEXT-L10N-03.
 
@@ -93,9 +93,9 @@ implementer: sonnet · review: full
 
 **Interfaces:**
 - Produces, in `src/core/settings.hpp`:
-  - `struct StickDeadZones { f32 left = DEFAULT_DEAD_ZONE; f32 right = DEFAULT_DEAD_ZONE; bool operator==(const StickDeadZones&) const = default; };` with `inline constexpr f32 DEFAULT_DEAD_ZONE = 0.2F; MIN_DEAD_ZONE = 0.05F; MAX_DEAD_ZONE = 0.9F;` (doc: a stick pushed less far than this, of its full travel, is at rest).
+  - `struct StickDeadZones { f32 left = DEFAULT_DEAD_ZONE; f32 right = DEFAULT_DEAD_ZONE; };` with `inline constexpr f32 DEFAULT_DEAD_ZONE = 0.2F; MIN_DEAD_ZONE = 0.05F; MAX_DEAD_ZONE = 0.9F;` (doc: a stick pushed less far than this, of its full travel, is at rest).
   - `inline constexpr f32 MIN_TEXT_SCALE = 0.75F; MAX_TEXT_SCALE = 2.0F;`
-  - `Settings` gains `f32 textScale = 1.0F; bool reduceMotion = false; bool reduceFlashing = false; StickDeadZones deadZones{};` and `bool operator==(const Settings&) const = default;` (needs `UiColours` comparable; add its defaulted `==` if missing). The `uiColours` doc keeps saying `settings.yaml` doesn't hold it yet.
+  - `Settings` gains `f32 textScale = 1.0F; bool reduceMotion = false; bool reduceFlashing = false; StickDeadZones deadZones{};` (no `operator==`: a defaulted one on floats trips `-Wfloat-equal`). The `uiColours` doc keeps saying `settings.yaml` doesn't hold it yet.
 - YAML keys (flat, as today): `text_scale`, `reduce_motion`, `reduce_flashing`, `left_stick_dead_zone`, `right_stick_dead_zone`; `edge_pan` is now written.
 
 - [ ] **Step 1: Write the failing tests**
