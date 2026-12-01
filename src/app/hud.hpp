@@ -123,6 +123,13 @@ public:
         std::vector<gfx::HudLine>& lines
     );
 
+    /// Appends to `lines` the quit prompt, "Press `control` again to quit" (`control` named in the HUD's language), laid out
+    /// on the notice's row exactly as BuildNotice() lays a notice out, in HudText (the ink, as the date line's, with
+    /// neither outline nor shadow). Nothing is laid out again until `control`, `width`, the text options or the layout
+    /// change. The prompt is drawn instead of the notice, which it holds: a notice showing when the prompt covers it gets
+    /// its full time again from the next BuildNotice(). The text lives in the HUD, valid until the next BuildQuitPrompt().
+    void BuildQuitPrompt(core::StringId control, u32 width, const TextWidth& textWidth, std::vector<gfx::HudLine>& lines);
+
     /// The date line's box from the last BuildDate(), in target pixels: what a click pauses by (DateLineClick()). None
     /// while no date line shows.
     [[nodiscard]] std::optional<core::Rect> DateLineArea() const;
@@ -142,7 +149,7 @@ private:
     std::optional<core::Rect> m_dateArea = std::nullopt;
     std::string m_date; // the date line's text, kept likewise
     std::string m_seconds;
-    // One row of the notice's text: its bytes of m_noticeText and where it starts, centred.
+    // One row of the notice's text: its bytes of its NoticeLayout's text and where it starts, centred.
     struct NoticeRow {
         std::size_t begin;
         std::size_t length;
@@ -156,12 +163,32 @@ private:
         core::Language language = core::Language::English;
         [[nodiscard]] bool operator==(const NoticeKey&) const = default;
     };
-    // Lays m_noticeText out in rows no wider than the target's `width` less the insets, breaking at spaces (and between
+    // A line of text on the notice's row: its text, and the rows it is laid out in.
+    struct NoticeLayout {
+        std::string text;
+        std::vector<NoticeRow> rows;
+    };
+    // Lays `layout`'s text out in rows no wider than the target's `width` less the insets, breaking at spaces (and between
     // Chinese characters), so no word of a reason is cut off.
-    void LayNotice(f32 width, const TextWidth& textWidth);
+    void LayNotice(NoticeLayout& layout, f32 width, const TextWidth& textWidth) const;
+    // Appends `layout`'s rows to `lines` from the row under the date line's, in `colour`.
+    void AppendNoticeRows(const NoticeLayout& layout, u32 colour, std::vector<gfx::HudLine>& lines) const;
+    // The ink for text over the ground: the date line's.
+    [[nodiscard]] u32 PlainColour() const;
 
-    std::string m_noticeText; // the notice's text, kept likewise
-    std::vector<NoticeRow> m_noticeRows;
+    NoticeLayout m_notice; // the notice's text and rows, kept likewise
+    NoticeLayout m_prompt; // the quit prompt's
+    // What the prompt was laid out for.
+    struct PromptKey {
+        core::StringId control = core::StringId::KeyEscape;
+        u32 width = 0;
+        u32 scaleBits = 0;
+        core::Language language = core::Language::English;
+        [[nodiscard]] bool operator==(const PromptKey&) const = default;
+    };
+    std::optional<PromptKey> m_promptKey = std::nullopt;
+    bool m_noticeLive = false;  // whether the last BuildNotice() drew the notice
+    bool m_promptDrawn = false; // whether a prompt was drawn since then, covering it
     std::optional<NoticeKey> m_noticeKey = std::nullopt;
     u64 m_noticeSerial = 0;  // the last notice's serial: a new one starts the notice
     u64 m_noticeStartNs = 0; // when that notice started, on the frame's clock

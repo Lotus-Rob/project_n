@@ -89,6 +89,7 @@ enum class StringId : u16 {     // NOLINT(performance-enum-size): data strings n
     NoticeSaveFailed,    ///< The notice after a save failed: `{reason}` is filled in (FillReason()).
     NoticeLoadFailed,    ///< The notice after a load was refused: `{reason}` is filled in.
     NoticeLoadedBackup,  ///< The notice after a load read the backup save.
+    QuitConfirm,         ///< The prompt after a first quit press: `{control}` is filled in (FillControl()).
     ReasonNoFolder,      ///< A failed save's or load's reason: there is no folder for saves.
     ReasonDiskFull,      ///< A failed save's reason: the disk is full.
     ReasonNotAllowed,    ///< A failed save's reason: the save folder can't be written.
@@ -101,7 +102,7 @@ enum class StringId : u16 {     // NOLINT(performance-enum-size): data strings n
     ReasonMalformed,     ///< A refused load's reason: the save is malformed.
 };
 /// How many strings StringId names.
-inline constexpr std::size_t STRINGS = 74;
+inline constexpr std::size_t STRINGS = 75;
 /// The most strings a table holds, named and data together: StringId is 16 bits.
 inline constexpr std::size_t MOST_STRINGS = 0xFFFF;
 /// Each StringId's name in strings.yaml, in StringId's order.
@@ -169,6 +170,7 @@ inline constexpr std::array<std::string_view, STRINGS> STRING_NAMES{ { "cultivat
                                                                        "notice_save_failed",
                                                                        "notice_load_failed",
                                                                        "notice_loaded_backup",
+                                                                       "quit_confirm",
                                                                        "reason_no_folder",
                                                                        "reason_disk_full",
                                                                        "reason_not_allowed",

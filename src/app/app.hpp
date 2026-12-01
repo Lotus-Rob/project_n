@@ -14,6 +14,7 @@
 #include "app/fog_fade.hpp"
 #include "app/game.hpp"
 #include "app/hud.hpp"
+#include "app/quit_guard.hpp"
 #include "app/target_cursor.hpp"
 #include "app/view.hpp"
 #include "core/animations.hpp"
@@ -266,6 +267,8 @@ private:
     void NoteFocus(bool focused);
     void HandleInput(const platform::WindowState& state);
     void NoteDevice(const platform::InputEvent& input);
+    // A quit press: the second within QUIT_CONFIRM_NS quits, the first arms the guard.
+    void AskToQuit(const platform::InputEvent& input);
     // Has the HUD name each slot's control for the device in use; called when that changes, never per frame.
     void NameSlotControls();
     // Sends the held input when it changed: the player's Move, or `--camera-path`'s while it runs, timing its press.
@@ -317,6 +320,7 @@ private:
     u64 m_startNs;
     u64 m_nextBurstNs;       // when `--burst`'s next burst is sent, in wall time (platform::NowNs())
     u64 m_nextCastNs;        // when `--cast-swords` next casts, at the earliest, likewise
+    QuitGuard m_quitGuard;   // a first Escape or Start arms it, a second quits
     DamageNumbers m_numbers; // as m_options.settings say
     Hud m_hud;               // likewise
     CastLatency m_swordsLatency{ core::AbilityKind::FlyingSwords };

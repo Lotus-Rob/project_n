@@ -101,6 +101,7 @@ Bindings::Bindings(core::StickDeadZones deadZones)
       { .code = InputCode::KeyMinus, .control = Control::Zoom, .direction = MOVE_LEFT },
       { .code = InputCode::KeyEquals, .control = Control::Zoom, .direction = MOVE_RIGHT },
       { .code = InputCode::KeyEscape, .control = Control::Quit },
+      { .code = InputCode::PadStart, .control = Control::Quit },
       { .code = InputCode::KeyP, .control = Control::PauseWorld },
       { .code = InputCode::PadBack, .control = Control::PauseWorld },
       { .code = InputCode::KeyT, .control = Control::TargetCursor },

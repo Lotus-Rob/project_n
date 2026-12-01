@@ -662,7 +662,7 @@ void App::HandleInput(const platform::WindowState& state) {
             continue;
         }
         if (control->control == Control::Quit) {
-            m_quit = true;
+            AskToQuit(input);
         }
         else if (TakeDisplayToggle(control->control) || TakeCursorControl(control->control)) {
             continue;
@@ -737,6 +737,15 @@ bool App::SteerCamera(const ControlEvent& control) {
         return true;
     }
     return false;
+}
+
+void App::AskToQuit(const platform::InputEvent& input) {
+    if (m_quitGuard.Press(input.code, input.family, platform::NowNs())) {
+        m_quit = true;
+    }
+    else {
+        PN_LOG_INFO("quit asked: press again within {} s to quit", QUIT_CONFIRM_NS / core::NS_PER_SECOND);
+    }
 }
 
 void App::NoteDevice(const platform::InputEvent& input) {
@@ -1010,14 +1019,17 @@ std::expected<void, Failure> App::Present(const platform::WindowState& state) {
                 [this](std::string_view text) { return m_renderer.HudLineWidth(text); },
                 m_hudLines
             );
-            // On wall time, paused or not: the notice is the player's, not the world's.
-            m_hud.BuildNotice(
-                drawn.notice,
-                platform::NowNs(),
-                static_cast<u32>(std::max(state.width, 0)),
-                [this](std::string_view text) { return m_renderer.HudLineWidth(text); },
-                m_hudLines
-            );
+            // On wall time, paused or not: the notice is the player's, not the world's. The quit prompt takes its row while
+            // the guard is armed.
+            const u64 wallNs = platform::NowNs();
+            const u32 targetWidth = static_cast<u32>(std::max(state.width, 0));
+            const auto lineWidth = [this](std::string_view text) { return m_renderer.HudLineWidth(text); };
+            if (const std::optional<core::StringId> control = QuitPromptControl(m_quitGuard, wallNs)) {
+                m_hud.BuildQuitPrompt(*control, targetWidth, lineWidth, m_hudLines);
+            }
+            else {
+                m_hud.BuildNotice(drawn.notice, wallNs, targetWidth, lineWidth, m_hudLines);
+            }
             // Labels and the fog on the frame clock, which runs while the game is paused; numbers on the render clock, which
             // holds.
             const f64 frameSeconds = m_frameClock.Advance(platform::NowNs());

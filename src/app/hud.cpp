@@ -115,11 +115,13 @@ void Hud::SetColours(const core::UiColours& colours) {
 void Hud::SetEffects(const core::Effects& effects) {
     m_layout = effects.hud;
     m_noticeKey.reset(); // the notice's rows depend on the layout
+    m_promptKey.reset();
 }
 
 void Hud::SetTextOptions(const gfx::TextOptions& text) {
     m_text = text;
     m_noticeKey.reset(); // the notice's rows depend on the text options
+    m_promptKey.reset();
 }
 
 void Hud::Play(const core::Event& event, f64 renderTick) {
@@ -267,53 +269,79 @@ void Hud::BuildNotice(
         m_noticeSerial = notice.serial;
         m_noticeStartNs = nowNs;
     }
+    else if (m_promptDrawn && m_noticeLive) {
+        m_noticeStartNs = nowNs; // the prompt covered it: it shows its full time from here
+    }
+    m_promptDrawn = false;
     const bool shown = notice.kind != core::NoticeKind::None &&
                        static_cast<f64>(nowNs - std::min(nowNs, m_noticeStartNs)) < m_layout.noticeSeconds * NS_PER_SECOND;
+    m_noticeLive = shown;
     if (!shown) {
         return;
     }
     const bool failure = notice.kind == core::NoticeKind::SaveFailed || notice.kind == core::NoticeKind::LoadRefused;
-    // Over the ground, as the date line is: the ink when the text has neither outline nor shadow. A failure's colour is
-    // extra: its words carry the meaning.
-    const u32 text = m_colours.Of(core::UiColour::HudText);
-    const bool inked = !m_text.outline && !m_text.shadow;
-    const u32 plain = inked ? core::ScaledColour(m_colours.Of(core::UiColour::TextInk), core::OpacityOf(text)) : text;
     const NoticeKey key{
         .serial = notice.serial, .width = width, .scaleBits = std::bit_cast<u32>(m_text.scale), .language = m_text.language
     };
     if (m_noticeKey != key) {
         if (notice.kind == core::NoticeKind::SaveFailed) {
             const core::StringId reason = SAVE_REASONS.at(std::to_underlying(notice.saveFailure));
-            core::FillReason(m_noticeText, Text(core::StringId::NoticeSaveFailed), Text(reason));
+            core::FillReason(m_notice.text, Text(core::StringId::NoticeSaveFailed), Text(reason));
         }
         else if (notice.kind == core::NoticeKind::LoadRefused) {
             const core::StringId reason = LOAD_REASONS.at(std::to_underlying(notice.loadFailure));
-            core::FillReason(m_noticeText, Text(core::StringId::NoticeLoadFailed), Text(reason));
+            core::FillReason(m_notice.text, Text(core::StringId::NoticeLoadFailed), Text(reason));
         }
         else {
-            m_noticeText = Text(
+            m_notice.text = Text(
                 notice.kind == core::NoticeKind::LoadedBackup ? core::StringId::NoticeLoadedBackup : core::StringId::NoticeSaved
             );
         }
-        LayNotice(static_cast<f32>(width), textWidth);
+        LayNotice(m_notice, static_cast<f32>(width), textWidth);
         m_noticeKey = key;
     }
+    // A failure's colour is extra: its words carry the meaning.
+    AppendNoticeRows(m_notice, failure ? m_colours.Of(core::UiColour::HudWarning) : PlainColour(), lines);
+}
+
+void Hud::BuildQuitPrompt(core::StringId control, u32 width, const TextWidth& textWidth, std::vector<gfx::HudLine>& lines) {
+    PN_PROFILE_ZONE();
+    m_promptDrawn = true;
+    const PromptKey key{
+        .control = control, .width = width, .scaleBits = std::bit_cast<u32>(m_text.scale), .language = m_text.language
+    };
+    if (m_promptKey != key) {
+        core::FillControl(m_prompt.text, Text(core::StringId::QuitConfirm), Text(control));
+        LayNotice(m_prompt, static_cast<f32>(width), textWidth);
+        m_promptKey = key;
+    }
+    AppendNoticeRows(m_prompt, PlainColour(), lines);
+}
+
+u32 Hud::PlainColour() const {
+    // Over the ground, as the date line is: the ink when the text has neither outline nor shadow.
+    const u32 text = m_colours.Of(core::UiColour::HudText);
+    const bool inked = !m_text.outline && !m_text.shadow;
+    return inked ? core::ScaledColour(m_colours.Of(core::UiColour::TextInk), core::OpacityOf(text)) : text;
+}
+
+void Hud::AppendNoticeRows(const NoticeLayout& layout, u32 colour, std::vector<gfx::HudLine>& lines) const {
     // On the row below the date line's, so the two never meet.
     const f32 rowHeight = m_layout.lineHeight * m_text.scale;
     f32 top = m_layout.dateInset + rowHeight;
-    for (const NoticeRow& row : m_noticeRows) {
+    for (const NoticeRow& row : layout.rows) {
         lines.push_back(
-            { .text = std::string_view{ m_noticeText }.substr(row.begin, row.length),
+            { .text = std::string_view{ layout.text }.substr(row.begin, row.length),
               .topLeft = { .x = row.left, .y = top },
-              .colour = failure ? m_colours.Of(core::UiColour::HudWarning) : plain }
+              .colour = colour }
         );
         top += rowHeight;
     }
 }
 
-void Hud::LayNotice(f32 width, const TextWidth& textWidth) {
-    m_noticeRows.clear();
-    const std::string_view all = m_noticeText;
+void Hud::LayNotice(NoticeLayout& layout, f32 width, const TextWidth& textWidth) const {
+    layout.rows.clear();
+    const std::string_view all = layout.text;
     const f32 room = std::max(width - (BOTH_SIDES * m_layout.dateInset), 1.0F);
     const auto trimmed = [&all](std::size_t start, std::size_t end) {
         while (end > start && all[end - 1] == ' ') {
@@ -341,7 +369,7 @@ void Hud::LayNotice(f32 width, const TextWidth& textWidth) {
             end = fits < all.size() ? fits : first;
         }
         const std::string_view row = trimmed(start, end);
-        m_noticeRows.push_back({ .begin = start, .length = row.size(), .left = (width - textWidth(row)) * HALF });
+        layout.rows.push_back({ .begin = start, .length = row.size(), .left = (width - textWidth(row)) * HALF });
         start = end;
     }
 }

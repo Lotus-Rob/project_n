@@ -328,6 +328,15 @@ TEST_CASE("P and the gamepad's Back pause the world") {
     CHECK(pad.value_or(app::ControlEvent{}).control == app::Control::PauseWorld);
 }
 
+TEST_CASE("the gamepad's Start asks to quit") {
+    app::Bindings bindings;
+    const std::optional<app::ControlEvent> pad =
+        bindings.Handle({ .device = platform::Device::Gamepad, .code = InputCode::PadStart, .pressed = true, .value = 1.0F });
+    REQUIRE(pad.has_value());
+    CHECK(pad.value_or(app::ControlEvent{}).control == app::Control::Quit);
+    CHECK(pad.value_or(app::ControlEvent{}).pressed);
+}
+
 platform::InputEvent Pad(InputCode code, bool pressed) {
     return { .device = platform::Device::Gamepad, .code = code, .pressed = pressed, .value = pressed ? 1.0F : 0.0F };
 }
