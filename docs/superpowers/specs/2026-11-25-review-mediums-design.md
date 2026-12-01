@@ -555,7 +555,7 @@ as decided.
   queued lance strike's use (`UseEnded`), then clears the strikes; `Host::Leave` takes the tick.
 - **The cultivator stays on the world map (GAME-HOST-A-01, GAME-HOST-B-05's map half):** held walking clamps the player
   into the map's area per axis on world-map scenes, a load refuses a kept place off the map, and a world-map scene's
-  player body off the map is refused as `Refused::OffMap`. Terrain stays walkable over (GAME-HOST-B-05's terrain half and
+  player body off the map is refused as `Refused::PlayerOffMap`. Terrain stays walkable over (GAME-HOST-B-05's terrain half and
   SPECS-BUILT-B-10: ruled deliberate, the player-walk spec); GD-WORLD-SIM-06 is decided in D1.
 - **A reloaded `sight` applies (backlog audit 15):** `Host::SetData` sets the world's sight radius (at most `MAX_SIGHT`)
   from the reloaded creatures, as health follows. It lives there and not in `ApplyData`, which a load also runs and
