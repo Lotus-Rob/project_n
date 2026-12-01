@@ -8,8 +8,6 @@
 #include "core/types.hpp"
 #include "core/vec2.hpp"
 
-#include <algorithm>
-#include <array>
 #include <expected>
 #include <filesystem>
 #include <functional>
@@ -155,20 +153,21 @@ enum class InputCode : u8 {
     PadRemoved,
 };
 
-/// The device `code` is read from.
+/// The device `code` is read from. A switch over every code can't satisfy both -Wswitch-default and
+/// -Wcovered-switch-default, so a new Pad code is added to the gamepad list here (a test names the device of each kind).
 [[nodiscard]] constexpr Device DeviceOf(InputCode code) {
-    constexpr std::array MOUSE{ InputCode::MouseLeft, InputCode::MouseRight, InputCode::MouseMiddle, InputCode::MouseWheel };
-    constexpr std::array PAD{
-        InputCode::PadLeftX,    InputCode::PadLeftY,       InputCode::PadLeftShoulder, InputCode::PadRightShoulder,
-        InputCode::PadRightX,   InputCode::PadRightY,      InputCode::PadRightStick,   InputCode::PadBack,
-        InputCode::PadSouth,    InputCode::PadNorth,       InputCode::PadDpadUp,       InputCode::PadDpadDown,
-        InputCode::PadDpadLeft, InputCode::PadDpadRight,   InputCode::PadStart,        InputCode::PadEast,
-        InputCode::PadWest,     InputCode::PadLeftTrigger, InputCode::PadRightTrigger, InputCode::PadRemoved,
-    };
-    if (std::ranges::contains(PAD, code)) {
-        return Device::Gamepad;
+    if (code == InputCode::MouseLeft || code == InputCode::MouseRight || code == InputCode::MouseMiddle ||
+        code == InputCode::MouseWheel) {
+        return Device::Mouse;
     }
-    return std::ranges::contains(MOUSE, code) ? Device::Mouse : Device::Keyboard;
+    const bool pad = code == InputCode::PadLeftX || code == InputCode::PadLeftY || code == InputCode::PadLeftShoulder ||
+                     code == InputCode::PadRightShoulder || code == InputCode::PadRightX || code == InputCode::PadRightY ||
+                     code == InputCode::PadRightStick || code == InputCode::PadBack || code == InputCode::PadSouth ||
+                     code == InputCode::PadNorth || code == InputCode::PadDpadUp || code == InputCode::PadDpadDown ||
+                     code == InputCode::PadDpadLeft || code == InputCode::PadDpadRight || code == InputCode::PadStart ||
+                     code == InputCode::PadEast || code == InputCode::PadWest || code == InputCode::PadLeftTrigger ||
+                     code == InputCode::PadRightTrigger || code == InputCode::PadRemoved;
+    return pad ? Device::Gamepad : Device::Keyboard;
 }
 
 /// One input from the player: a button pressed or released, a stick moved, the wheel turned. Key

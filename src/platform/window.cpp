@@ -107,14 +107,14 @@ InputEvent WheelInput(const SDL_MouseWheelEvent& wheel) {
 }
 
 std::optional<InputEvent> AxisInput(const SDL_GamepadAxisEvent& axis) {
+    constexpr f32 AXIS_MAX = 32'767.0F;
     InputCode code = InputCode::PadLeftX;
     if (axis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || axis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) {
-        constexpr f32 TRIGGER_MAX = 32'767.0F;
         return InputEvent{ .device = Device::Gamepad,
                            .family = FamilyOf(axis.which),
                            .code = axis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER ? InputCode::PadLeftTrigger
                                                                               : InputCode::PadRightTrigger,
-                           .value = std::clamp(static_cast<f32>(axis.value) / TRIGGER_MAX, 0.0F, 1.0F) };
+                           .value = std::clamp(static_cast<f32>(axis.value) / AXIS_MAX, 0.0F, 1.0F) };
     }
     if (axis.axis == SDL_GAMEPAD_AXIS_LEFTY) {
         code = InputCode::PadLeftY;
@@ -128,7 +128,6 @@ std::optional<InputEvent> AxisInput(const SDL_GamepadAxisEvent& axis) {
     else if (axis.axis != SDL_GAMEPAD_AXIS_LEFTX) {
         return std::nullopt;
     }
-    constexpr f32 AXIS_MAX = 32'767.0F;
     return InputEvent{ .device = Device::Gamepad,
                        .family = FamilyOf(axis.which),
                        .code = code,
