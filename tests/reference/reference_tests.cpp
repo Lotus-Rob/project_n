@@ -227,8 +227,14 @@ core::Snapshot Published(
     u64 tick = 0,
     const std::optional<core::Rect>& view = std::nullopt
 ) {
+    // Every publish has its own sequence, as core::Logic's do, so the renderer uploads a different snapshot's instances
+    // instead of drawing the last one's. The step leaves room for the derived snapshots that add to it.
+    constexpr u64 FIRST_SEQUENCE = 1000;
+    constexpr u64 SEQUENCE_STEP = 8;
+    static u64 published = 0;
     core::Snapshot snapshot;
     snapshot.simulationTick = tick; // as core::Logic stamps it
+    snapshot.sequence = FIRST_SEQUENCE + (published++ * SEQUENCE_STEP);
     host.Publish(snapshot, jobs, view);
     snapshot.scene = host.Scene(); // as core::Logic names it
     return snapshot;
