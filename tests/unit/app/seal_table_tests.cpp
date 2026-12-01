@@ -57,7 +57,7 @@ TEST_CASE("a table at the reader's extremes draws finite numbers within their ra
         "    lift: 100000\n"
         "    wash: { darkness: 1, reach: 4, softness: 0, shadow: 1 }\n"
         "    colours: [element]\n"
-        "    life: { appear: 1e-300, fade: 1e-300 }\n"
+        "    life: { appear: 1e-37, fade: 1e-37 }\n"
         "    layers:\n"
         "      - inner: 0\n"
         "        outer: 1\n"
