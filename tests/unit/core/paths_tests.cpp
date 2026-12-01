@@ -123,6 +123,27 @@ TEST_CASE("the shortest route goes straight across open ground past a road") {
     CHECK(core::FindShortestRoute(map, 5, 5) == std::vector<u32>{ 5 });
 }
 
+TEST_CASE("a shortest route keeps off the tile it avoids, unless it starts or ends there") {
+    core::WorldMapSource source = Source({ "0........", ".........", "........1" });
+    source.roads = { { { .column = 0, .row = 1 }, { .column = WIDE_LAST_COLUMN, .row = 1 } } };
+    const core::WorldMap map = MustBuild(std::move(source));
+    const std::vector<u32> straight = { 0, 1, 2, 3, 4, 5, 6, 7, 8 };
+    // Round the middle of the top row: no diagonal may cut its corner either, so the route drops a row one column before it
+    // and climbs back one column after.
+    constexpr u32 MIDDLE = 4;
+    CHECK(core::FindShortestRoute(map, 0, 8, MIDDLE) == std::vector<u32>{ 0, 1, 2, 12, 13, 14, 6, 7, 8 });
+    CHECK(core::FindShortestRoute(map, 0, 8, 0) == straight);
+    CHECK(core::FindShortestRoute(map, 0, 8, 8) == straight);
+}
+
+TEST_CASE("a shortest route to a tile only the avoided one leads to is empty") {
+    // Deep water above and below the middle column but for the middle row's tile: the one way across.
+    const core::WorldMap map = MustBuild(Source({ "..~..", "0....", "..~.." }));
+    constexpr u32 PASS = 7;
+    CHECK(core::FindShortestRoute(map, 5, 9) == std::vector<u32>{ 5, 6, 7, 8, 9 });
+    CHECK(core::FindShortestRoute(map, 5, 9, PASS).empty());
+}
+
 TEST_CASE("the shortest route over open ground keeps close to the straight line") {
     // Six columns by seven rows of meadow: tile = row * 6 + column.
     const core::WorldMap map = MustBuild(Source({ "0.....", "......", "......", "......", "......", "......", "......" }));

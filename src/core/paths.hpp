@@ -80,9 +80,15 @@ private:
 /// don't bend it. A* with FindRoute's neighbour and corner rules. Of the many routes equally short on an eight-way grid it
 /// takes the one keeping closest to the straight line from `from`'s tile to `target`'s: the least sum, over the tiles it
 /// enters, of each one's distance off that line (in whole numbers), then the lower tile index; so it walks a staircase
-/// along the line rather than all its straight steps and then all its diagonals. `{from}` when `from` is `target`, empty
-/// when `target` is impassable or unreachable.
-[[nodiscard]] std::vector<u32> FindShortestRoute(const WorldMap& map, u32 from, u32 target);
+/// along the line rather than all its straight steps and then all its diagonals. An `avoid` tile other than `from` and
+/// `target` counts as impassable: the route neither steps onto it nor cuts a diagonal past its corner. `{from}` when `from`
+/// is `target`, empty when `target` is impassable or unreachable.
+[[nodiscard]] std::vector<u32> FindShortestRoute(
+    const WorldMap& map,
+    u32 from,
+    u32 target,
+    std::optional<u32> avoid = std::nullopt
+);
 
 /// The distance maps to the map's cities, each built on first use and kept. Not thread-safe: Warm before any parallel
 /// reads.

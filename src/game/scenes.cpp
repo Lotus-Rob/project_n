@@ -84,6 +84,18 @@ std::expected<void, core::Error> CheckScenes(const core::Manifest& manifest, con
                 ) } };
             }
         }
+        // A walk onto the portal's tile stops on its centre, and standing there would take the cultivator through.
+        const core::Vec2 centre = data.world->TileCentre(data.world->TileAt(portal));
+        if (InStepArea(centre, portal)) {
+            return std::unexpected{ core::Error{ std::format(
+                "the world map's portal at ({}, {}) takes in its tile's centre ({}, {}), where a walk onto the tile stops: "
+                "use another tile size",
+                portal.x,
+                portal.y,
+                centre.x,
+                centre.y
+            ) } };
+        }
     }
     // A held step longer than a tile would leave the tiles it crosses unexplored: exploring is round the foot it ends on.
     if (data.world != nullptr && data.cultivator.walkSpeed > data.world->TileSize()) {

@@ -8,6 +8,7 @@
 #include "game/npcs.hpp"
 #include "game/scenes.hpp"
 #include "game/scenes/world.hpp"
+#include "support/hand_map.hpp"
 #include "support/host.hpp"
 #include "support/manifest.hpp"
 #include "support/saves.hpp"
@@ -135,6 +136,25 @@ TEST_CASE("a map whose clamped portal stands on the start city is refused, the s
     CHECK(refused.error().message.contains("portal"));
     CHECK(refused.error().message.contains("stands on the place"));
     CHECK(game::CheckScenes(*test::TestManifest(), test::SmallData()).has_value());
+}
+
+TEST_CASE("a map whose portal takes in its own tile's centre is refused, one whose portal stands off it is not") {
+    // The start city in the middle row's fourth column, so the portal lands off it: on 200-unit tiles 40 units across from
+    // its tile's centre, inside the step area, where a walk onto that tile would stop; on 256-unit tiles, as the shipped
+    // map's, 48 across and 56 down, outside it.
+    constexpr f32 NEAR_TILE = 200.0F;
+    const auto withTiles = [](f32 tileSize) {
+        core::WorldMapSource source = test::hand::Source({ ".......", "...0...", "......." });
+        source.tileSize = tileSize;
+        core::GameData data = test::SmallData();
+        data.world = std::make_shared<const core::WorldMap>(test::hand::MustBuild(std::move(source)));
+        return data;
+    };
+    const std::expected<void, core::Error> refused = game::CheckScenes(*test::TestManifest(), withTiles(NEAR_TILE));
+    REQUIRE_FALSE(refused.has_value());
+    CHECK(refused.error().message.contains("portal"));
+    CHECK(refused.error().message.contains("its tile's centre"));
+    CHECK(game::CheckScenes(*test::TestManifest(), withTiles(test::hand::TILE)).has_value());
 }
 
 TEST_CASE("the world's view is the map's size") {
@@ -651,7 +671,8 @@ TEST_CASE("a month step that lands the cultivator on the portal never brings it 
     REQUIRE_FALSE(host->Requested().has_value());
     StepMonth(*host, 2);
     REQUIRE(InStepArea(FootOf(*host), portal));
-    Tick(*host, 3); // walking on from inside the step area takes it through
+    // Held walking on from inside the step area takes it through (and ends the route); the route alone never would.
+    Tick(*host, 3, { .actions = {}, .held = { .move = { .x = 1.0F } } });
     REQUIRE(host->Requested().has_value());
     host->EnterScene();
 
