@@ -22,7 +22,6 @@
 
 #include <cstddef>
 #include <expected>
-#include <optional>
 #include <vector>
 
 namespace gfx::internal {

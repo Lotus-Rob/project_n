@@ -21,7 +21,6 @@
 
 #include <array>
 #include <expected>
-#include <optional>
 #include <span>
 
 namespace gfx::internal {

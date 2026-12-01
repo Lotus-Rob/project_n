@@ -5,7 +5,6 @@
 /// What the GPU holds of the renderer's uploads, so an upload already held isn't made again.
 
 #include "core/error.hpp"
-#include "core/types.hpp"
 
 #include <concepts>
 #include <expected>
