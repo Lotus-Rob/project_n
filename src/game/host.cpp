@@ -1084,14 +1084,16 @@ void Host::Tick(const core::TickCounters& counters, const core::TickInput& input
     TakeActions(input.actions, counters, events);
     const bool clockRuns = Running().Traits().worldMap && !world.paused && !MonthDue() && world.worldTicks < CALENDAR_END;
     const bool dashing = Combat::Dash(world.state, m_player, counters.simulation);
-    // A route walks to where the clock is by the end of the tick.
-    const bool routed =
-        !dashing && Move(input.held.move, clockRuns ? world.worldTicks + 1 : world.worldTicks, counters.simulation);
+    const bool held = input.held.move.x != 0.0F || input.held.move.y != 0.0F;
+    if (!dashing) {
+        // A route walks to where the clock is by the end of the tick, so the portal sees the step it takes.
+        Move(input.held.move, clockRuns ? world.worldTicks + 1 : world.worldTicks, counters.simulation);
+    }
     StepPlayerWalk(dashing);
     ExploreRoundFoot();
-    // Only held movement and dashes enter the portal: a route keeps off its tile where another way leads, yet a route over,
-    // from or onto that tile may clip the step area, where the pause may hold it.
-    if (!routed && OnPortal()) {
+    // A route may cross the step area or stop in it (an ended route, a click on the tile it stands on, the pause), so only
+    // the player's own step or dash, while the world runs, goes through.
+    if ((dashing || held) && !world.paused && OnPortal()) {
         const core::SceneKey next = NextWalkableScene(m_scene);
         PN_LOG_INFO("tick {}: the cultivator steps through the portal to {}", counters.simulation, SceneName(next));
         Leave(next, true, counters.simulation, events);
@@ -1241,7 +1243,7 @@ void Host::WalkTo(core::Vec2 point, u64 tick) {
     m_route = std::move(route);
 }
 
-bool Host::Move(core::Vec2 move, u64 worldTick, u64 tick) {
+void Host::Move(core::Vec2 move, u64 worldTick, u64 tick) {
     if (m_route && (move.x != 0.0F || move.y != 0.0F)) {
         m_route.reset();
         PN_LOG_DEBUG("tick {}: held movement ends the cultivator's route", tick);
@@ -1250,15 +1252,14 @@ bool Host::Move(core::Vec2 move, u64 worldTick, u64 tick) {
     if (Live().paused) {
         Walk({}); // the cultivator stands, any route held
         ShiftDrawnPlayer(fromTick, worldTick);
-        return m_route.has_value();
+        return;
     }
     if (m_route) {
         FollowRoute(fromTick, worldTick, tick);
-        return true;
+        return;
     }
     Walk(move);
     ShiftDrawnPlayer(fromTick, worldTick);
-    return false;
 }
 
 void Host::FollowRoute(u64 fromTick, u64 worldTick, u64 tick) {
@@ -1353,8 +1354,13 @@ void Host::Leave(core::SceneKey next, bool throughPortal, u64 tick, std::vector<
     if (Running().Traits().worldMap && m_player != core::StableId{}) {
         // Where it stood before it touched the portal, so it never comes back onto the portal and straight out again.
         const Body& body = PlayerBody();
-        const core::Vec2 place = throughPortal ? body.previous : body.current;
-        // A month step's jump can leave it standing in the step area, where a place kept would send it straight out.
+        core::Vec2 place = throughPortal ? body.previous : body.current;
+        // A step from inside the step area (where a route or a month step's jump stood it) would come back onto the portal
+        // and straight out again; the centre of the portal's tile lies beside it, off its step area (CheckScenes()).
+        const std::optional<core::Vec2> portal = Portal();
+        if (portal && OnMapPortal(place)) {
+            place = m_data.world->TileCentre(m_data.world->TileAt(*portal));
+        }
         if (OnMapPortal(place)) {
             Live().mapPlace.reset();
             PN_LOG_DEBUG("the cultivator left the world map from its portal, so it will come back to the start city");

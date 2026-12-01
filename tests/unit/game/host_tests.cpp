@@ -3146,22 +3146,32 @@ TEST_CASE("a walk-to whose one way lies over the portal's tile walks over it and
     CHECK(SamePoint(FootOf(host, host.Player()), map.TileCentre(target)));
 }
 
-TEST_CASE("a route paused with the cultivator in the portal's step area holds it there") {
+/// Takes `host`'s cultivator back beside the world map's portal at `portal` (BackBesidePortal()), then on a walk-to to the
+/// tile on the portal's far side until its route stands its foot in the portal's step area, still on the portal's tile,
+/// which it REQUIREs. Returns the next tick.
+u64 IntoStepArea(game::Host& host, const core::WorldMap& map, core::Vec2 portal) {
     constexpr u64 MOST_TICKS = 100; // far more than the walk from beside the portal into its step area takes
+    u64 tick = BackBesidePortal(host, portal);
+    WalkTo(host, tick++, map.TileCentre(TileFrom(map, map.TileAt(portal), -1, 0)));
+    const u64 first = tick;
+    for (; tick < first + MOST_TICKS && !game::InStepArea(FootOf(host, host.Player()), portal); ++tick) {
+        TickRange(host, tick, tick);
+    }
+    REQUIRE_FALSE(host.Requested().has_value());
+    REQUIRE(game::InStepArea(FootOf(host, host.Player()), portal));
+    REQUIRE(map.TileAt(FootOf(host, host.Player())) == map.TileAt(portal));
+    REQUIRE(host.PlayerRoute().has_value());
+    return tick;
+}
+
+TEST_CASE("a route paused with the cultivator in the portal's step area holds it there") {
     const core::GameData data = test::ShippedData();
     const core::WorldMap& map = *data.world;
     game::Host host(test::TestManifest(), game::WORLD_SCENE, data);
     const std::optional<core::Vec2> portal = host.Portal();
     REQUIRE(portal.has_value());
     const core::Vec2 point = portal.value_or(core::Vec2{});
-    u64 tick = BackBesidePortal(host, point);
-    WalkTo(host, tick++, map.TileCentre(TileFrom(map, map.TileAt(point), -1, 0)));
-    const u64 first = tick;
-    for (; tick < first + MOST_TICKS && !game::InStepArea(FootOf(host, host.Player()), point); ++tick) {
-        TickRange(host, tick, tick);
-    }
-    REQUIRE_FALSE(host.Requested().has_value());
-    REQUIRE(game::InStepArea(FootOf(host, host.Player()), point));
+    u64 tick = IntoStepArea(host, map, point);
 
     // Held on its route by the pause, it no more steps through than its route would.
     TickWith(host, tick++, core::ActionKind::ToggleWorldPause);
@@ -3169,6 +3179,85 @@ TEST_CASE("a route paused with the cultivator in the portal's step area holds it
     TickRange(host, tick, tick + 1);
     CHECK_FALSE(host.Requested().has_value());
     CHECK(host.PlayerRoute().has_value());
+}
+
+TEST_CASE("a walk-to onto the tile it stands on, in the portal's step area, stops it there and stays on the world map") {
+    const core::GameData data = test::ShippedData();
+    const core::WorldMap& map = *data.world;
+    game::Host host(test::TestManifest(), game::WORLD_SCENE, data);
+    const std::optional<core::Vec2> portal = host.Portal();
+    REQUIRE(portal.has_value());
+    const core::Vec2 point = portal.value_or(core::Vec2{});
+    u64 tick = IntoStepArea(host, map, point);
+    const core::Vec2 foot = FootOf(host, host.Player());
+
+    // The click ends the route, so nothing moved the cultivator, standing in the step area, this tick.
+    WalkTo(host, tick++, map.TileCentre(map.TileAt(point)));
+    CHECK_FALSE(host.Requested().has_value());
+    CHECK_FALSE(host.PlayerRoute().has_value());
+    CHECK(SamePoint(FootOf(host, host.Player()), foot));
+    TickRange(host, tick, tick + 1);
+    CHECK_FALSE(host.Requested().has_value());
+}
+
+TEST_CASE("a walk-to onto the tile it stands on, in the portal's step area, while paused stays on the world map") {
+    const core::GameData data = test::ShippedData();
+    const core::WorldMap& map = *data.world;
+    game::Host host(test::TestManifest(), game::WORLD_SCENE, data);
+    const std::optional<core::Vec2> portal = host.Portal();
+    REQUIRE(portal.has_value());
+    const core::Vec2 point = portal.value_or(core::Vec2{});
+    u64 tick = IntoStepArea(host, map, point);
+    TickWith(host, tick++, core::ActionKind::ToggleWorldPause);
+    REQUIRE(host.WorldPaused());
+
+    WalkTo(host, tick++, map.TileCentre(map.TileAt(point)));
+    CHECK_FALSE(host.Requested().has_value());
+    CHECK_FALSE(host.PlayerRoute().has_value());
+    TickRange(host, tick, tick + 1);
+    CHECK_FALSE(host.Requested().has_value());
+}
+
+TEST_CASE("held movement while paused, in the portal's step area, stays on the world map") {
+    const core::GameData data = test::ShippedData();
+    const core::WorldMap& map = *data.world;
+    game::Host host(test::TestManifest(), game::WORLD_SCENE, data);
+    const std::optional<core::Vec2> portal = host.Portal();
+    REQUIRE(portal.has_value());
+    const core::Vec2 point = portal.value_or(core::Vec2{});
+    u64 tick = IntoStepArea(host, map, point);
+    const core::Vec2 foot = FootOf(host, host.Player());
+    TickWith(host, tick++, core::ActionKind::ToggleWorldPause);
+    REQUIRE(host.WorldPaused());
+
+    // The pause holds the cultivator where it stands, so the key moves nothing across the step area.
+    TickRange(host, tick, tick + 1, { .move = { .x = 1.0F } });
+    CHECK_FALSE(host.Requested().has_value());
+    CHECK(SamePoint(FootOf(host, host.Player()), foot));
+}
+
+TEST_CASE("held movement from inside the portal's step area enters it, and the return is to the portal tile's centre") {
+    const core::GameData data = test::ShippedData();
+    const core::WorldMap& map = *data.world;
+    game::Host host(test::TestManifest(), game::WORLD_SCENE, data);
+    const std::optional<core::Vec2> portal = host.Portal();
+    REQUIRE(portal.has_value());
+    const core::Vec2 point = portal.value_or(core::Vec2{});
+    u64 tick = IntoStepArea(host, map, point);
+
+    TickRange(host, tick, tick, { .move = { .x = 1.0F } });
+    ++tick;
+    REQUIRE(host.Requested().has_value());
+    host.EnterScene();
+    for (std::size_t cycled = 0; cycled < game::Scenes().size() && host.Current().key != game::WORLD_SCENE; ++cycled) {
+        TickWith(host, tick++, core::ActionKind::CycleScene);
+        host.EnterScene();
+    }
+    REQUIRE(host.Current().key == game::WORLD_SCENE);
+    // Where it stood before the step lay in the step area, so it comes back beside the portal, not to the start city.
+    CHECK(SamePoint(FootOf(host, host.Player()), map.TileCentre(map.TileAt(point))));
+    TickRange(host, tick, tick);
+    CHECK_FALSE(host.Requested().has_value());
 }
 
 TEST_CASE("a walk-to onto the portal's own tile stops at its centre on the world map") {
