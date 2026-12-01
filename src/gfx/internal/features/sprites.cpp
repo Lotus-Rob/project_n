@@ -307,7 +307,7 @@ std::expected<void, core::Error> FogTexture::Update(SDL_GPUCopyPass* copy, const
         ) } };
     }
     if (m_field == nullptr || fog.columns != m_columns || fog.rows != m_rows) {
-        m_held.reset();
+        m_uploaded.Forget();
         m_columns = fog.columns;
         m_rows = fog.rows;
         m_field = CreateFogTexture(m_device, m_columns, m_rows, "fog");
@@ -319,26 +319,23 @@ std::expected<void, core::Error> FogTexture::Update(SDL_GPUCopyPass* copy, const
                 std::format("the fog's {} by {} texture wasn't created: {}", m_columns, m_rows, SDL_GetError()) } };
         }
     }
-    if (m_held == fog.revision) {
+    if (m_uploaded.Holds(fog.revision)) {
         return {};
     }
     if (!CopyFog(m_device, copy, m_transfer.get(), m_field.get(), fog.values.first(bytes), m_columns, m_rows)) {
         // The last submitted values are only a little stale, and dropping the fog would show the whole map for a frame;
         // with none held yet the texture is undefined, so the frame draws without the fog.
-        if (!m_held) {
+        if (!m_uploaded.HoldsAny()) {
             m_uniforms.on = 0;
         }
         return std::unexpected{ core::Error{ std::format("the fog wasn't uploaded: {}", SDL_GetError()) } };
     }
-    m_recorded = fog.revision;
+    m_uploaded.Recorded(fog.revision);
     return {};
 }
 
 void FogTexture::Submitted(bool submitted) {
-    if (submitted && m_recorded) {
-        m_held = m_recorded;
-    }
-    m_recorded.reset();
+    m_uploaded.Submitted(submitted);
 }
 
 SDL_GPUTextureSamplerBinding FogTexture::Binding() const {

@@ -380,8 +380,7 @@ struct Renderer::Impl {
     HeldUpload<u64> uploaded{};                          // the publish whose instances the storage buffer holds
     /// The glow table's versions: the latest (effects and palette), the one on the GPU, and one recorded but not yet submitted.
     u64 glowVersion = 0;
-    u64 glowHeld = 0;
-    std::optional<u64> glowRecorded = std::nullopt;
+    HeldUpload<u64> glowUploaded{}; // the glow version the table holds
     bool reduceFlashing = false;
     std::size_t glyphsRecorded = 0; // of the cache's pending fields, in the command buffer not yet submitted
     std::string number;             // a number's text, made again for each
@@ -417,8 +416,7 @@ struct Renderer::Impl {
     };
     TerrainDrawing terrainDrawing;                        // the last layout, which the buffer holds when terrainShown
     std::optional<TerrainKey> terrainLaid = std::nullopt; // what terrainDrawing was laid out for
-    std::optional<TerrainKey> terrainHeld = std::nullopt;
-    std::optional<TerrainKey> terrainRecorded = std::nullopt;
+    HeldUpload<TerrainKey> terrainUploaded{};
     u64 worldVersion = 0;
     TerrainDrawing routeDrawing;  // this frame's route, laid out again each frame; held when routeShown
     TerrainDrawing targetDrawing; // this frame's cursor tile, laid out again each frame; held when targetShown
@@ -502,10 +500,10 @@ std::expected<void, core::Error> Renderer::Impl::Upload(SDL_GPUCommandBuffer* co
     const std::expected<std::size_t, core::Error> dropped =
         newInstances ? instances.Upload(copy, snapshot.instances) : std::expected<std::size_t, core::Error>{ 0 };
     std::expected<void, core::Error> glowsCopied{};
-    if (glowHeld != glowVersion) {
+    if (!glowUploaded.Holds(glowVersion)) {
         glowsCopied = glowTable.Upload(copy, BuildGlowTable(effects, uiColours));
         if (glowsCopied) {
-            glowRecorded = glowVersion;
+            glowUploaded.Recorded(glowVersion);
         }
     }
     if (glyphs) {
@@ -595,7 +593,7 @@ std::expected<std::size_t, core::Error> Renderer::Impl::UploadTerrain(SDL_GPUCop
     const core::Rect view = ViewRect(shown);
     const f32 zoom = shown.view->camera.zoom;
     const TerrainKey key{ .span = worldMap->TilesIn(view), .zoom = zoom, .version = worldVersion };
-    if (terrainHeld == key && terrainLaid == key) {
+    if (terrainUploaded.Holds(key) && terrainLaid == key) {
         terrainShown = true;
         return std::size_t{ 0 };
     }
@@ -603,7 +601,7 @@ std::expected<std::size_t, core::Error> Renderer::Impl::UploadTerrain(SDL_GPUCop
     terrainLaid = key;
     const std::expected<std::size_t, core::Error> dropped = terrain.Upload(copy, terrainDrawing.instances);
     if (dropped) {
-        terrainRecorded = key;
+        terrainUploaded.Recorded(key);
         terrainShown = true;
     }
     return dropped;
@@ -1140,15 +1138,11 @@ void Renderer::Impl::Submitted(bool submitted) {
     ground.Submitted(submitted);
     rivers.Submitted(submitted);
     roads.Submitted(submitted);
-    if (submitted && terrainRecorded) {
-        terrainHeld = terrainRecorded;
-    }
-    terrainRecorded.reset();
+    terrainUploaded.Submitted(submitted);
+    glowUploaded.Submitted(submitted);
     if (submitted) {
         text->Uploaded(glyphsRecorded);
-        glowHeld = glowRecorded.value_or(glowHeld);
     }
-    glowRecorded.reset();
     glyphsRecorded = 0;
 }
 
@@ -1477,6 +1471,9 @@ std::expected<Renderer, core::Error> Renderer::Create(
         return std::unexpected{ std::move(glowTable.error()) };
     }
     impl->glowTable = std::move(*glowTable);
+    // Create() filled the table for the first version, so frame one needs no upload.
+    impl->glowUploaded.Recorded(impl->glowVersion);
+    impl->glowUploaded.Submitted(true);
     std::expected<internal::FogTexture, core::Error> fog = internal::FogTexture::Create(device);
     if (!fog) {
         return std::unexpected{ std::move(fog.error()) };

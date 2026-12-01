@@ -81,17 +81,14 @@ std::expected<void, core::Error> LineRibbonRenderer::Upload(SDL_GPUCopyPass* cop
         )) {
         return std::unexpected{ core::Error{ std::format("the {} vertices weren't uploaded: {}", m_name, SDL_GetError()) } };
     }
-    m_recorded = version;
+    m_uploaded.Recorded(version);
     m_ready = true;
     return {};
 }
 
 void LineRibbonRenderer::Submitted(bool submitted) {
-    if (submitted && m_recorded) {
-        m_held = m_recorded;
-    }
+    m_uploaded.Submitted(submitted);
     m_indices.Submitted(submitted);
-    m_recorded.reset();
 }
 
 void LineRibbonRenderer::Draw(

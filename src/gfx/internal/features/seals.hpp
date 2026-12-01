@@ -16,6 +16,7 @@
 #include "gfx/internal/gpu.hpp"
 #include "gfx/internal/resources/sprite_array.hpp"
 #include "gfx/seal_draw.hpp"
+#include "gfx/uploads.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -142,12 +143,10 @@ private:
     Gpu<SDL_GPUTransferBuffer> m_partTransfer = nullptr;
     Gpu<SDL_GPUTransferBuffer> m_spriteTransfer = nullptr;
     Gpu<SDL_GPUTransferBuffer> m_lightTransfer = nullptr;
-    u32 m_partBytes = 0;   // what m_parts and its transfer buffer hold
-    u32 m_spriteBytes = 0; // likewise m_sprites
-    // The pack's versions: the latest (SetPack()), the one on the GPU, and one copied but not yet submitted.
-    u64 m_packVersion = 1;
-    u64 m_packHeld = 0;
-    std::optional<u64> m_packRecorded = std::nullopt;
+    u32 m_partBytes = 0;        // what m_parts and its transfer buffer hold
+    u32 m_spriteBytes = 0;      // likewise m_sprites
+    u64 m_packVersion = 1;      // the latest (SetPack())
+    HeldUpload<u64> m_packUp{}; // the pack version on the GPU
     SealPack m_pack;
     std::vector<SealVertex> m_quads;              // the frame's lists end to end, as uploaded
     std::vector<SealGpuParticles> m_lightRecords; // likewise the light's

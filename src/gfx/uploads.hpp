@@ -24,6 +24,16 @@ public:
         return m_held == key;
     }
 
+    /// Whether anything is held at all, of whatever key.
+    [[nodiscard]] bool HoldsAny() const {
+        return m_held.has_value();
+    }
+
+    /// Whatever was held is gone, as when the target it was copied into is made anew.
+    void Forget() {
+        m_held.reset();
+    }
+
     /// A copy of `key`'s upload was recorded into a command buffer not yet submitted.
     void Recorded(Key key) {
         m_recorded = std::move(key);

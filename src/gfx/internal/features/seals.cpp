@@ -263,7 +263,7 @@ std::expected<void, core::Error> SealRenderer::UploadPack(SDL_GPUCopyPass* copy)
         (!sprites.empty() && !CopyToBuffer(m_device, copy, m_spriteTransfer.get(), m_sprites.get(), sprites, true))) {
         return std::unexpected{ core::Error{ std::format("the seals' pack wasn't uploaded: {}", SDL_GetError()) } };
     }
-    m_packRecorded = m_packVersion;
+    m_packUp.Recorded(m_packVersion);
     return {};
 }
 
@@ -274,7 +274,7 @@ std::expected<std::size_t, core::Error> SealRenderer::Upload(SDL_GPUCopyPass* co
     if (std::expected<void, core::Error> filled = m_indices.Upload(copy); !filled) {
         return std::unexpected{ std::move(filled.error()) };
     }
-    if (m_packHeld != m_packVersion) {
+    if (!m_packUp.Holds(m_packVersion)) {
         if (std::expected<void, core::Error> packed = UploadPack(copy); !packed) {
             return std::unexpected{ std::move(packed.error()) };
         }
@@ -335,10 +335,7 @@ std::expected<std::size_t, core::Error> SealRenderer::Upload(SDL_GPUCopyPass* co
 }
 
 void SealRenderer::Submitted(bool submitted) {
-    if (submitted && m_packRecorded) {
-        m_packHeld = *m_packRecorded;
-    }
-    m_packRecorded.reset();
+    m_packUp.Submitted(submitted);
     m_indices.Submitted(submitted);
 }
 

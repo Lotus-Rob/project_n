@@ -14,6 +14,7 @@
 #include "gfx/ground.hpp"
 #include "gfx/internal/features/sprites.hpp"
 #include "gfx/internal/gpu.hpp"
+#include "gfx/uploads.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -66,10 +67,9 @@ private:
     Gpu<SDL_GPUSampler> m_linear = nullptr; // the shore distance
     u32 m_columns = 0;
     u32 m_rows = 0;
-    std::vector<u8> m_texels;                     // the last field built, kept for its capacity
-    std::optional<u64> m_held = std::nullopt;     // the version m_field holds, once submitted
-    std::optional<u64> m_recorded = std::nullopt; // the version copied in the command buffer not yet submitted
-    bool m_ready = false;                         // whether this frame's Update() left a field to draw
+    std::vector<u8> m_texels;     // the last field built, kept for its capacity
+    HeldUpload<u64> m_uploaded{}; // the version m_field holds
+    bool m_ready = false;         // whether this frame's Update() left a field to draw
 };
 
 } // namespace gfx::internal

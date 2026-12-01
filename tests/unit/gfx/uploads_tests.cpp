@@ -21,6 +21,17 @@ TEST_CASE("an upload counts once its commands are submitted") {
     CHECK(uploaded.Holds(SNAPSHOT));
 }
 
+TEST_CASE("a forgotten upload is held no more, and nothing is held before the first") {
+    gfx::HeldUpload<u64> uploaded;
+    CHECK_FALSE(uploaded.HoldsAny());
+    uploaded.Recorded(SNAPSHOT);
+    uploaded.Submitted(true);
+    CHECK(uploaded.HoldsAny());
+    uploaded.Forget();
+    CHECK_FALSE(uploaded.HoldsAny());
+    CHECK_FALSE(uploaded.Holds(SNAPSHOT));
+}
+
 TEST_CASE("quad indices recorded in a cancelled frame are recorded again") {
     gfx::HeldUpload<u32> indices;
     indices.Recorded(64);
