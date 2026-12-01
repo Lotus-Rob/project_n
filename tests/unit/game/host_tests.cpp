@@ -3892,6 +3892,22 @@ TEST_CASE("reloaded data with a sight past the farthest any sight reaches is hel
     CHECK(host.SightRadius() == core::MAX_SIGHT);
 }
 
+TEST_CASE("on a map too small for the portal's offset the portal is held on the map and held walking reaches it") {
+    const core::GameData data = SmallDataSeeing(1);
+    game::Host host(test::TestManifest(), game::WORLD_SCENE, data);
+    const std::optional<core::Vec2> portal = host.Portal();
+    REQUIRE(portal.has_value());
+    const core::Vec2 point = portal.value_or(core::Vec2{});
+    REQUIRE(core::Contains(test::MapArea(*data.world), point));
+    constexpr u64 MOST_TICKS = 400; // from the start city at 4 units a tick: far more than the walk takes
+    for (u64 tick = 1; tick <= MOST_TICKS && !host.Requested().has_value(); ++tick) {
+        const core::Vec2 away = point - FootOf(host, host.Player());
+        const f32 distance = std::hypot(away.x, away.y);
+        Tick(host, At(tick), { .actions = {}, .held = { .move = away * (1.0F / std::max(distance, 1.0F)) } });
+    }
+    CHECK(host.Requested().has_value());
+}
+
 TEST_CASE("reloaded data that changes nothing of the sight keeps a loaded radius") {
     core::GameData data = test::SmallData();
     data.cultivator.sight = 3;
