@@ -545,6 +545,12 @@ class LintSelectionTest(unittest.TestCase):
         self.assertEqual(selection, (Path("build/x"), ["src/a.cpp", "src/b.cpp"], None))
         self.assertEqual(did, ["tree"])
 
+    def test_tests_never_reach_clang_tidy_whatever_the_scope(self):
+        # Everything in scope takes every source, so tests/ must be dropped where the units are chosen.
+        sources = ["src/a.cpp", "tests/unit/a_tests.cpp", "tests/unit/support.hpp", "tests/fuzz/f.cpp"]
+        self.assertEqual(self.select(sources, None)[0][1], ["src/a.cpp"])
+        self.assertEqual(self.select(sources, {"src/a.cpp"})[0][2], {"src/a.cpp"})
+
     def test_a_unit_that_does_not_preprocess_gets_the_folder_configured_again_then_built(self):
         self.assertEqual(self.select(["src/a.cpp"], {"src/a.cpp"}, broken_for=1)[1], ["tree", "units", "refresh", "units"])
         self.assertEqual(self.select(["src/a.cpp"], {"src/a.cpp"}, broken_for=2)[1],
