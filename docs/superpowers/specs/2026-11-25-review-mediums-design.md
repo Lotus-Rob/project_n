@@ -633,8 +633,8 @@ refactor) is built, with its calls as the user approved them.
   the renderer's held instance upload is keyed on it, so a scene change that lands on the old wall tick uploads the new
   scene's instances. `SnapshotId` and `UploadedSnapshot` are gone; 0002 §5 names the sequence.
 - **One type for every once-per-version upload** (GFX-FEATURES-01, with GAP1-SWEEP-UP-BACKLOG-VS-CODE-05; backlog audit
-  1): `HeldUpload<Key>` holds an upload's recorded and submitted states together (the prep commit, which gained
-  `HoldsAny` and `Forget`). `QuadIndexBuffer` (in `gfx/internal/features/quad_indices.{hpp,cpp}`) is owned by meshes,
+  1): `HeldUpload<Key>` holds an upload's recorded and submitted states together (the prep commit; `HoldsAny` and
+  `Forget` came with the other pairs). `QuadIndexBuffer` (in `gfx/internal/features/quad_indices.{hpp,cpp}`) is owned by meshes,
   ribbons, line ribbons and seals and counted as uploaded only when its frame is submitted, forwarded from
   `Impl::Submitted`; a failed index fill draws nothing. The seal pack, line-ribbon vertices, ground field, fog revision,
   terrain and glow table use the same type. A frame whose capture is cancelled after its uploads now redraws them: the
