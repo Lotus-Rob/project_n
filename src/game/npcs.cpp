@@ -130,7 +130,8 @@ core::Vec2 CellCentre(u32 cell) {
 
 u32 CellAt(core::Vec2 point) {
     const auto column = static_cast<u32>(std::clamp(point.x / CELL_SIZE, 0.0F, static_cast<f32>(MAP_COLUMNS - 1)));
-    const auto row = static_cast<u32>(std::max(point.y / CELL_SIZE, 0.0F));
+    // In f64, which holds LAST_CELL_ROW exactly: a far point's row must not overflow the conversion to u32.
+    const auto row = static_cast<u32>(std::clamp(static_cast<f64>(point.y / CELL_SIZE), 0.0, static_cast<f64>(LAST_CELL_ROW)));
     return (row * MAP_COLUMNS) + column;
 }
 

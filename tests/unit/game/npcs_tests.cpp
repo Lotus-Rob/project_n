@@ -609,4 +609,30 @@ TEST_CASE("the arena's and stress's NPCs start without power") {
     }
 }
 
+TEST_CASE("a point off the grid's edges counts in its nearest edge cell") {
+    constexpr u32 LAST_ROW_START = game::LAST_CELL_ROW * game::MAP_COLUMNS;
+    constexpr f32 FAR = 1e30F;
+    constexpr f32 CELL_SIZE = game::CELL_SIZE;
+    {
+        INFO("far below");
+        CHECK(game::CellAt({ .x = 0.0F, .y = FAR }) == LAST_ROW_START);
+    }
+    {
+        INFO("far below and right");
+        CHECK(game::CellAt({ .x = FAR, .y = FAR }) == LAST_ROW_START + game::MAP_COLUMNS - 1);
+    }
+    {
+        INFO("far above and left");
+        CHECK(game::CellAt({ .x = -FAR, .y = -FAR }) == 0);
+    }
+    {
+        INFO("slightly above and left");
+        CHECK(game::CellAt({ .x = -5.0F, .y = -5.0F }) == 0);
+    }
+    {
+        INFO("inside the grid");
+        CHECK(game::CellAt({ .x = 2.5F * CELL_SIZE, .y = 3.5F * CELL_SIZE }) == (3 * game::MAP_COLUMNS) + 2);
+    }
+}
+
 } // namespace

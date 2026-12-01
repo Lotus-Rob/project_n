@@ -17,6 +17,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <span>
 #include <stop_token>
 #include <utility>
@@ -35,6 +36,8 @@ inline constexpr std::size_t DOMAINS = 2;
 
 /// Cells in each row of the world map.
 inline constexpr u32 MAP_COLUMNS = 64;
+/// The grid's last row, so every cell's index fits in 32 bits.
+inline constexpr u32 LAST_CELL_ROW = (std::numeric_limits<u32>::max() / MAP_COLUMNS) - 1;
 /// A map cell's width and height, in world units.
 inline constexpr f32 CELL_SIZE = 256.0F;
 /// The most people an aggregate Group stands for: materialising it makes one NPC each.
@@ -45,8 +48,8 @@ inline constexpr u32 DECISION_TICKS = 6;
 /// The centre of map cell `cell` of the 64-column grid (MAP_COLUMNS), in world units: for scenes without the world map,
 /// where Npc::cell is such a cell (with the map it is a core::WorldMap tile index, whose centre is TileCentre's).
 [[nodiscard]] core::Vec2 CellCentre(u32 cell);
-/// The 64-column grid's cell `point` lies in; a point off the map's edge counts as in the nearest edge cell. For scenes
-/// without the world map only, as CellCentre().
+/// The 64-column grid's cell `point` lies in; a point off any edge of the grid (the bottom one is LAST_CELL_ROW) counts
+/// as in the nearest edge cell. For scenes without the world map only, as CellCentre().
 [[nodiscard]] u32 CellAt(core::Vec2 point);
 
 /// An NPC's `home` in a scene with no world map: it lives in no city.
