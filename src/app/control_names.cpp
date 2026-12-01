@@ -25,6 +25,11 @@ constexpr std::array<Named, 9> NAMES{ Named{ .code = platform::InputCode::MouseL
 
 } // namespace
 
+std::optional<core::StringId> QuitPromptControl(const QuitGuard& guard, u64 nowNs) {
+    const std::optional<QuitGuard::Armed> armed = guard.ArmedAt(nowNs);
+    return armed ? InputName(armed->code, armed->family) : std::nullopt;
+}
+
 std::optional<core::StringId> InputName(platform::InputCode code, platform::GamepadFamily family) {
     if (code == platform::InputCode::PadStart) {
         if (family == platform::GamepadFamily::PlayStation) {

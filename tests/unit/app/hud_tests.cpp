@@ -72,6 +72,9 @@ std::shared_ptr<const core::Strings> HudStrings() {
     set(core::StringId::NoticeSaveFailed, "Couldn't save: {reason}", "无法保存：{reason}");
     set(core::StringId::NoticeLoadFailed, "Couldn't load: {reason}", "无法读取：{reason}");
     set(core::StringId::NoticeLoadedBackup, "Loaded the backup save", "已读取备份存档");
+    set(core::StringId::KeyEscape, "Esc", "Esc");
+    set(core::StringId::PadStartPlayStation, "Options", "Options");
+    set(core::StringId::QuitConfirm, "Press {control} again to quit", "再按{control}退出游戏");
     set(core::StringId::ReasonDiskFull, "the disk is full", "磁盘已满");
     set(core::StringId::ReasonNoSave, "there is no save", "没有存档");
     set(core::StringId::ReasonOtherVersion, "the save is from another version of the game", "存档来自另一版本的游戏");
@@ -515,6 +518,63 @@ TEST_CASE("a notice shows for its seconds of wall time, then goes") {
     CHECK(first.front().topLeft.y == HUD.dateInset + HUD.lineHeight); // the row under the date line's
     CHECK(NoticeAt(hud, SAVED, BEFORE_END).size() == 1);
     CHECK(NoticeAt(hud, SAVED, AFTER_END).empty());
+}
+
+TEST_CASE("the quit prompt names its control on the notice's row") {
+    constexpr f32 GLYPH_WIDTH = 10.0F;
+    const auto perCharacter = [](std::string_view text) { return static_cast<f32>(text.size()) * GLYPH_WIDTH; };
+    app::Hud hud = English();
+    std::vector<gfx::HudLine> lines;
+    hud.BuildQuitPrompt(core::StringId::KeyEscape, WIDTH, perCharacter, lines);
+    REQUIRE(lines.size() == 1);
+    CHECK(lines.front().text == "Press Esc again to quit");
+    CHECK(lines.front().topLeft.y == HUD.dateInset + HUD.lineHeight);
+    CHECK(lines.front().topLeft.x == (static_cast<f32>(WIDTH) - (23.0F * GLYPH_WIDTH)) / 2.0F);
+    // A notice of the same text lands where the prompt does: one layout draws both.
+    std::vector<gfx::HudLine> saved;
+    app::Hud other = English();
+    other.BuildNotice(SAVED, 0, WIDTH, perCharacter, saved);
+    REQUIRE(saved.size() == 1);
+    CHECK(saved.front().topLeft.y == lines.front().topLeft.y);
+    CHECK(saved.front().colour == lines.front().colour);
+}
+
+TEST_CASE("the quit prompt follows the control's name and the language") {
+    app::Hud hud = English();
+    std::vector<gfx::HudLine> lines;
+    hud.BuildQuitPrompt(core::StringId::KeyEscape, WIDTH, Narrow, lines);
+    lines.clear();
+    hud.BuildQuitPrompt(core::StringId::PadStartPlayStation, WIDTH, Narrow, lines);
+    REQUIRE(lines.size() == 1);
+    CHECK(lines.front().text == "Press Options again to quit");
+    app::Hud chinese(HudStrings(), { .language = core::Language::Chinese }, {});
+    lines.clear();
+    chinese.BuildQuitPrompt(core::StringId::KeyEscape, WIDTH, Narrow, lines);
+    REQUIRE(lines.size() == 1);
+    CHECK(lines.front().text == "再按Esc退出游戏");
+}
+
+TEST_CASE("a notice still showing when the quit prompt covers it gets its full time once the prompt is gone") {
+    constexpr u64 START = 50 * SECOND_NS;
+    constexpr u64 PROMPT_END = START + (20 * SECOND_NS);
+    app::Hud hud = English();
+    REQUIRE(NoticeAt(hud, SAVED, START).size() == 1);
+    std::vector<gfx::HudLine> prompt;
+    hud.BuildQuitPrompt(core::StringId::KeyEscape, WIDTH, Narrow, prompt); // drawn instead of the notice, far past its life
+    const std::vector<gfx::HudLine> after = NoticeAt(hud, SAVED, PROMPT_END);
+    CHECK(after.size() == 1);
+    CHECK(NoticeAt(hud, SAVED, PROMPT_END + (39 * SECOND_NS / 10)).size() == 1);
+    CHECK(NoticeAt(hud, SAVED, PROMPT_END + (41 * SECOND_NS / 10)).empty());
+}
+
+TEST_CASE("a notice that had already gone, or never showed, is not brought back by the prompt") {
+    constexpr u64 START = 50 * SECOND_NS;
+    app::Hud hud = English();
+    REQUIRE(NoticeAt(hud, SAVED, START).size() == 1);
+    REQUIRE(NoticeAt(hud, SAVED, START + (5 * SECOND_NS)).empty());
+    std::vector<gfx::HudLine> prompt;
+    hud.BuildQuitPrompt(core::StringId::KeyEscape, WIDTH, Narrow, prompt);
+    CHECK(NoticeAt(hud, SAVED, START + (6 * SECOND_NS)).empty());
 }
 
 TEST_CASE("a notice is centred on the target, whatever its width") {

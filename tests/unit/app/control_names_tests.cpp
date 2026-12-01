@@ -1,5 +1,6 @@
 #include "app/bindings.hpp"
 #include "app/control_names.hpp"
+#include "app/quit_guard.hpp"
 #include "core/cxx23.hpp" // IWYU pragma: keep
 #include "core/strings.hpp"
 #include "platform/window.hpp"
@@ -61,6 +62,17 @@ TEST_CASE("the first binding on the device in use is the one a control is found 
     CHECK(bindings.InputFor(app::Control::Confirm, platform::Device::Gamepad) == InputCode::PadSouth);
     CHECK(bindings.InputFor(app::Control::PauseWorld, platform::Device::Gamepad) == InputCode::PadBack);
     CHECK_FALSE(bindings.InputFor(app::Control::Primary, platform::Device::Gamepad).has_value());
+}
+
+TEST_CASE("the quit prompt names the input that armed the guard while its window is open") {
+    app::QuitGuard guard;
+    constexpr u64 START = 10 * core::NS_PER_SECOND;
+    CHECK_FALSE(app::QuitPromptControl(guard, START).has_value());
+    CHECK_FALSE(guard.Press(InputCode::KeyEscape, GamepadFamily::Other, START));
+    CHECK(app::QuitPromptControl(guard, START + core::NS_PER_SECOND) == StringId::KeyEscape);
+    CHECK_FALSE(app::QuitPromptControl(guard, START + app::QUIT_CONFIRM_NS).has_value());
+    CHECK_FALSE(guard.Press(InputCode::PadStart, GamepadFamily::PlayStation, START + (10 * core::NS_PER_SECOND)));
+    CHECK(app::QuitPromptControl(guard, START + (11 * core::NS_PER_SECOND)) == StringId::PadStartPlayStation);
 }
 
 } // namespace

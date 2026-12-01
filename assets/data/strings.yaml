@@ -201,6 +201,9 @@ notice_load_failed:
 notice_loaded_backup:
   en: "Loaded the backup save: the save was missing or damaged"
   zh: "已读取备份存档：存档缺失或已损坏"
+quit_confirm:
+  en: "Press {control} again to quit"
+  zh: "再按{control}退出游戏"
 reason_no_folder:
   en: "there is no folder for saves"
   zh: "找不到存档文件夹"
