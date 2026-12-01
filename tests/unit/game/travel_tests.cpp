@@ -146,6 +146,19 @@ TEST_CASE("a journey that left before tick 0 counts its departure day back from 
     CHECK(travel.JournalOf(npc).front().daysAway == DAYS_FROM_BEFORE_ZERO);
 }
 
+TEST_CASE("a journey away longer than a journal counts is written as the most days away") {
+    constexpr u32 LONG_STAY_DAYS = 300;
+    const core::WorldMap map = TestMap();
+    core::State state{ game::DOMAINS, STATE_SEED };
+    const core::StableId npc = Traveller(state);
+    const core::Journey journey = VisitOf(map, npc, 0, LONG_STAY_DAYS);
+    game::Travel travel;
+    travel.Start(journey);
+    travel.Finish(core::EndTick(journey), state);
+    REQUIRE(travel.JournalOf(npc).size() == 1);
+    CHECK(travel.JournalOf(npc).front().daysAway == std::numeric_limits<u8>::max());
+}
+
 /// Sends `npc` on `count` visits in turn, the first leaving on day 0, the next ones DAYS_APART days after each other, and
 /// ends each.
 void Journeys(game::Travel& travel, core::State& state, const core::WorldMap& map, core::StableId npc, i64 count) {
