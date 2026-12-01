@@ -3,7 +3,8 @@
 # second). health: at full. sight: how far it sees over the world map, in tiles. sprite: an image in assets/sprites/, by
 # name. orbit: the circle a creature walks, if any, around the player (around: player) or the player's starting point
 # (around: start, the default). The cultivator's walk_speed may not exceed world.yaml's tile_size: the game refuses to
-# start, and a reload keeps the old data, when a step could skip a tile.
+# start, and a reload keeps the old data, when a step could skip a tile. With sight 0 only the tile underfoot is seen, so a
+# diagonal step through a tile's corner may leave the tile it cut across unexplored.
 cultivator:
   sprite: cultivator
   health: 1000
