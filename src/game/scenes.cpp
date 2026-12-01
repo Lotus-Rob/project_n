@@ -75,6 +75,14 @@ core::SceneKey NextWalkableScene(core::SceneKey key) {
 }
 
 std::expected<void, core::Error> CheckScenes(const core::Manifest& manifest, const core::GameData& data) {
+    // A held step longer than a tile would leave the tiles it crosses unexplored: exploring is round the foot it ends on.
+    if (data.world != nullptr && data.cultivator.walkSpeed > data.world->TileSize()) {
+        return std::unexpected{ core::Error{ std::format(
+            "the cultivator's walk speed {} is above the world map's tile size {}: a step would skip tiles",
+            data.cultivator.walkSpeed,
+            data.world->TileSize()
+        ) } };
+    }
     for (const Scene* const entry : Scenes()) {
         const SceneTraits& traits = entry->Traits();
         const std::optional<core::SceneId> scene = manifest.SceneNamed(traits.name);

@@ -115,6 +115,17 @@ TEST_CASE("the world scene needs the world map") {
     CHECK(refused.error().message.contains("scene world"));
 }
 
+TEST_CASE("a cultivator faster than the map's tile is refused, one as fast as the tile is not") {
+    constexpr f32 SMALL_TILE = 8.0F;
+    core::GameData data = test::SmallData(false, SMALL_TILE);
+    data.cultivator.walkSpeed = SMALL_TILE;
+    CHECK(game::CheckScenes(*test::TestManifest(), data).has_value());
+    data.cultivator.walkSpeed = SMALL_TILE + 1.0F;
+    const std::expected<void, core::Error> refused = game::CheckScenes(*test::TestManifest(), data);
+    REQUIRE_FALSE(refused.has_value());
+    CHECK(refused.error().message.contains("walk speed 9 is above the world map's tile size 8"));
+}
+
 TEST_CASE("the world's view is the map's size") {
     const std::shared_ptr<const core::WorldMap> map = test::ShippedWorld();
     game::Host world(test::TestManifest(), game::WORLD_SCENE, test::ShippedData());
