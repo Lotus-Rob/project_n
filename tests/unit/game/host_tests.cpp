@@ -1524,6 +1524,26 @@ TEST_CASE("a month's last day ends in the month step") {
     CHECK(world->WorldTicks() == game::TICKS_PER_MONTH + 1); // and runs again
 }
 
+TEST_CASE("a month due when the cultivator leaves the world map waits there for its return") {
+    const std::unique_ptr<game::Host> world = WorldAt({ .ticks = game::TICKS_PER_MONTH - 1, .months = 0 });
+    TickRange(*world, 1, 1);
+    REQUIRE(world->MonthDue());
+    TickWith(*world, 2, core::ActionKind::CycleScene);
+    world->EnterScene();
+    REQUIRE(world->Current().key != game::WORLD_SCENE);
+    CHECK_FALSE(world->MonthDue()); // the scene it entered has no month waiting
+
+    const std::size_t scenes = game::Scenes().size(); // one lap of the cycle reaches the world map
+    u64 tick = 3;
+    for (std::size_t cycled = 0; cycled < scenes && world->Current().key != game::WORLD_SCENE; ++cycled) {
+        TickWith(*world, tick++, core::ActionKind::CycleScene);
+        world->EnterScene();
+    }
+    REQUIRE(world->Current().key == game::WORLD_SCENE);
+    CHECK(world->MonthDue());    // back on the map, the step is still owed
+    CHECK(world->Months() == 0); // the game world's count, unchanged while away
+}
+
 TEST_CASE("M moves the clock to the next month's first tick") {
     constexpr u64 CLOCK = 1'000;
     const std::unique_ptr<game::Host> world = WorldAt({ .ticks = CLOCK, .months = 0 });

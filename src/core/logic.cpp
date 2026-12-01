@@ -141,6 +141,9 @@ Logic::TickEnd Logic::RunTick(const std::stop_token& stop) {
         }
     }
     if (const std::optional<SceneFacts> requested = m_simulation->Requested()) {
+        // The simulation is still due (MonthDue()), so the scene that made it due asks again when it next runs.
+        // An AdvanceCalendar press can't reach this line: it freezes the tick, and a frozen tick asks for no scene.
+        m_calendar = Calendar::None;
         StartChange(*requested);
         return TickEnd::EndBurst;
     }

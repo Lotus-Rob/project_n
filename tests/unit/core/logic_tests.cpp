@@ -479,6 +479,33 @@ TEST_CASE("a month the simulation says is due runs as a calendar step") {
     CHECK(rig.simulation.ticks.size() == DUE_AFTER + TICKS);
 }
 
+TEST_CASE("a month due on the tick that changes the scene is asked for again after the change") {
+    constexpr u64 TICKS = 3;
+    constexpr u32 MAX_BURSTS = 8;
+    Rig rig;
+    rig.simulation.dueAfter = 1;
+    rig.handover.SendInput({ .kind = core::ActionKind::CycleScene });
+    const core::Snapshot asked = rig.Burst(TICKS).snapshot;
+    CHECK(asked.wallTick == 1);
+    CHECK_FALSE(asked.transition);
+
+    core::Snapshot snapshot = asked;
+    u32 bursts = 0;
+    while (bursts < MAX_BURSTS && (snapshot.sceneChange.stage != core::SceneStage::Running || snapshot.scene != OTHER_SCENE)) {
+        rig.Answer(snapshot);
+        snapshot = rig.Burst(TICKS).snapshot;
+        CHECK_FALSE(snapshot.transition);
+        ++bursts;
+    }
+    REQUIRE(bursts < MAX_BURSTS);
+    CHECK(rig.simulation.steps.empty());
+
+    const core::Snapshot due = rig.Burst(TICKS).snapshot; // the new scene's first tick asks again
+    CHECK(due.transition);
+    static_cast<void>(rig.Burst(TICKS));
+    CHECK(rig.simulation.steps.size() == 1);
+}
+
 TEST_CASE("input sent during the transition waits until after the step") {
     Rig rig;
     rig.handover.SendInput({ .kind = core::ActionKind::AdvanceCalendar });
