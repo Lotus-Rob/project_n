@@ -1297,6 +1297,8 @@ std::expected<Image, core::Error> Renderer::Capture(
     if (commands == nullptr) {
         return std::unexpected{ core::Error{ std::format("nothing to capture into: {}", SDL_GetError()) } };
     }
+    // Taken here, before anything can fail, so a capture that errs early doesn't leave the cancel for the next one.
+    const bool cancelAfterUploads = std::exchange(m_impl->cancelNextCapture, false);
     // A picture has every label: none waits for a later frame's budget.
     m_impl->text->SetLayoutBudget(std::numeric_limits<u64>::max());
     std::expected<void, core::Error> uploaded = m_impl->Upload(commands, shown, jobs);
@@ -1309,9 +1311,8 @@ std::expected<Image, core::Error> Renderer::Capture(
         },
         [&]() -> std::expected<Image, core::Error> {
             std::expected<void, core::Error> drawn =
-                std::exchange(m_impl->cancelNextCapture, false)
-                    ? std::unexpected{ core::Error{ "the capture was cancelled" } }
-                    : m_impl->DrawPasses(commands, texture.get(), width, height, snapshot, view);
+                cancelAfterUploads ? std::unexpected{ core::Error{ "the capture was cancelled" } }
+                                   : m_impl->DrawPasses(commands, texture.get(), width, height, snapshot, view);
             if (!drawn) {
                 SDL_CancelGPUCommandBuffer(commands);
                 m_impl->Submitted(false);
