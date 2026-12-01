@@ -185,8 +185,10 @@ public:
         const HudDraw& hud = {}
     );
 
-    /// The next Capture() records its uploads, then cancels its command buffer and says so instead of drawing, as a capture
-    /// whose drawing fails does. For tests: a frame cancelled after its uploads were recorded.
+    /// The next Capture() that gets a command buffer records its uploads, then cancels the command buffer and says so
+    /// instead of drawing, as a capture whose drawing fails does. One shot: it is used up once a capture has its
+    /// command buffer, so a failing upload doesn't leave it for the next. For tests: a frame cancelled after its uploads were
+    /// recorded.
     void CancelNextCapture();
 
 private:
