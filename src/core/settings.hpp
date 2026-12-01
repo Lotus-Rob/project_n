@@ -19,6 +19,25 @@ inline constexpr i32 DEFAULT_WINDOW_WIDTH = 1280;
 /// The window's height when no settings say otherwise.
 inline constexpr i32 DEFAULT_WINDOW_HEIGHT = 720;
 
+/// The stick dead zone when no settings say otherwise.
+inline constexpr f32 DEFAULT_DEAD_ZONE = 0.2F;
+/// The smallest dead zone a setting may hold.
+inline constexpr f32 MIN_DEAD_ZONE = 0.05F;
+/// The largest dead zone a setting may hold.
+inline constexpr f32 MAX_DEAD_ZONE = 0.9F;
+/// The smallest text scale a setting may hold.
+inline constexpr f32 MIN_TEXT_SCALE = 0.75F;
+/// The largest text scale a setting may hold.
+inline constexpr f32 MAX_TEXT_SCALE = 2.0F;
+
+/// How much of each gamepad stick's full travel counts as at rest: a stick pushed less far than this is not pushed.
+struct StickDeadZones {
+    /// The left stick's dead zone, from MIN_DEAD_ZONE to MAX_DEAD_ZONE.
+    f32 left = DEFAULT_DEAD_ZONE;
+    /// The right stick's dead zone, from MIN_DEAD_ZONE to MAX_DEAD_ZONE.
+    f32 right = DEFAULT_DEAD_ZONE;
+};
+
 /// How a damage number moves after it appears.
 enum class NumberMotion : u8 {
     Bounce, ///< It hops up and settles back.
@@ -51,6 +70,14 @@ struct Settings {
     bool edgePan = true;
     /// Every colour of the interface (`settings.yaml` doesn't read it until the accessibility menu exists).
     UiColours uiColours{};
+    /// How much larger game text is drawn, from MIN_TEXT_SCALE to MAX_TEXT_SCALE.
+    f32 textScale = 1.0F;
+    /// Whether the game's decorative motion is reduced.
+    bool reduceMotion = false;
+    /// Whether flashes and flickers are reduced.
+    bool reduceFlashing = false;
+    /// How far each gamepad stick moves before it counts.
+    StickDeadZones deadZones{};
 };
 
 } // namespace core

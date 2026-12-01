@@ -93,6 +93,40 @@ void ReadBoolean(const YAML::Node& root, const char* key, bool& value, std::vect
     }
 }
 
+/// Reads a number setting within `low` to `high`; one that isn't a finite number there keeps its default, with a warning.
+void ReadRanged(const YAML::Node& root, const char* key, f32& value, f32 low, f32 high, std::vector<std::string>* warnings) {
+    const YAML::Node node = root[key];
+    if (!node) {
+        return;
+    }
+    f32 read = 0.0F;
+    if (YAML::convert<f32>::decode(node, read) && std::isfinite(read) && read >= low && read <= high) {
+        value = read;
+    }
+    else if (warnings != nullptr) {
+        if (HasText(node)) {
+            warnings->push_back(
+                std::format(
+                    "settings line {}: {} is a number from {} to {}, not {}; {} is used",
+                    KeyLine(root, key),
+                    key,
+                    low,
+                    high,
+                    node.Scalar(),
+                    value
+                )
+            );
+        }
+        else {
+            warnings->push_back(
+                std::format(
+                    "settings line {}: {} isn't a number from {} to {}; {} is used", KeyLine(root, key), key, low, high, value
+                )
+            );
+        }
+    }
+}
+
 } // namespace
 
 std::expected<core::Settings, core::Error> ParseSettings(std::string_view yaml, std::vector<std::string>* warnings) {
@@ -117,7 +151,12 @@ std::expected<core::Settings, core::Error> ParseSettings(std::string_view yaml, 
               "damage_number_motion",
               "text_outline",
               "text_shadow",
-              "edge_pan" },
+              "edge_pan",
+              "text_scale",
+              "reduce_motion",
+              "reduce_flashing",
+              "left_stick_dead_zone",
+              "right_stick_dead_zone" },
             warnings
         );
         if (root["language"]) {
@@ -136,6 +175,11 @@ std::expected<core::Settings, core::Error> ParseSettings(std::string_view yaml, 
         ReadBoolean(root, "text_outline", settings.textOutline, warnings);
         ReadBoolean(root, "text_shadow", settings.textShadow, warnings);
         ReadBoolean(root, "edge_pan", settings.edgePan, warnings);
+        ReadBoolean(root, "reduce_motion", settings.reduceMotion, warnings);
+        ReadBoolean(root, "reduce_flashing", settings.reduceFlashing, warnings);
+        ReadRanged(root, "text_scale", settings.textScale, core::MIN_TEXT_SCALE, core::MAX_TEXT_SCALE, warnings);
+        ReadRanged(root, "left_stick_dead_zone", settings.deadZones.left, core::MIN_DEAD_ZONE, core::MAX_DEAD_ZONE, warnings);
+        ReadRanged(root, "right_stick_dead_zone", settings.deadZones.right, core::MIN_DEAD_ZONE, core::MAX_DEAD_ZONE, warnings);
         if (const YAML::Node window = root["window"]) {
             internal::NoteUnknownKeys("settings", window, "window", "setting", { "width", "height", "fullscreen" }, warnings);
             ReadIfPresent(window, "width", settings.windowWidth);
@@ -175,7 +219,13 @@ std::expected<void, core::Error> SaveSettings(const std::filesystem::path& path,
             "combined_damage_numbers: {}  # true: one summed number per creature and moment; false: one per hit\n"
             "damage_number_motion: {}  # bounce or rise\n"
             "text_outline: {}  # true or false\n"
-            "text_shadow: {}  # true or false\n",
+            "text_shadow: {}  # true or false\n"
+            "edge_pan: {}  # true: the pointer at the window's edge pans the roaming camera\n"
+            "text_scale: {}  # 0.75 to 2: how much larger game text is drawn\n"
+            "reduce_motion: {}  # true or false\n"
+            "reduce_flashing: {}  # true or false\n"
+            "left_stick_dead_zone: {}  # 0.05 to 0.9: how far the stick moves before it counts\n"
+            "right_stick_dead_zone: {}  # 0.05 to 0.9: how far the stick moves before it counts\n",
             settings.windowWidth,
             settings.windowHeight,
             settings.fullscreen,
@@ -183,7 +233,13 @@ std::expected<void, core::Error> SaveSettings(const std::filesystem::path& path,
             settings.combinedDamageNumbers,
             core::NUMBER_MOTION_NAMES.at(std::to_underlying(settings.damageNumberMotion)),
             settings.textOutline,
-            settings.textShadow
+            settings.textShadow,
+            settings.edgePan,
+            settings.textScale,
+            settings.reduceMotion,
+            settings.reduceFlashing,
+            settings.deadZones.left,
+            settings.deadZones.right
         )
     );
 }
