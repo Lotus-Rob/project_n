@@ -220,7 +220,25 @@ SaveFailure SaveFailureOf(std::error_code error) {
     return SaveFailure::Other;
 }
 
-std::expected<void, SaveFileError> WriteFileDurably(
+namespace {
+
+/// `path` itself, or what the symlinks at it lead to (a dangling one too): a write renames over the file, so it
+/// must land at the target to leave the link in place. After MAX_LINKS hops (a loop) the last link is returned, and the
+/// write replaces that link with the file.
+std::filesystem::path ThroughLinks(std::filesystem::path path) {
+    constexpr i32 MAX_LINKS = 16;
+    std::error_code error;
+    for (i32 followed = 0; followed < MAX_LINKS && std::filesystem::is_symlink(path, error); ++followed) {
+        const std::filesystem::path target = std::filesystem::read_symlink(path, error);
+        if (error) {
+            break;
+        }
+        path = target.is_absolute() ? target : path.parent_path() / target;
+    }
+    return path;
+}
+
+std::expected<void, SaveFileError> WriteFileAt(
     const std::filesystem::path& path,
     std::span<const std::byte> bytes,
     Backup backup
@@ -276,6 +294,16 @@ std::expected<void, SaveFileError> WriteFileDurably(
     FlushFolder(folder.empty() ? std::filesystem::path{ "." } : folder);
 #endif
     return {};
+}
+
+} // namespace
+
+std::expected<void, SaveFileError> WriteFileDurably(
+    const std::filesystem::path& path,
+    std::span<const std::byte> bytes,
+    Backup backup
+) {
+    return WriteFileAt(ThroughLinks(path), bytes, backup);
 }
 
 std::expected<void, SaveFileError> WriteSaveFile(

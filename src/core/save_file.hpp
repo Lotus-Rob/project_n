@@ -46,11 +46,12 @@ struct SaveFileError {
 /// may not write, or anything else. Compared by condition, so Win32 codes map as POSIX ones do.
 [[nodiscard]] SaveFailure SaveFailureOf(std::error_code error);
 
-/// Writes `bytes` to `path`, creating its folder. The bytes go to a temporary file beside `path` and are flushed to
-/// the disk, the previous file at `path` is renamed to BackupOf(path), and the temporary file is renamed to `path`.
-/// A crash between the renames leaves the backup and no file at `path`. With Backup::None the first rename is
-/// skipped: the temporary file replaces `path` and an existing backup stays. The temporary file is removed on every
-/// failure.
+/// Writes `bytes` to `path`, creating its folder. A symlink at `path` (dangling too; a relative target is read against
+/// the link's folder) is written through: the file, its temporary file and its backup are at the target, and the link stays.
+/// The bytes go to a temporary file beside `path` and are flushed to the disk, the previous file at `path` is renamed to
+/// BackupOf(path), and the temporary file is renamed to `path`. A crash between the renames leaves the backup and no file at
+/// `path`. With Backup::None the first rename is skipped: the temporary file replaces `path` and an existing backup stays. The
+/// temporary file is removed on every failure.
 ///
 /// What survives a power loss once it returns: on Linux and the other POSIX systems, the file (fsync) and
 /// the folder holding the renames, and each folder a write created in its parent, are flushed
