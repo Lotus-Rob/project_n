@@ -75,6 +75,16 @@ core::SceneKey NextWalkableScene(core::SceneKey key) {
 }
 
 std::expected<void, core::Error> CheckScenes(const core::Manifest& manifest, const core::GameData& data) {
+    if (data.world != nullptr) {
+        const core::Vec2 portal = WorldPortal(*data.world);
+        for (const core::Place& place : data.world->Places()) {
+            if (InStepArea(data.world->TileCentre(data.world->TileIndex(place.tile)), portal)) {
+                return std::unexpected{ core::Error{ std::format(
+                    "the world map's portal, held on the map, stands on the place {}: use bigger tiles", place.key
+                ) } };
+            }
+        }
+    }
     // A held step longer than a tile would leave the tiles it crosses unexplored: exploring is round the foot it ends on.
     if (data.world != nullptr && data.cultivator.walkSpeed > data.world->TileSize()) {
         return std::unexpected{ core::Error{ std::format(
