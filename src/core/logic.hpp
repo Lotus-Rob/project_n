@@ -194,7 +194,10 @@ public:
     /// A SceneResident taken on a running tick is applied and never recorded, and a stale SceneLeft or SceneEntered is
     /// dropped. The stage is in neither Hash() nor a save. The publish is given the main thread's latest view
     /// (GameHandover::ReadView()) when it was taken of the scene shown (ViewReport::change is ShownChange()), else none;
-    /// the view is never recorded, hashed or saved.
+    /// the view is never recorded, hashed or saved. A burst whose ticks were all paused publishes only when a tick's
+    /// Decide() changed the state, the view report differs from the one the last publish had (area, change, debug sight,
+    /// animations), the notice changed, the scene change moved on, the data reloaded, or the pause itself changed;
+    /// otherwise the handover keeps its last snapshot, and the return value is as ever.
     /// Returns whether the burst ended on a stall the caller expected (a step, a save, a load, a
     /// replay starting or finishing, the wait for a scene ending), so its clock restarts rather than catching up
     /// (TickClock::Restart). `stop` cuts a step short.
@@ -274,6 +277,16 @@ private:
     bool m_paused = false;       // the game's pause: live input's, or the replay's while one plays
     bool m_windowPaused = false; // the live pause: what live input last made it, also while a replay plays
     bool m_advanced = false;     // whether the simulation ran in the last tick
+    bool m_idleTick = false;     // whether the last tick was paused and decided nothing
+    // What the last publish was made from, which a paused burst compares before publishing again: never hashed or saved.
+    struct Published {
+        std::optional<ViewReport> view; // the view it was given
+        u64 noticeSerial = 0;
+        SceneStage stage = SceneStage::Running; // the scene change it showed: its stage and number
+        u64 change = 0;
+        bool paused = false;
+    };
+    std::optional<Published> m_lastPublished = std::nullopt;
     Calendar m_calendar = Calendar::None;
     std::optional<SceneId> m_resident = std::nullopt;  // the scene the main thread said it holds last
     std::optional<Restored> m_restored = std::nullopt; // a sound load or replay's, until its swap

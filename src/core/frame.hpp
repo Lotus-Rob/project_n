@@ -157,6 +157,9 @@ struct ViewReport {
     /// The figures' walk clips the window draws with, which publishing needs to pick each traveller's frame; null until a
     /// table is read, when no figure has a walk.
     std::shared_ptr<const Animations> animations = nullptr;
+
+    /// Whether the contents match, the animations by pointer: a table read again is another one.
+    [[nodiscard]] friend bool operator==(const ViewReport&, const ViewReport&) = default;
 };
 
 /// How the camera moves over a scene.
