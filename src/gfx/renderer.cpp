@@ -5,7 +5,6 @@
 #include "core/frame_failures.hpp"
 #include "core/log.hpp"
 #include "core/profile.hpp"
-#include "core/random.hpp"
 #include "core/repeated_failure.hpp"
 #include "core/road_curve.hpp"
 #include "core/tick_clock.hpp"
@@ -126,12 +125,25 @@ std::expected<internal::Gpu<SDL_GPUTexture>, core::Error> CreateGlyphPage(SDL_GP
     }
     return page;
 }
+/// SplitMix64's finaliser: every bit of `value` moves every bit of the result. The simulation's own (core/random.hpp)
+/// stays its own, so a key of what a frame draws never ties the game's random numbers to the renderer.
+[[nodiscard]] constexpr u64 Mixed(u64 value) {
+    constexpr u64 MULTIPLIER_1 = 0xbf58'476d'1ce4'e5b9ULL;
+    constexpr u64 MULTIPLIER_2 = 0x94d0'49bb'1331'11ebULL;
+    constexpr u32 SHIFT_1 = 30;
+    constexpr u32 SHIFT_2 = 27;
+    constexpr u32 SHIFT_3 = 31;
+    value = (value ^ (value >> SHIFT_1)) * MULTIPLIER_1;
+    value = (value ^ (value >> SHIFT_2)) * MULTIPLIER_2;
+    return value ^ (value >> SHIFT_3);
+}
+
 /// A hash of what `parts` say: the same for the same parts, and for different ones only by a 2^-64 chance.
 class Hash {
 public:
     void Add(u64 value) {
         constexpr u64 GOLDEN = 0x9e37'79b9'7f4a'7c15ULL; // keeps a zero part from vanishing
-        m_value = core::detail::Mix(m_value ^ core::detail::Mix(value + GOLDEN));
+        m_value = Mixed(m_value ^ Mixed(value + GOLDEN));
     }
     void Add(f32 value) {
         Add(u64{ std::bit_cast<u32>(value) });
@@ -152,15 +164,19 @@ private:
     u64 m_value = 0;
 };
 
+// Each HashOf() takes its type apart with a structured binding, which stops compiling when a field is added: a new field
+// must join the hash, or a change to it alone would draw the picture held from before.
+
 /// A hash of the HUD's lines, every field of each.
 u64 HashOf(std::span<const HudLine> lines) {
     Hash hash;
     hash.Add(u64{ lines.size() });
     for (const HudLine& line : lines) {
-        hash.Add(line.text);
-        hash.Add(line.topLeft);
-        hash.Add(u64{ line.colour });
-        hash.Add(u64{ line.alignRight });
+        const auto& [text, topLeft, colour, alignRight] = line;
+        hash.Add(text);
+        hash.Add(topLeft);
+        hash.Add(u64{ colour });
+        hash.Add(u64{ alignRight });
     }
     return hash.Value();
 }
@@ -170,22 +186,24 @@ u64 HashOf(std::span<const HudBar> bars) {
     Hash hash;
     hash.Add(u64{ bars.size() });
     for (const HudBar& bar : bars) {
-        hash.Add(bar.topLeft);
-        hash.Add(bar.size);
-        hash.Add(bar.fraction);
-        hash.Add(u64{ bar.fill });
-        hash.Add(u64{ bar.background });
+        const auto& [topLeft, size, fraction, fill, background] = bar;
+        hash.Add(topLeft);
+        hash.Add(size);
+        hash.Add(fraction);
+        hash.Add(u64{ fill });
+        hash.Add(u64{ background });
     }
     return hash.Value();
 }
 
-/// A hash of how much of each health bar shows.
+/// A hash of how much of each health bar shows, every field of each.
 u64 HashOf(std::span<const BarShown> bars) {
     Hash hash;
     hash.Add(u64{ bars.size() });
     for (const BarShown& bar : bars) {
-        hash.Add(u64{ std::to_underlying(bar.entity) });
-        hash.Add(bar.opacity);
+        const auto& [entity, opacity] = bar;
+        hash.Add(u64{ std::to_underlying(entity) });
+        hash.Add(opacity);
     }
     return hash.Value();
 }
@@ -195,30 +213,33 @@ u64 HashOf(std::span<const core::TextItem> texts) {
     Hash hash;
     hash.Add(u64{ texts.size() });
     for (const core::TextItem& item : texts) {
-        hash.Add(u64{ std::to_underlying(item.kind) });
-        hash.Add(u64{ std::to_underlying(item.string) });
-        hash.Add(u64{ item.npcName.has_value() });
-        if (item.npcName) {
-            hash.Add(u64{ item.npcName->surname });
-            hash.Add(u64{ item.npcName->first });
-            hash.Add(u64{ item.npcName->second });
+        const auto& [kind, string, npcName, value, sign, previous, current, offset, scatter, lift, opacity, entity, height, nameKey, priority, fog, colour, align, direction] =
+            item;
+        hash.Add(u64{ std::to_underlying(kind) });
+        hash.Add(u64{ std::to_underlying(string) });
+        hash.Add(u64{ npcName.has_value() });
+        if (npcName) {
+            const auto& [surname, first, second] = *npcName;
+            hash.Add(u64{ surname });
+            hash.Add(u64{ first });
+            hash.Add(u64{ second });
         }
-        hash.Add(std::bit_cast<u64>(item.value));
-        hash.Add(u64{ std::to_underlying(item.sign) });
-        hash.Add(item.previous);
-        hash.Add(item.current);
-        hash.Add(item.offset);
-        hash.Add(item.scatter);
-        hash.Add(item.lift);
-        hash.Add(item.opacity);
-        hash.Add(u64{ std::to_underlying(item.entity) });
-        hash.Add(item.height);
-        hash.Add(u64{ item.nameKey });
-        hash.Add(u64{ std::to_underlying(item.priority) });
-        hash.Add(u64{ std::to_underlying(item.fog) });
-        hash.Add(u64{ item.colour });
-        hash.Add(u64{ std::to_underlying(item.align) });
-        hash.Add(u64{ std::to_underlying(item.direction) });
+        hash.Add(std::bit_cast<u64>(value));
+        hash.Add(u64{ std::to_underlying(sign) });
+        hash.Add(previous);
+        hash.Add(current);
+        hash.Add(offset);
+        hash.Add(scatter);
+        hash.Add(lift);
+        hash.Add(opacity);
+        hash.Add(u64{ std::to_underlying(entity) });
+        hash.Add(height);
+        hash.Add(u64{ nameKey });
+        hash.Add(u64{ std::to_underlying(priority) });
+        hash.Add(u64{ std::to_underlying(fog) });
+        hash.Add(u64{ colour });
+        hash.Add(u64{ std::to_underlying(align) });
+        hash.Add(u64{ std::to_underlying(direction) });
     }
     return hash.Value();
 }
