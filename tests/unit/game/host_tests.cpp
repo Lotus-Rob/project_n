@@ -3126,22 +3126,41 @@ TEST_CASE("a walk-to from beside the portal never steps through it") {
     CHECK(SamePoint(FootOf(host, host.Player()), map.TileCentre(target)));
 }
 
+/// Whether a straight run of `leg` (from its origin to its second tile's centre, then centre to centre) crosses the step
+/// area of the portal at `portal`.
+bool LegCrossesStepArea(const core::WorldMap& map, const core::Leg& leg, core::Vec2 portal) {
+    core::Vec2 from = leg.origin;
+    for (std::size_t index = 1; index < leg.tiles.size(); ++index) {
+        const core::Vec2 to = map.TileCentre(leg.tiles[index]);
+        if (game::InStepArea(NearestOnRun(from, to, portal), portal)) {
+            return true;
+        }
+        from = to;
+    }
+    return false;
+}
+
 TEST_CASE("a walk-to whose one way lies over the portal's tile walks over it and stays on the world map") {
-    // Peaks down the second column but for its top tile, where the portal stands (the start city's centre plus the
-    // portal's offset, 48 units across and 56 down from that tile's centre): the one way to the left column.
+    // Peaks down the diagonal from the second column's top tile but for the tile where the portal stands (the start city's
+    // centre plus the portal's offset, 48 units left and 56 down from that tile's centre): the one way from the start city
+    // to the bottom left corner, whose cheapest route cuts diagonally through the portal's tile and its step area.
     core::GameData data = test::SmallData();
-    data.world =
-        std::make_shared<const core::WorldMap>(test::hand::MustBuild(test::hand::Source({ ".......", ".^.0...", ".^....." })));
+    data.world = std::make_shared<const core::WorldMap>(
+        test::hand::MustBuild(test::hand::Source({ ".^.....", ".......", "...^0..", "....^.." }))
+    );
     const core::WorldMap& map = *data.world;
     game::Host host(test::TestManifest(), game::WORLD_SCENE, data);
     const std::optional<core::Vec2> portal = host.Portal();
     REQUIRE(portal.has_value());
-    const u32 pass = map.TileIndex({ .column = 1, .row = 0 });
-    REQUIRE(map.TileAt(portal.value_or(core::Vec2{})) == pass);
-    const u32 target = map.TileIndex({ .column = 0, .row = 2 });
+    const core::Vec2 point = portal.value_or(core::Vec2{});
+    const u32 pass = map.TileIndex({ .column = 2, .row = 1 });
+    REQUIRE(map.TileAt(point) == pass);
+    const u32 target = map.TileIndex({ .column = 0, .row = 3 });
 
     WalkTo(host, 1, map.TileCentre(target));
-    CHECK(std::ranges::contains(RouteLegOf(host).tiles, pass));
+    const core::Leg leg = RouteLegOf(host);
+    CHECK(std::ranges::contains(leg.tiles, pass));
+    REQUIRE(LegCrossesStepArea(map, leg, point));
     TickPastRoute(host, 2);
     CHECK_FALSE(host.Requested().has_value());
     CHECK(SamePoint(FootOf(host, host.Player()), map.TileCentre(target)));
