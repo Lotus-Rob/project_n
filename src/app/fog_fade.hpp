@@ -12,6 +12,7 @@
 #include "core/world_map.hpp"
 #include "gfx/fog.hpp"
 
+#include <algorithm>
 #include <optional>
 #include <vector>
 
