@@ -1779,13 +1779,15 @@ TEST_CASE("ReloadData gives the simulation the data on a frozen tick that ends t
     CHECK(result.snapshot.simulationTick == 0);
 }
 
-TEST_CASE("a paused burst publishes after the data reloaded") {
-    Rig rig;
+TEST_CASE("a paused burst publishes after the data reloaded, also when the wait for a scene took it") {
+    WaitingRig rig;
     rig.handover.SendInput({ .kind = core::ActionKind::Pause });
-    static_cast<void>(rig.Burst(1));
-    const u64 sequence = rig.Burst(1).snapshot.sequence;
+    const u64 sequence = rig.Burst(1).snapshot.sequence; // paused, the scene still not resident
+    rig.handover.SendInput({ .kind = core::ActionKind::SceneResident, .scene = OTHER_SCENE });
     rig.handover.SendInput({ .kind = core::ActionKind::ReloadData, .data = NewData() });
-    CHECK(rig.Burst(1).snapshot.sequence == sequence + 1);
+    const BurstResult result = rig.Burst(1);
+    CHECK(result.stalled); // the wait ended and ran no tick
+    CHECK(result.snapshot.sequence == sequence + 1);
     CHECK(rig.Burst(1).snapshot.sequence == sequence + 1); // and then it is old news
 }
 
