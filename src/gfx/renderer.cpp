@@ -394,6 +394,7 @@ std::expected<void, core::Error> Renderer::Impl::Upload(SDL_GPUCommandBuffer* co
 }
 
 Renderer::Impl::TextKey Renderer::Impl::TextKeyOf(const Shown& shown) const {
+    PN_PROFILE_ZONE();
     const View& view = *shown.view;
     return { .sequence = shown.snapshot->sequence,
              .alpha = std::bit_cast<u64>(view.alpha),
