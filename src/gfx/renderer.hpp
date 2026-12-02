@@ -110,11 +110,13 @@ public:
     /// run ends (a frame drawn, or ForgetFailures()).
     [[nodiscard]] const core::Error& FirstFailure() const;
     /// Draws `snapshot` into the frame Acquire() acquired as `view` shows it, and presents it. Uploads its instances only when
-    /// its Snapshot::sequence isn't the one uploaded last; a snapshot of a scene it doesn't hold draws the backdrop only. The
-    /// seals on the ground, with their light, draw over its ground and decals (Snapshot::groundBatches), under the rest
+    /// its Snapshot::sequence isn't the one uploaded last, and lays out and uploads each of the rest only when what it is
+    /// built from changed, so a frame that repeats the one before, as a paused game's does, copies nothing (texts lay out
+    /// again while a label or caption still fades or glides); a snapshot of a scene it doesn't hold draws the backdrop only.
+    /// The seals on the ground, with their light, draw over its ground and decals (Snapshot::groundBatches), under the rest
     /// (gfx/seal_draw.hpp, at the render time, as SetSeals() describes them). The view's outlined instance gets a pale outline
     /// drawn over everything, and the snapshot's selected instance a gold one; the gold wins where both fall on one. Over them
-    /// go the upright and overhead seals, capped in opacity, then the swords' trails and the overlay, placed every frame at the
+    /// go the upright and overhead seals, capped in opacity, then the swords' trails and the overlay, placed at the
     /// render time (gfx/volley_draw.hpp): the swords, each wearing its glow, the poison lance's bursts and the enemies' health
     /// bars, shown as their labels are. Over all of it go the snapshot's texts, then `extra` (the main thread's own, such as
     /// damage numbers), then `hud` in target pixels: its bars, then its lines. A glyph seen for the first time is rasterised on
@@ -190,6 +192,9 @@ public:
     /// command buffer, so a failing upload doesn't leave it for the next. For tests: a frame cancelled after its uploads were
     /// recorded.
     void CancelNextCapture();
+
+    /// How many copies into the GPU's buffers and textures the last drawn frame (Draw() or Capture()) recorded: for tests.
+    [[nodiscard]] u32 LastUploads() const;
 
 private:
     struct Impl;

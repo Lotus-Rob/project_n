@@ -61,7 +61,7 @@ public:
     /// is new since the last upload that was submitted (Submitted()), and the quad indices until a submitted frame holds them.
     /// Returns how many quads didn't fit (past MAX_SEAL_QUADS, the later lists' first) and aren't drawn. Fails when a buffer
     /// can't be made or a transfer buffer mapped; then no seal is drawn until an upload succeeds.
-    [[nodiscard]] std::expected<std::size_t, core::Error> Upload(SDL_GPUCopyPass* copy, const SealDrawing& drawing);
+    [[nodiscard]] std::expected<std::size_t, core::Error> Upload(CopyPass& copy, const SealDrawing& drawing);
 
     /// The command buffer holding the last Upload() was submitted (`submitted`), or failed to be, or was cancelled: a pack
     /// it copied is held only once it was submitted, else the next upload copies it again.
@@ -124,7 +124,7 @@ private:
         std::size_t bytes,
         const char* name
     );
-    [[nodiscard]] std::expected<void, core::Error> UploadPack(SDL_GPUCopyPass* copy);
+    [[nodiscard]] std::expected<void, core::Error> UploadPack(CopyPass& copy);
 
     SDL_GPUDevice* m_device = nullptr;
     Gpu<SDL_GPUGraphicsPipeline> m_wash = nullptr;

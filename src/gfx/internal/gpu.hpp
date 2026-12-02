@@ -6,6 +6,7 @@
 /// that made it, and the device outlives them; other SDL objects through their destroy function.
 
 #include "core/log.hpp"
+#include "core/types.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -101,6 +102,14 @@ template<typename Object>
 [[nodiscard]] inline std::span<std::byte> BytesAt(void* data, std::size_t size) {
     return SpanAt(static_cast<std::byte*>(data), size);
 }
+
+/// A copy pass being recorded, and how many copies into buffers and textures it holds so far.
+struct CopyPass {
+    /// The pass.
+    SDL_GPUCopyPass* pass = nullptr;
+    /// How many copies were recorded into it.
+    u32 copies = 0;
+};
 
 /// Owns an SDL surface (a decoded image).
 using Surface = std::unique_ptr<SDL_Surface, SdlDeleter<SDL_DestroySurface>>;

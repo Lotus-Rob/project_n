@@ -8,7 +8,7 @@ namespace {
 
 // Records filling `indices` with the indices of `quads` quads in `copy`; false when its transfer buffer can't be made or
 // mapped.
-bool UploadQuadIndices(SDL_GPUDevice* device, SDL_GPUCopyPass* copy, SDL_GPUBuffer* indices, u32 quads) {
+bool UploadQuadIndices(SDL_GPUDevice* device, CopyPass& copy, SDL_GPUBuffer* indices, u32 quads) {
     constexpr std::array<u32, QUAD_INDICES> QUAD_CORNERS{ { 0, 1, 2, 2, 1, 3 } }; // two triangles, both clockwise on screen
     std::vector<u32> values(static_cast<std::size_t>(quads) * QUAD_INDICES);
     for (std::size_t index = 0; index < values.size(); ++index) {
@@ -42,7 +42,7 @@ std::expected<QuadIndexBuffer, core::Error> QuadIndexBuffer::Create(SDL_GPUDevic
     return indices;
 }
 
-std::expected<void, core::Error> QuadIndexBuffer::Upload(SDL_GPUCopyPass* copy) {
+std::expected<void, core::Error> QuadIndexBuffer::Upload(CopyPass& copy) {
     if (m_filled.Holds(m_quads)) {
         return {};
     }

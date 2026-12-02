@@ -33,7 +33,7 @@ public:
     );
 
     /// Records filling it in `copy`, unless a submitted frame already did.
-    [[nodiscard]] std::expected<void, core::Error> Upload(SDL_GPUCopyPass* copy);
+    [[nodiscard]] std::expected<void, core::Error> Upload(CopyPass& copy);
 
     /// The command buffer of the last Upload() was `submitted`, or failed to be.
     void Submitted(bool submitted) {

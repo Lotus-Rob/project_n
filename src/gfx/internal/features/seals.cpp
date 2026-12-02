@@ -248,7 +248,7 @@ bool SealRenderer::Reserve(
     return capacity != 0;
 }
 
-std::expected<void, core::Error> SealRenderer::UploadPack(SDL_GPUCopyPass* copy) {
+std::expected<void, core::Error> SealRenderer::UploadPack(CopyPass& copy) {
     PN_PROFILE_ZONE();
     const std::span<const std::byte> parts = std::as_bytes(std::span{ m_pack.parts });
     const std::span<const std::byte> sprites = std::as_bytes(std::span{ m_pack.sprites });
@@ -267,7 +267,7 @@ std::expected<void, core::Error> SealRenderer::UploadPack(SDL_GPUCopyPass* copy)
     return {};
 }
 
-std::expected<std::size_t, core::Error> SealRenderer::Upload(SDL_GPUCopyPass* copy, const SealDrawing& drawing) {
+std::expected<std::size_t, core::Error> SealRenderer::Upload(CopyPass& copy, const SealDrawing& drawing) {
     PN_PROFILE_ZONE();
     m_groundWash = m_groundLines = m_aboveWash = m_aboveLines = {};
     m_groundLight = m_aboveLight = {};

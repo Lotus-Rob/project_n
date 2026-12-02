@@ -5,6 +5,7 @@
 #include "core/frame_failures.hpp"
 #include "core/log.hpp"
 #include "core/profile.hpp"
+#include "core/random.hpp"
 #include "core/repeated_failure.hpp"
 #include "core/road_curve.hpp"
 #include "core/tick_clock.hpp"
@@ -125,6 +126,122 @@ std::expected<internal::Gpu<SDL_GPUTexture>, core::Error> CreateGlyphPage(SDL_GP
     }
     return page;
 }
+/// A hash of what `parts` say: the same for the same parts, and for different ones only by a 2^-64 chance.
+class Hash {
+public:
+    void Add(u64 value) {
+        constexpr u64 GOLDEN = 0x9e37'79b9'7f4a'7c15ULL; // keeps a zero part from vanishing
+        m_value = core::detail::Mix(m_value ^ core::detail::Mix(value + GOLDEN));
+    }
+    void Add(f32 value) {
+        Add(u64{ std::bit_cast<u32>(value) });
+    }
+    void Add(core::Vec2 value) {
+        Add(value.x);
+        Add(value.y);
+    }
+    void Add(std::string_view text) {
+        Add(u64{ text.size() });
+        Add(u64{ std::hash<std::string_view>{}(text) });
+    }
+    [[nodiscard]] u64 Value() const {
+        return m_value;
+    }
+
+private:
+    u64 m_value = 0;
+};
+
+/// A hash of the HUD's lines, every field of each.
+u64 HashOf(std::span<const HudLine> lines) {
+    Hash hash;
+    hash.Add(u64{ lines.size() });
+    for (const HudLine& line : lines) {
+        hash.Add(line.text);
+        hash.Add(line.topLeft);
+        hash.Add(u64{ line.colour });
+        hash.Add(u64{ line.alignRight });
+    }
+    return hash.Value();
+}
+
+/// A hash of the HUD's bars, every field of each.
+u64 HashOf(std::span<const HudBar> bars) {
+    Hash hash;
+    hash.Add(u64{ bars.size() });
+    for (const HudBar& bar : bars) {
+        hash.Add(bar.topLeft);
+        hash.Add(bar.size);
+        hash.Add(bar.fraction);
+        hash.Add(u64{ bar.fill });
+        hash.Add(u64{ bar.background });
+    }
+    return hash.Value();
+}
+
+/// A hash of how much of each health bar shows.
+u64 HashOf(std::span<const BarShown> bars) {
+    Hash hash;
+    hash.Add(u64{ bars.size() });
+    for (const BarShown& bar : bars) {
+        hash.Add(u64{ std::to_underlying(bar.entity) });
+        hash.Add(bar.opacity);
+    }
+    return hash.Value();
+}
+
+/// A hash of texts, every field of each.
+u64 HashOf(std::span<const core::TextItem> texts) {
+    Hash hash;
+    hash.Add(u64{ texts.size() });
+    for (const core::TextItem& item : texts) {
+        hash.Add(u64{ std::to_underlying(item.kind) });
+        hash.Add(u64{ std::to_underlying(item.string) });
+        hash.Add(u64{ item.npcName.has_value() });
+        if (item.npcName) {
+            hash.Add(u64{ item.npcName->surname });
+            hash.Add(u64{ item.npcName->first });
+            hash.Add(u64{ item.npcName->second });
+        }
+        hash.Add(std::bit_cast<u64>(item.value));
+        hash.Add(u64{ std::to_underlying(item.sign) });
+        hash.Add(item.previous);
+        hash.Add(item.current);
+        hash.Add(item.offset);
+        hash.Add(item.scatter);
+        hash.Add(item.lift);
+        hash.Add(item.opacity);
+        hash.Add(u64{ std::to_underlying(item.entity) });
+        hash.Add(item.height);
+        hash.Add(u64{ item.nameKey });
+        hash.Add(u64{ std::to_underlying(item.priority) });
+        hash.Add(u64{ std::to_underlying(item.fog) });
+        hash.Add(u64{ item.colour });
+        hash.Add(u64{ std::to_underlying(item.align) });
+        hash.Add(u64{ std::to_underlying(item.direction) });
+    }
+    return hash.Value();
+}
+
+/// `dropped`, an upload of `key` into what `held` tracks: recorded when it was copied, else forgotten, as a failed upload
+/// leaves its buffer drawing nothing until the next succeeds.
+template<typename Key>
+internal::Dropped KeptAs(HeldUpload<Key>& held, const Key& key, std::expected<std::size_t, core::Error> dropped) {
+    if (!dropped) {
+        held.Forget();
+        return std::unexpected{ std::move(dropped.error()) };
+    }
+    held.Recorded(key);
+    return std::optional{ *dropped };
+}
+
+/// ReportOverflow() of an upload that was laid out and copied; nothing for one held from before, which was reported then.
+void ReportDropped(core::RepeatedFailure& overflows, const internal::Dropped& dropped, std::string_view what, u32 limit) {
+    if (dropped && dropped->has_value()) {
+        ReportOverflow(overflows, **dropped, what, limit);
+    }
+}
+
 /// A waiting label's index in the frame's label inputs while it hasn't gone in.
 constexpr std::size_t NOT_IN = std::numeric_limits<std::size_t>::max();
 
@@ -144,44 +261,40 @@ core::LabelPriority PriorityOf(const core::TextItem& item, core::StableId hovere
 std::expected<void, core::Error> Renderer::Impl::Upload(SDL_GPUCommandBuffer* commands, const Shown& shown, core::Jobs& jobs) {
     PN_PROFILE_ZONE();
     const core::Snapshot& snapshot = *shown.snapshot;
-    const bool newInstances = !uploaded.Holds(snapshot.sequence) && Holds(snapshot.scene);
+    const bool held = Holds(snapshot.scene);
+    const bool newInstances = !uploaded.Holds(snapshot.sequence) && held;
     std::expected<void, core::Error> glyphs = MakeGlyphPages();
-    meshVertices.clear();
-    meshRuns.clear();
-    barsShown.clear();
-    // The HUD first in both buffers, so an overflow drops the world's texts and effects, never it.
-    openRun = 0;
-    if (glyphs) {
-        PlaceHudLines(shown.hud.lines);
+    // A frame repeats the last one's texts only once their labels and captions stand still, as they move by the frame
+    // clock, which no key holds; a capture lays out its own from nothing each time, so one repeats another.
+    const TextKey textKey = TextKeyOf(shown);
+    const bool newTexts = !glyphs || !textUploaded.Holds(textKey) || !(textKey.standalone || textSettled);
+    if (newTexts) {
+        LayTexts(shown, jobs, glyphs.has_value());
     }
-    hudRuns = meshRuns.size();
-    openRun = hudRuns;
-    if (glyphs) {
-        PlaceTexts(shown, jobs);
+    const EffectKey effectKey{ .sequence = snapshot.sequence,
+                               .alpha = std::bit_cast<u64>(shown.view->alpha),
+                               .look = lookVersion,
+                               .hudBars = HashOf(shown.hud.bars),
+                               .barsShown = HashOf(barsShown),
+                               .held = held };
+    const bool newEffects = !overlayUploaded.Holds(effectKey) || !ribbonsUploaded.Holds(effectKey);
+    const SealKey sealKey{ .sequence = snapshot.sequence,
+                           .alpha = std::bit_cast<u64>(shown.view->alpha),
+                           .look = lookVersion,
+                           .showcase = shown.view->showcase,
+                           .held = held };
+    const bool newSeals = !sealsUploaded.Holds(sealKey);
+    if (newEffects) {
+        LayEffects(shown, jobs);
     }
-    volleyDrawing.Clear();
-    sealDrawing.Clear();
-    if (Holds(snapshot.scene)) {
-        const auto alpha = static_cast<f32>(shown.view->alpha);
-        const f64 renderTick = core::RenderTick(snapshot.simulationTick, shown.view->alpha);
-        LaySeals(snapshot, renderTick, shown.view->showcase);
-        DrawHudBars(shown.hud.bars, *manifest, volleyDrawing);
-        DrawFlashes(snapshot.flashes, renderTick, *manifest, uiColours, effects, volleyDrawing);
-        DrawHealthBars(snapshot.healthBars, barsShown, alpha, *manifest, uiColours, effects, volleyDrawing);
-        DrawVolleys(
-            snapshot.volleys,
-            snapshot.volleyTargets,
-            snapshot.simulationTick,
-            alpha,
-            *manifest,
-            uiColours,
-            effects,
-            jobs,
-            volleyDrawing
-        );
+    if (newSeals) {
+        sealDrawing.Clear();
+        if (held) {
+            LaySeals(snapshot, core::RenderTick(snapshot.simulationTick, shown.view->alpha), shown.view->showcase);
+        }
     }
     SDL_PushGPUDebugGroup(commands, "upload");
-    SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(commands);
+    internal::CopyPass copy{ .pass = SDL_BeginGPUCopyPass(commands) };
     const std::expected<std::size_t, core::Error> dropped =
         newInstances ? instances.Upload(copy, snapshot.instances) : std::expected<std::size_t, core::Error>{ 0 };
     std::expected<void, core::Error> glowsCopied{};
@@ -194,47 +307,43 @@ std::expected<void, core::Error> Renderer::Impl::Upload(SDL_GPUCommandBuffer* co
     if (glyphs) {
         glyphs = UploadGlyphs(copy);
     }
-    // Every frame: texts move with the camera and the render clock, unlike the instances.
-    const std::expected<std::size_t, core::Error> quadsDropped =
-        meshes.Upload(copy, glyphs ? std::span<const MeshVertex>{ meshVertices } : std::span<const MeshVertex>{});
+    const internal::Dropped quadsDropped = newTexts ? UploadTexts(copy, textKey, glyphs.has_value()) : internal::Dropped{};
     const std::expected<void, core::Error> groundCopied = UploadGround(copy, shown);
     const std::expected<std::size_t, core::Error> terrainDropped = UploadTerrain(copy, shown);
-    const std::expected<std::size_t, core::Error> routeDropped = UploadRoute(copy, shown);
-    const std::expected<std::size_t, core::Error> cloudsDropped = UploadClouds(copy, shown);
-    const std::expected<std::size_t, core::Error> overlayDropped = overlay.Upload(copy, volleyDrawing.instances);
-    const std::expected<std::size_t, core::Error> ribbonsDropped = ribbons.Upload(copy, volleyDrawing.ribbons);
-    const std::expected<std::size_t, core::Error> sealQuadsDropped = seals.Upload(copy, sealDrawing);
-    const std::expected<void, core::Error> fogCopied = fog.Update(copy, shown.view->fog, worldLook.fog);
-    SDL_EndGPUCopyPass(copy);
-    SDL_PopGPUDebugGroup(commands);
-    text->EndFrame(jobs, shown.view->frameClock);
-    if (quadsDropped) {
-        ReportOverflow(meshOverflows, *quadsDropped, "text quads", MAX_MESH_QUADS);
+    const internal::Dropped routeDropped = UploadRoute(copy, shown);
+    const internal::Dropped cloudsDropped = UploadClouds(copy, shown);
+    internal::Dropped overlayDropped{};
+    internal::Dropped ribbonsDropped{};
+    if (newEffects) {
+        overlayDropped = KeptAs(overlayUploaded, effectKey, overlay.Upload(copy, volleyDrawing.instances));
+        ribbonsDropped = KeptAs(ribbonsUploaded, effectKey, ribbons.Upload(copy, volleyDrawing.ribbons));
     }
+    const internal::Dropped sealQuadsDropped =
+        newSeals ? KeptAs(sealsUploaded, sealKey, seals.Upload(copy, sealDrawing)) : internal::Dropped{};
+    const std::expected<void, core::Error> fogCopied = fog.Update(copy, shown.view->fog, worldLook.fog);
+    SDL_EndGPUCopyPass(copy.pass);
+    SDL_PopGPUDebugGroup(commands);
+    lastUploads = copy.copies;
+    text->EndFrame(jobs, shown.view->frameClock);
+    ReportDropped(meshOverflows, quadsDropped, "text quads", MAX_MESH_QUADS);
     if (terrainDropped) {
         ReportOverflow(terrainOverflows, *terrainDropped, "terrain instances", MAX_TERRAIN_INSTANCES);
     }
-    if (routeDropped) {
-        ReportOverflow(routeOverflows, *routeDropped, "route instances", MAX_ROUTE_INSTANCES);
+    ReportDropped(routeOverflows, routeDropped, "route instances", MAX_ROUTE_INSTANCES);
+    ReportDropped(cloudOverflows, cloudsDropped, "cloud instances", MAX_CLOUD_INSTANCES);
+    ReportDropped(overlayOverflows, overlayDropped, "overlay instances", MAX_OVERLAY_INSTANCES);
+    if (newEffects) {
+        // Swords left out whole by DrawVolleys(), where the overlay's or the trails' room ran out, whichever is less.
+        ReportOverflow(swordOverflows, volleyDrawing.droppedSwords, "flying swords", static_cast<u32>(MAX_DRAWN_SWORDS));
     }
-    if (cloudsDropped) {
-        ReportOverflow(cloudOverflows, *cloudsDropped, "cloud instances", MAX_CLOUD_INSTANCES);
+    ReportDropped(ribbonOverflows, ribbonsDropped, "ribbon quads", MAX_RIBBON_QUADS);
+    if (newSeals) {
+        // Seals left out whole by DrawSeals(), past the frame's room, particles past a seal's, and quads past the buffer's.
+        ReportOverflow(sealOverflows, sealDrawing.droppedSeals, "seals", static_cast<u32>(MAX_SEALS_DRAWN));
+        ReportTinySeals(tinySealFailures, sealDrawing.tinySeals);
+        ReportOverflow(sealParticleOverflows, sealDrawing.droppedParticles, "seal particles", core::MAX_SEAL_PARTICLES);
     }
-    if (overlayDropped) {
-        ReportOverflow(overlayOverflows, *overlayDropped, "overlay instances", MAX_OVERLAY_INSTANCES);
-    }
-    // Swords left out whole by DrawVolleys(), where the overlay's or the trails' room ran out, whichever is less.
-    ReportOverflow(swordOverflows, volleyDrawing.droppedSwords, "flying swords", static_cast<u32>(MAX_DRAWN_SWORDS));
-    if (ribbonsDropped) {
-        ReportOverflow(ribbonOverflows, *ribbonsDropped, "ribbon quads", MAX_RIBBON_QUADS);
-    }
-    // Seals left out whole by DrawSeals(), past the frame's room, particles past a seal's, and quads past the buffer's.
-    ReportOverflow(sealOverflows, sealDrawing.droppedSeals, "seals", static_cast<u32>(MAX_SEALS_DRAWN));
-    ReportTinySeals(tinySealFailures, sealDrawing.tinySeals);
-    ReportOverflow(sealParticleOverflows, sealDrawing.droppedParticles, "seal particles", core::MAX_SEAL_PARTICLES);
-    if (sealQuadsDropped) {
-        ReportOverflow(sealQuadOverflows, *sealQuadsDropped, "seal quads", MAX_SEAL_QUADS);
-    }
+    ReportDropped(sealQuadOverflows, sealQuadsDropped, "seal quads", MAX_SEAL_QUADS);
     std::expected<void, core::Error> instancesCopied{};
     if (newInstances && dropped) {
         uploaded.Recorded(snapshot.sequence);
@@ -244,22 +353,110 @@ std::expected<void, core::Error> Renderer::Impl::Upload(SDL_GPUCommandBuffer* co
         instancesCopied = std::unexpected{ dropped.error() }; // not marked uploaded: the next frame tries again
     }
     const auto copied = [](std::size_t /*dropped*/) {};
+    const auto laid = [](std::optional<std::size_t> /*dropped*/) {};
     return core::Combine(
         core::Combine(
-            core::Combine(core::Combine(core::Combine(instancesCopied, glowsCopied), glyphs), quadsDropped.transform(copied)),
+            core::Combine(core::Combine(core::Combine(instancesCopied, glowsCopied), glyphs), quadsDropped.transform(laid)),
             core::Combine(fogCopied, groundCopied)
         ),
         core::Combine(
-            core::Combine(overlayDropped.transform(copied), ribbonsDropped.transform(copied)),
+            core::Combine(overlayDropped.transform(laid), ribbonsDropped.transform(laid)),
             core::Combine(
-                sealQuadsDropped.transform(copied),
+                sealQuadsDropped.transform(laid),
                 core::Combine(
-                    core::Combine(terrainDropped.transform(copied), routeDropped.transform(copied)),
-                    cloudsDropped.transform(copied)
+                    core::Combine(terrainDropped.transform(copied), routeDropped.transform(laid)), cloudsDropped.transform(laid)
                 )
             )
         )
     );
+}
+
+Renderer::Impl::TextKey Renderer::Impl::TextKeyOf(const Shown& shown) const {
+    const View& view = *shown.view;
+    return { .sequence = shown.snapshot->sequence,
+             .alpha = std::bit_cast<u64>(view.alpha),
+             .camera = CameraBits(view.camera),
+             .width = shown.width,
+             .height = shown.height,
+             .outlined = view.outlined,
+             .fog = view.fog.revision,
+             .fogColumns = view.fog.columns,
+             .fogRows = view.fog.rows,
+             .hudLines = HashOf(shown.hud.lines),
+             .extra = HashOf(shown.extra),
+             .look = lookVersion,
+             .landings = text->Landings(),
+             .standalone = shown.standalone };
+}
+
+internal::Dropped Renderer::Impl::UploadTexts(internal::CopyPass& copy, const TextKey& key, bool glyphsCopied) {
+    PN_PROFILE_ZONE();
+    // Without the glyph fields they draw from, the texts are left out, and laid out again next frame.
+    internal::Dropped dropped = KeptAs(
+        textUploaded,
+        key,
+        meshes.Upload(copy, glyphsCopied ? std::span<const MeshVertex>{ meshVertices } : std::span<const MeshVertex>{})
+    );
+    if (!glyphsCopied) {
+        textUploaded.Forget();
+    }
+    return dropped;
+}
+
+void Renderer::Impl::LayEffects(const Shown& shown, core::Jobs& jobs) {
+    PN_PROFILE_ZONE();
+    const core::Snapshot& snapshot = *shown.snapshot;
+    volleyDrawing.Clear();
+    if (!Holds(snapshot.scene)) {
+        return;
+    }
+    const auto alpha = static_cast<f32>(shown.view->alpha);
+    DrawHudBars(shown.hud.bars, *manifest, volleyDrawing);
+    DrawFlashes(
+        snapshot.flashes,
+        core::RenderTick(snapshot.simulationTick, shown.view->alpha),
+        *manifest,
+        uiColours,
+        effects,
+        volleyDrawing
+    );
+    DrawHealthBars(snapshot.healthBars, barsShown, alpha, *manifest, uiColours, effects, volleyDrawing);
+    DrawVolleys(
+        snapshot.volleys,
+        snapshot.volleyTargets,
+        snapshot.simulationTick,
+        alpha,
+        *manifest,
+        uiColours,
+        effects,
+        jobs,
+        volleyDrawing
+    );
+}
+
+void Renderer::Impl::LayTexts(const Shown& shown, core::Jobs& jobs, bool pagesMade) {
+    PN_PROFILE_ZONE();
+    // A picture stands alone: its labels and captions start at their targets, not fading from the picture before.
+    if (shown.standalone) {
+        labels = LabelPass{};
+        captionFades = CaptionFades{};
+    }
+    meshVertices.clear();
+    meshRuns.clear();
+    barsShown.clear();
+    textSettled = false;
+    // The HUD first in both buffers, so an overflow drops the world's texts and effects, never it.
+    openRun = 0;
+    if (pagesMade) {
+        PlaceHudLines(shown.hud.lines);
+    }
+    hudRuns = meshRuns.size();
+    openRun = hudRuns;
+    if (pagesMade) {
+        PlaceTexts(shown, jobs);
+        // A label waiting its turn is laid out on a later frame, so the texts aren't done until none waits.
+        textSettled = labels.Settled() && captionFades.Settled() && waitingLabels.empty();
+    }
 }
 
 void Renderer::Impl::LaySeals(const core::Snapshot& snapshot, f64 renderTick, bool showcase) {
@@ -634,7 +831,7 @@ void Renderer::Impl::PlaceHudLines(std::span<const HudLine> lines) {
     }
 }
 
-std::expected<void, core::Error> Renderer::Impl::UploadGlyphs(SDL_GPUCopyPass* copy) {
+std::expected<void, core::Error> Renderer::Impl::UploadGlyphs(internal::CopyPass& copy) {
     PN_PROFILE_ZONE();
     const std::span<const GlyphUpload> pending = text->Pending();
     if (pending.empty()) {
@@ -675,7 +872,8 @@ std::expected<void, core::Error> Renderer::Impl::UploadGlyphs(SDL_GPUCopyPass* c
         region.w = glyph.width;
         region.h = glyph.height;
         region.d = 1;
-        SDL_UploadToGPUTexture(copy, &source, &region, false); // never cycled: the page's other fields stay
+        SDL_UploadToGPUTexture(copy.pass, &source, &region, false); // never cycled: the page's other fields stay
+        ++copy.copies;
         offset += glyph.field.size();
     }
     glyphsRecorded = pending.size();
@@ -694,6 +892,13 @@ void Renderer::Impl::Submitted(bool submitted) {
     roads.Submitted(submitted);
     terrainUploaded.Submitted(submitted);
     glowUploaded.Submitted(submitted);
+    textUploaded.Submitted(submitted);
+    overlayUploaded.Submitted(submitted);
+    ribbonsUploaded.Submitted(submitted);
+    sealsUploaded.Submitted(submitted);
+    routeUploaded.Submitted(submitted);
+    cursorUploaded.Submitted(submitted);
+    cloudsUploaded.Submitted(submitted);
     if (submitted) {
         text->Uploaded(glyphsRecorded);
     }
@@ -1191,7 +1396,8 @@ void Renderer::Draw(
               .hud = hud,
               .view = &view,
               .width = acquired.width,
-              .height = acquired.height },
+              .height = acquired.height,
+              .standalone = false },
             jobs
         ),
         acquired.swapchain != nullptr
@@ -1200,21 +1406,25 @@ void Renderer::Draw(
 
 void Renderer::SetTextOptions(const TextOptions& text) {
     m_impl->textOptions = text;
+    ++m_impl->lookVersion;
 }
 
 void Renderer::SetUiColours(const core::UiColours& colours) {
     m_impl->uiColours = colours;
     m_impl->GlowsChanged();
+    ++m_impl->lookVersion;
 }
 
 void Renderer::SetEffects(const core::Effects& effects) {
     m_impl->effects = effects;
     m_impl->GlowsChanged();
+    ++m_impl->lookVersion;
 }
 
 void Renderer::SetSeals(const core::Seals& seals) {
     m_impl->sealLooks = seals;
     m_impl->seals.SetPack(PackSeals(seals, *m_impl->manifest), seals);
+    ++m_impl->lookVersion;
 }
 
 void Renderer::SetNames(std::shared_ptr<const core::Names> names) {
@@ -1223,6 +1433,7 @@ void Renderer::SetNames(std::shared_ptr<const core::Names> names) {
     }
     m_impl->nameTexts.Clear();
     m_impl->names = std::move(names);
+    ++m_impl->lookVersion;
     if (m_impl->names) {
         m_impl->text->PrewarmNames(*m_impl->strings, *m_impl->names);
     }
@@ -1233,6 +1444,7 @@ void Renderer::SetWorld(std::shared_ptr<const core::WorldMap> map, const core::W
     m_impl->worldMap = std::move(map);
     m_impl->worldLook = look;
     ++m_impl->worldVersion;
+    ++m_impl->lookVersion;
 }
 
 f32 Renderer::HudLineWidth(std::string_view line) {
@@ -1245,6 +1457,11 @@ void Renderer::SetTargetTile(std::optional<core::Vec2> centre) {
 
 void Renderer::SetReduceFlashing(bool reduce) {
     m_impl->reduceFlashing = reduce;
+    ++m_impl->lookVersion;
+}
+
+u32 Renderer::LastUploads() const {
+    return m_impl->lastUploads;
 }
 
 void Renderer::CancelNextCapture() {
@@ -1270,11 +1487,8 @@ std::expected<Image, core::Error> Renderer::Capture(
         static_cast<void>(m_impl->text->Lay(line.text, core::TextDirection::LeftToRight));
     }
     m_impl->text->Flush(jobs);
-    // A picture stands alone: its labels and captions start at their targets, not fading from the picture before.
-    m_impl->labels = LabelPass{};
-    m_impl->captionFades = CaptionFades{};
     const Impl::Shown shown{
-        .snapshot = &snapshot, .extra = extra, .hud = hud, .view = &view, .width = width, .height = height
+        .snapshot = &snapshot, .extra = extra, .hud = hud, .view = &view, .width = width, .height = height, .standalone = true
     };
     SDL_GPUDevice* device = m_impl->device.get();
     // The composite's pipeline is made for the swapchain's format, so the picture is drawn in it too.

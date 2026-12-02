@@ -40,7 +40,7 @@ public:
     /// Copies `table` into the buffer in `copy`, cycling it, so frames in flight keep the previous table. Fails when the
     /// transfer buffer can't be mapped; then the buffer keeps what it held.
     [[nodiscard]] std::expected<void, core::Error> Upload(
-        SDL_GPUCopyPass* copy,
+        CopyPass& copy,
         const std::array<GlowRecord, core::GLOW_ROLES>& table
     );
 
@@ -84,11 +84,7 @@ public:
     /// Makes `fog`, in `look`'s colours, what the frame's sprites are shaded by, copying its values in `copy` when their
     /// revision or the map's size differs from what the texture holds; a texture of another size is made anew. Fails when
     /// that texture or the transfer buffer can't be made or mapped; then the frame draws without the fog.
-    [[nodiscard]] std::expected<void, core::Error> Update(
-        SDL_GPUCopyPass* copy,
-        const FogFrame& fog,
-        const core::FogLook& look
-    );
+    [[nodiscard]] std::expected<void, core::Error> Update(CopyPass& copy, const FogFrame& fog, const core::FogLook& look);
 
     /// The command buffer holding the last Update()'s copy was submitted, or failed to be, or was cancelled: a copy counts
     /// as held only once submitted, so a dropped one is made again.
@@ -129,10 +125,7 @@ public:
     /// Copies `instances` into the storage buffer in `copy`, cycling it, so frames in flight keep
     /// the previous contents. Returns how many didn't fit (past its capacity) and aren't drawn.
     /// Fails when the transfer buffer can't be mapped; then nothing is drawn until an upload succeeds.
-    [[nodiscard]] std::expected<std::size_t, core::Error> Upload(
-        SDL_GPUCopyPass* copy,
-        std::span<const core::Instance> instances
-    );
+    [[nodiscard]] std::expected<std::size_t, core::Error> Upload(CopyPass& copy, std::span<const core::Instance> instances);
 
     /// Draws the uploaded instances in `pass`, a draw per batch of `batches` (the uploaded instances' batches, in any order
     /// of their instances), textured from `sprites`, placed by `transform` and interpolated by `alpha` (0:

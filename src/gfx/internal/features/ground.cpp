@@ -117,7 +117,7 @@ std::expected<GroundRenderer, core::Error> GroundRenderer::Create(SDL_GPUDevice*
 }
 
 std::expected<void, core::Error> GroundRenderer::Update(
-    SDL_GPUCopyPass* copy,
+    CopyPass& copy,
     const core::WorldMap& map,
     const core::WorldLook& look,
     u64 version
@@ -160,7 +160,8 @@ std::expected<void, core::Error> GroundRenderer::Update(
     region.h = m_rows;
     region.d = 1;
     // Cycled: a frame in flight may still read the field it had.
-    SDL_UploadToGPUTexture(copy, &source, &region, true);
+    SDL_UploadToGPUTexture(copy.pass, &source, &region, true);
+    ++copy.copies;
     m_uploaded.Recorded(version);
     m_ready = true;
     return {};

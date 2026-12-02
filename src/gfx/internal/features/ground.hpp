@@ -36,7 +36,7 @@ public:
     /// the texture anew. Fails when the texture or the transfer buffer can't be made or mapped; then nothing draws until a
     /// later Update() succeeds.
     [[nodiscard]] std::expected<void, core::Error> Update(
-        SDL_GPUCopyPass* copy,
+        CopyPass& copy,
         const core::WorldMap& map,
         const core::WorldLook& look,
         u64 version

@@ -48,11 +48,11 @@ struct TextStyle {
     const char* name
 );
 
-/// Records copying `bytes` through `transfer` (mapped `cycle`d) into the start of `buffer` in `copy`; false when the
-/// transfer buffer can't be mapped.
+/// Records copying `bytes` through `transfer` (mapped `cycle`d) into the start of `buffer` in `copy`, counting it there;
+/// false when the transfer buffer can't be mapped.
 [[nodiscard]] bool CopyToBuffer(
     SDL_GPUDevice* device,
-    SDL_GPUCopyPass* copy,
+    CopyPass& copy,
     SDL_GPUTransferBuffer* transfer,
     SDL_GPUBuffer* buffer,
     std::span<const std::byte> bytes,
@@ -78,7 +78,7 @@ public:
     /// Copies `vertices` (whole quads, QUAD_VERTICES each) into the vertex buffer in `copy`, cycling it, and the quad
     /// indices too until a submitted frame holds them. Returns how many quads didn't fit (past MAX_MESH_QUADS) and aren't
     /// drawn. Fails when a transfer buffer can't be mapped; then nothing is drawn until an upload succeeds.
-    [[nodiscard]] std::expected<std::size_t, core::Error> Upload(SDL_GPUCopyPass* copy, std::span<const MeshVertex> vertices);
+    [[nodiscard]] std::expected<std::size_t, core::Error> Upload(CopyPass& copy, std::span<const MeshVertex> vertices);
 
     /// The command buffer holding the last Upload() was `submitted`, or failed to be, or was cancelled.
     void Submitted(bool submitted) {

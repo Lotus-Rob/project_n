@@ -44,7 +44,7 @@ public:
     /// returns where the edge band's rim starts fading (gfx::RimStart()). Fails when a transfer buffer can't be mapped;
     /// then nothing draws until a later Update() succeeds.
     template<typename Lay>
-    [[nodiscard]] std::expected<void, core::Error> Update(SDL_GPUCopyPass* copy, u64 version, const Lay& lay) {
+    [[nodiscard]] std::expected<void, core::Error> Update(CopyPass& copy, u64 version, const Lay& lay) {
         PN_PROFILE_ZONE();
         m_ready = m_uploaded.Holds(version);
         if (m_ready) {
@@ -69,7 +69,7 @@ public:
 
 private:
     /// Copies the layout Update() just made for `version` in `copy`, its rim starting at `rimStart`.
-    [[nodiscard]] std::expected<void, core::Error> Upload(SDL_GPUCopyPass* copy, u64 version, f32 rimStart);
+    [[nodiscard]] std::expected<void, core::Error> Upload(CopyPass& copy, u64 version, f32 rimStart);
 
     SDL_GPUDevice* m_device = nullptr;
     std::string m_name;

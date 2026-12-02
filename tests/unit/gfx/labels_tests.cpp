@@ -769,6 +769,42 @@ TEST_CASE("a label new to a running pass fades in") {
     CHECK(shown[0].opacity == 1.0F);
 }
 
+TEST_CASE("a pass settles once its labels stand still, and not while one is new, fades or glides") {
+    const std::array<gfx::LabelInput, 1> one{ { Fox(1, AT_100) } };
+    const std::array<gfx::LabelInput, 2> two{ { Fox(1, AT_100), Fox(2, AT_200) } };
+    const std::array<gfx::LabelInput, 2> stacked{ { Fox(1, AT_100), Fox(2, AT_110) } };
+    gfx::LabelPass pass;
+    CHECK_FALSE(pass.Settled()); // nothing placed yet
+    static_cast<void>(Place(pass, one, 0.0));
+    CHECK_FALSE(pass.Settled()); // its label is new to the pass
+    static_cast<void>(Place(pass, one, FRAME_SECONDS));
+    CHECK(pass.Settled());
+    static_cast<void>(Place(pass, two, 2 * FRAME_SECONDS));
+    CHECK_FALSE(pass.Settled()); // a label came: it fades in
+    static_cast<void>(Place(pass, two, 2 * FRAME_SECONDS));
+    CHECK_FALSE(pass.Settled()); // no time passed: it is still fading in
+    static_cast<void>(Place(pass, two, (2 * FRAME_SECONDS) + WHOLE_FADE));
+    CHECK(pass.Settled());
+    static_cast<void>(Place(pass, stacked, (3 * FRAME_SECONDS) + WHOLE_FADE));
+    CHECK_FALSE(pass.Settled()); // the two stack: the count cross-fades, the stack glides
+    static_cast<void>(Place(pass, one, (4 * FRAME_SECONDS) + WHOLE_FADE));
+    CHECK_FALSE(pass.Settled()); // a label went: it fades out
+}
+
+TEST_CASE("captions settle once every one shown is whole") {
+    constexpr core::StringId TABLET = core::StringId::TabletCaption;
+    gfx::CaptionFades fades;
+    fades.Begin(0.0);
+    static_cast<void>(fades.Opacity(TABLET, false));
+    CHECK_FALSE(fades.Settled()); // held back for its glyphs
+    fades.Begin(FRAME_SECONDS);
+    static_cast<void>(fades.Opacity(TABLET, true));
+    CHECK_FALSE(fades.Settled()); // fading in
+    fades.Begin(FRAME_SECONDS + WHOLE_FADE);
+    static_cast<void>(fades.Opacity(TABLET, true));
+    CHECK(fades.Settled());
+}
+
 TEST_CASE("a label whose item goes fades out where it was drawn, showing what it showed") {
     const std::array<gfx::LabelInput, 3> labels{ { Fox(1, AT_100), Fox(2, AT_110), Fox(3, AT_120) } };
     gfx::LabelPass pass;
