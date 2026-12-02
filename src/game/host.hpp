@@ -213,6 +213,12 @@ public:
     /// with a UseEnded event. The events themselves change nothing in the state.
     void Tick(const core::TickCounters& counters, const core::TickInput& input, std::vector<core::Event>& events) override;
 
+    /// On a paused tick, applies `actions` in order as a tick does, moving nothing: a Select selects what it names
+    /// (nothing for a dying one), and a WalkTo plans the cultivator's route from where its foot stands at the held world
+    /// clock, letting go of the selection, as on a running tick, its walk starting once the game resumes. Ignores every
+    /// other kind. Returns whether the selection or the route changed.
+    bool Decide(const core::TickCounters& counters, std::span<const core::Action> actions) override;
+
     /// Lets a month pass for the running world's NPCs and counts it (Months()): a dev scene's scratch world while one
     /// runs, never the game's world set aside meanwhile. A step asked for before the month is due (M, a debug
     /// key) first moves the world clock on to the next month's first tick, and the player's cultivator on its route to where

@@ -890,6 +890,16 @@ const core::WalkClip* TravellerClip(const core::Animations* animations) {
     return animations != nullptr ? animations->WalkOf(TRAVELLER_SPRITE) : nullptr;
 }
 
+/// A hash of `route`, none included: equal before and after a decision exactly when it left the route as it was.
+u64 RouteHash(const std::optional<core::Journey>& route) {
+    core::Hasher hasher;
+    hasher(route.has_value());
+    if (route) {
+        hasher(*route);
+    }
+    return hasher.Value();
+}
+
 } // namespace
 
 bool InStepArea(core::Vec2 point, core::Vec2 portal) {
@@ -1143,6 +1153,21 @@ void Host::Tick(const core::TickCounters& counters, const core::TickInput& input
     }
     // Last, once everything that moves or kills this tick has.
     m_combat.Strike(world.state, *m_manifest, counters.simulation, events);
+}
+
+bool Host::Decide(const core::TickCounters& counters, std::span<const core::Action> actions) {
+    const core::StableId selected = m_selected;
+    // A walk-to may plan the very route it replaces (the same tile clicked twice), which changes nothing.
+    const u64 route = RouteHash(m_route);
+    for (const core::Action& action : actions) {
+        if (action.kind == core::ActionKind::Select) {
+            Select(action.target);
+        }
+        else if (action.kind == core::ActionKind::WalkTo) {
+            WalkTo(action.point, counters.simulation);
+        }
+    }
+    return m_selected != selected || RouteHash(m_route) != route;
 }
 
 void Host::TakeActions(
