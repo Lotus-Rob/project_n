@@ -338,7 +338,7 @@ private:
     CameraControl m_camera;                                  // starts each scene at m_options.zoom
     Drag m_drag{};                                           // the camera's, by the pointer
     FrameClock m_frameClock{};                               // what labels fade by
-    f64 m_frameSeconds = 0.0;                                // the frame clock at the last drawn frame
+    f64 m_renderSeconds = 0.0;                               // the render clock at the last drawn frame
     FogFade m_fog{};                                         // the world map's fog as drawn
     TargetCursor m_cursor{};                                 // the keyboard and gamepad's way to set a route
     u64 m_cursorNs = 0;                                      // when the cursor last steered

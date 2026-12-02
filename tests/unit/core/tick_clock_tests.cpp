@@ -111,4 +111,15 @@ TEST_CASE("the render clock runs a tick behind the snapshot and holds while froz
     CHECK(core::RenderTick(TICK, 1.0) == doctest::Approx(TICK));
 }
 
+TEST_CASE("render seconds hold while frozen and run a second per TICKS_PER_SECOND ticks") {
+    constexpr u64 TICK = 120;
+    // Frozen: the same tick at alpha 1 however often it is asked.
+    CHECK(core::RenderSeconds(TICK, 1.0) == core::RenderSeconds(TICK, 1.0));
+    CHECK(core::RenderSeconds(TICK, 1.0) == doctest::Approx(2.0));
+    // Running: a second later after TICKS_PER_SECOND more ticks.
+    CHECK(core::RenderSeconds(TICK + core::TICKS_PER_SECOND, 1.0) - core::RenderSeconds(TICK, 1.0) == doctest::Approx(1.0));
+    // Between ticks: alpha moves it by a fraction of a tick.
+    CHECK(core::RenderSeconds(TICK, 0.5) == doctest::Approx((TICK - 0.5) / static_cast<f64>(core::TICKS_PER_SECOND)));
+}
+
 } // namespace

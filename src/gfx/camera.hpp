@@ -51,9 +51,9 @@ struct View {
     /// outline; none when nothing is hovered.
     std::optional<std::size_t> outlined = std::nullopt;
     /// The main thread's frame clock in seconds (app::FrameClock): wall time, which runs on while the game is paused,
-    /// unfocused or loading a scene, when the render clock holds. Labels fade, cross-fade and glide by it, so they settle
-    /// while the player zooms or hovers a paused game; damage numbers are timed by the render clock before they reach the
-    /// renderer, and freeze with the game.
+    /// unfocused or loading a scene, when the render clock holds. Labels and captions fade, cross-fade and glide by it, so
+    /// they settle while the player zooms or hovers a paused game; the world's animations (clouds, the fog's fade, damage
+    /// numbers) read the render clock and freeze with the game.
     f64 frameClock = 0.0;
     /// Whether it draws the seals a scene shows as its content (core::Seal::showcase): the arena's showcase, which a debug
     /// key hides and shows. Seals raised in play draw either way.

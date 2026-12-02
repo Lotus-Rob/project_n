@@ -19,9 +19,10 @@ namespace app {
 /// The eased fog values of the world map's tiles.
 class FogFade {
 public:
-    /// Moves every value `seconds` closer to its target from `snapshot`'s fog on `map`, a full range taking `fadeSeconds`
-    /// (linearly: the shaders shape it). Nothing is touched while no value moves. The values snap to their targets on the
-    /// first fog seen, a new epoch, a new scene change and when the debug sight switches. `fadeSeconds` must be positive.
+    /// Moves every value `seconds` (render-clock time, so 0 while the game is frozen) closer to its target from `snapshot`'s
+    /// fog on `map`, a full range taking `fadeSeconds` (linearly: the shaders shape it). Nothing is touched while no value
+    /// moves. The values snap to their targets on the first fog seen, a new epoch, a new scene change and when the debug sight
+    /// switches. `fadeSeconds` must be positive.
     void Update(const core::Snapshot& snapshot, const core::WorldMap& map, f32 seconds, f32 fadeSeconds);
 
     /// The values to draw: no columns while the snapshot had no fog. Valid until the next Update().

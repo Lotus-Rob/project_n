@@ -126,9 +126,15 @@ struct TickCounters {
 
 /// The render clock in simulation ticks: the drawn snapshot's simulation tick minus one plus
 /// alpha. Pictures, animation poses, particles and events all follow it; while the simulation is
-/// frozen (alpha 1) it holds at the snapshot's tick.
+/// frozen (alpha 1) it holds at the snapshot's tick. The world's animations read it; the UI reads the frame clock.
 [[nodiscard]] constexpr f64 RenderTick(u64 simulationTick, f64 alpha) {
     return static_cast<f64>(simulationTick) - 1.0 + alpha;
+}
+
+/// The render clock in seconds: RenderTick() over TICKS_PER_SECOND. The world's animations (clouds, fog fade) read it, so
+/// they hold while the game is paused; the UI reads the frame clock.
+[[nodiscard]] constexpr f64 RenderSeconds(u64 simulationTick, f64 alpha) {
+    return RenderTick(simulationTick, alpha) / static_cast<f64>(TICKS_PER_SECOND);
 }
 
 } // namespace core

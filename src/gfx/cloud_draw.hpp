@@ -12,6 +12,7 @@
 #include "core/types.hpp"
 #include "core/vec2.hpp"
 #include "core/world_look.hpp"
+#include "gfx/camera.hpp"
 #include "gfx/fog.hpp"
 
 #include <vector>
@@ -49,7 +50,11 @@ struct CloudDrawing {
 /// the zoom one level up.
 [[nodiscard]] f32 CloudLevel(f32 zoom);
 
-/// Replaces `into` with the clouds over the unexplored land `view` shows at `zoom`, at `seconds` of frame time; nothing
+/// The seconds DrawClouds() takes for a snapshot at `simulationTick` shown with `view`: the render clock's, never the
+/// frame clock's, so the clouds stop with the game.
+[[nodiscard]] f64 CloudSeconds(u64 simulationTick, const View& view);
+
+/// Replaces `into` with the clouds over the unexplored land `view` shows at `zoom`, at `seconds` of render time; nothing
 /// with no fog (FogFrame::columns 0) or no cloud sprites in `look`.
 ///
 /// A cell at level `l` is 0.5 × 2^l tiles across, counted from the map's origin, and covers its tiles' cloud as a whole
@@ -67,7 +72,7 @@ struct CloudDrawing {
 ///
 /// Instances run back to front by the foot each cloud rests at (before its bob and drift, so neither swaps two), all in
 /// one normal-blend batch. Past MAX_CLOUD_INSTANCES the farthest back are dropped.
-/// `seconds` is the frame clock (View::frameClock), which sets each cloud's bob phase.
+/// `seconds` is the render clock's (core::RenderSeconds), which sets each cloud's bob phase and holds while the game is paused.
 void DrawClouds(
     const FogFrame& fog,
     const core::FogLook& look,

@@ -1031,13 +1031,19 @@ std::expected<void, Failure> App::Present(const platform::WindowState& state) {
             else {
                 m_hud.BuildNotice(drawn.notice, wallNs, targetWidth, lineWidth, m_hudLines);
             }
-            // Labels and the fog on the frame clock, which runs while the game is paused; numbers on the render clock, which
+            // Labels on the frame clock, which runs while the game is paused; the fog and numbers on the render clock, which
             // holds.
             const f64 frameSeconds = m_frameClock.Advance(platform::NowNs());
+            const f64 renderSeconds = core::RenderSeconds(drawn.simulationTick, alpha);
             if (const core::WorldMap* map = m_options.data.world.get(); map != nullptr) {
-                m_fog.Update(drawn, *map, static_cast<f32>(frameSeconds - m_frameSeconds), m_options.worldLook.fog.fadeSeconds);
+                m_fog.Update(
+                    drawn,
+                    *map,
+                    static_cast<f32>(std::max(renderSeconds - m_renderSeconds, 0.0)),
+                    m_options.worldLook.fog.fadeSeconds
+                );
             }
-            m_frameSeconds = frameSeconds;
+            m_renderSeconds = renderSeconds;
             gfx::View view = FrameView(m_camera.Camera(), alpha, Hovered(state, drawn, alpha), frameSeconds);
             view.showcase = m_showcase;
             view.fog = m_fog.Frame();
