@@ -51,7 +51,7 @@ struct CloudDrawing {
 [[nodiscard]] f32 CloudLevel(f32 zoom);
 
 /// The seconds DrawClouds() takes for a snapshot at `simulationTick` shown with `view`: the render clock's, never the
-/// frame clock's, so the clouds stop with the game.
+/// frame clock's, so the clouds stop with the game. Only the fog reference pictures pin the renderer's use of it.
 [[nodiscard]] f64 CloudSeconds(u64 simulationTick, const View& view);
 
 /// Replaces `into` with the clouds over the unexplored land `view` shows at `zoom`, at `seconds` of render time; nothing

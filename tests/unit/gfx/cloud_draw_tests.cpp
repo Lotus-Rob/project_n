@@ -239,17 +239,6 @@ TEST_CASE("the same view gives the same clouds") {
     CHECK(SameAll(first, second));
 }
 
-TEST_CASE("clouds hold their bob while the render clock holds") {
-    const Field field = Explored();
-    core::FogLook look;
-    look.clouds = StillLook().clouds;
-    const f64 seconds = core::RenderSeconds(300, 1.0);
-    const gfx::CloudDrawing first = Drawn(field, look, WindowAt(MIDDLE, 0.71F), 0.71F, seconds);
-    const gfx::CloudDrawing second = Drawn(field, look, WindowAt(MIDDLE, 0.71F), 0.71F, seconds);
-    CHECK_FALSE(first.instances.empty());
-    CHECK(SameAll(first, second));
-}
-
 TEST_CASE("the clouds' seconds follow the render clock, not the frame clock") {
     gfx::View held;
     held.alpha = 1.0;
