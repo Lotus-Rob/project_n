@@ -1,23 +1,18 @@
 // The game paused through the real logic: a paused world map and a paused fight hold everything that moves, held movement
-// and casts change nothing, a walk-to plans a route the cultivator walks once resumed, and a replay across all of it plays
-// back with every hash matching.
+// and casts change nothing, a walk-to plans a route the cultivator walks once resumed, a paused press counts a state change
+// only when it changes something, and a replay across all of it plays back with every hash matching.
 #include "core/cxx23.hpp" // IWYU pragma: keep
 #include "core/frame.hpp"
-#include "core/jobs.hpp"
-#include "core/logic.hpp"
 #include "core/replay.hpp"
-#include "core/saves.hpp"
-#include "core/scene_reports.hpp"
 #include "core/seal.hpp"
 #include "core/world_map.hpp"
 #include "game/combat.hpp"
 #include "game/components.hpp"
 #include "game/host.hpp"
 #include "support/host.hpp"
-#include "support/manifest.hpp"
 #include "support/same.hpp"
 #include "support/saves.hpp"
-#include "support/seals.hpp"
+#include "support/session.hpp"
 #include "support/world.hpp"
 
 #include <doctest/doctest.h>
@@ -28,152 +23,17 @@ using test::FootOf;
 using test::LivingFoxes;
 using test::SamePoint;
 
-constexpr u32 WORKERS = 2;
 constexpr u64 PAUSED = 20; // how long each case holds the pause
 
 constexpr core::Vec2 RIGHT{ .x = 1.0F, .y = 0.0F };
 
-u64 NoClock() {
-    return 0;
-}
+using test::Session;
 
-// The build the replay is recorded and played by: clean, so a dirty tree logs nothing in these tests.
-core::BuildId CleanBuild() {
-    return { .version = "1.2.3", .commit = "0123456789ab", .build = "test-arch cc debug" };
-}
-
-// A folder of its own, removed when the test ends.
-class Folder {
-public:
+/// The folder of this suite's case `name`.
+struct Folder : test::TempFolder {
     explicit Folder(std::string_view name)
-      : m_path{ std::filesystem::temp_directory_path() / std::format("project_n_pause_tests_{}", name) } {
-        std::filesystem::remove_all(m_path);
+      : TempFolder("pause_tests", name) {
     }
-    Folder(const Folder&) = delete;
-    Folder& operator=(const Folder&) = delete;
-    Folder(Folder&&) = delete;
-    Folder& operator=(Folder&&) = delete;
-    ~Folder() {
-        std::error_code ignored;
-        std::filesystem::remove_all(m_path, ignored);
-    }
-
-    [[nodiscard]] const std::filesystem::path& Path() const {
-        return m_path;
-    }
-
-private:
-    std::filesystem::path m_path;
-};
-
-/// Has `host` load and enter `start`, a host save, as the logic does at a load's swap; returns whether it loaded.
-bool StartFrom(game::Host& host, std::span<const std::byte> start) {
-    core::Reader reader{ start };
-    if (!host.Load(reader, 0)) {
-        return false;
-    }
-    host.EnterScene();
-    return true;
-}
-
-/// A game as app::Game holds one, without its clock: the tests choose the bursts. As App does, it reports each scene a
-/// snapshot needs resident and each scene change's way out and way in played at once, and it keeps what the last
-/// snapshot published showed and the events published since the last Burst().
-struct Game {
-    Game(const std::filesystem::path& folder, core::SceneKey scene, const core::GameData& data)
-      : saves(folder / "slot.pns", jobs)
-      , replays(folder / "replay.pnr", jobs)
-      , host(test::TestManifest(), scene, data) { // parentheses: MSVC C4868
-        Start();
-    }
-
-    /// A game whose host starts from `start`, a host save made for `data`, loaded and entered before the logic is built.
-    Game(const std::filesystem::path& folder, std::span<const std::byte> start, const core::GameData& data)
-      : saves(folder / "slot.pns", jobs)
-      , replays(folder / "replay.pnr", jobs)
-      , host(test::TestManifest(), game::ARENA_SCENE, data) // parentheses: MSVC C4868
-      , started(StartFrom(host, start)) {
-        Start();
-    }
-
-    /// Runs the game's start: its scene loaded, entered and running.
-    void Start() {
-        Burst(1); // loading: reports the scene resident
-        Burst(1); // entering: reports the way in played
-        Burst(1); // takes that report
-    }
-
-    void Burst(u64 ticks) {
-        events.clear();
-        static_cast<void>(logic.RunBurst({ .ticks = ticks }));
-        core::Snapshot* published = handover.TakeState();
-        handover.AppendEvents(events);
-        if (published == nullptr) {
-            return; // nothing new to show: the last snapshot still stands
-        }
-        paused = published->paused;
-        simulationTick = published->simulationTick;
-        route = published->route;
-        seals = test::RaisedSeals(*published);
-        const core::SceneChange& change = published->sceneChange;
-        if (published->scene != reported) {
-            reported = published->scene;
-            handover.SendInput({ .kind = core::ActionKind::SceneResident, .scene = published->scene });
-        }
-        if (const std::optional<core::Action> report = reports.Answer(change)) {
-            handover.SendInput(*report);
-        }
-        handover.ReturnState(published);
-    }
-
-    void Send(core::ActionKind kind, core::StableId target = {}) {
-        handover.SendInput({ .kind = kind, .target = target });
-    }
-
-    void Hold(core::Vec2 move) {
-        handover.SendHeld({ .move = move });
-    }
-
-    void Cast(core::Slot slot, core::Vec2 point) {
-        handover.SendInput({ .kind = core::ActionKind::Cast, .slot = slot, .point = point });
-    }
-
-    void WalkTo(core::Vec2 point) {
-        handover.SendInput({ .kind = core::ActionKind::WalkTo, .point = point });
-    }
-
-    /// The hits among the events of the last Burst().
-    [[nodiscard]] std::vector<core::Event> Hits() const {
-        std::vector<core::Event> hits;
-        std::ranges::copy_if(events, std::back_inserter(hits), [](const core::Event& event) {
-            return event.kind == core::EventKind::Hit;
-        });
-        return hits;
-    }
-
-    [[nodiscard]] const core::Registry& Entities() const {
-        return host.State()[game::ACTIVE].Entities();
-    }
-
-    [[nodiscard]] core::Entity EntityOf(core::StableId id) const {
-        return host.State()[game::ACTIVE].Find(id);
-    }
-
-    core::GameHandover handover;
-    core::Jobs jobs{ WORKERS };
-    core::Saves saves;
-    core::Saves replays;
-    core::Replay replay{ CleanBuild() };
-    game::Host host;
-    bool started = false; // whether the host loaded the start state it was given
-    core::Logic logic{ handover, host, jobs, saves, replays, replay, NoClock };
-    core::SceneReports reports{};
-    std::optional<core::SceneId> reported = std::nullopt;
-    std::vector<core::Event> events; // published during the last burst
-    bool paused = false;             // whether the last snapshot published showed the game paused
-    u64 simulationTick = 0;          // the simulation tick the last snapshot published showed
-    std::vector<core::Vec2> route;   // the route the last snapshot published drew
-    std::vector<core::Seal> seals;   // raised in play in the last snapshot published
 };
 
 /// The tile under `point` on `data`'s map.
@@ -224,20 +84,19 @@ TEST_CASE("a paused world map holds its orbits, spins, seals and clocks") {
         &data
     );
     const Folder folder{ "world" };
-    Game game(folder.Path(), save, data);
+    Session game(folder.Path(), save, data);
     REQUIRE(game.started);
     REQUIRE(game.host.Current().key == game::WORLD_SCENE);
     const core::Vec2 orbitedFrom = FootOf(game.host, orbiter);
     game.Burst(RUN); // running, everything moves
-    REQUIRE(game.seals.size() == 1);
     game.Send(core::ActionKind::TogglePause);
     game.Burst(1);
     REQUIRE(game.paused);
     REQUIRE_FALSE(SamePoint(FootOf(game.host, orbiter), orbitedFrom)); // it ran up to the pause
     const game::Body orbiting = test::BodyOf(game.host, orbiter);
     const game::Spin spinning = game.Entities().get<game::Spin>(game.EntityOf(spinner));
-    const std::vector<core::Seal> raised = game.seals;
-    const u64 shownTick = game.simulationTick;
+    const std::vector<core::Seal> raised = test::RaisedSeals(test::PublishedSnapshot(game.host));
+    REQUIRE(raised.size() == 1);
     const u64 worldTicks = game.host.WorldTicks();
     const u64 simulation = game.logic.Counters().simulation;
 
@@ -245,18 +104,18 @@ TEST_CASE("a paused world map holds its orbits, spins, seals and clocks") {
         game.Burst(1);
     }
 
-    CHECK(game.paused);
     const game::Body held = test::BodyOf(game.host, orbiter);
     CHECK(SamePoint(held.previous, orbiting.previous));
     CHECK(SamePoint(held.current, orbiting.current));
     const game::Spin spun = game.Entities().get<game::Spin>(game.EntityOf(spinner));
     CHECK(std::bit_cast<u32>(spun.previous) == std::bit_cast<u32>(spinning.previous));
     CHECK(std::bit_cast<u32>(spun.current) == std::bit_cast<u32>(spinning.current));
-    CHECK(game.seals.size() == raised.size());
-    CHECK(game.seals.front().startTick == raised.front().startTick);
-    CHECK(game.simulationTick == shownTick); // the seals' render clock holds
+    const std::vector<core::Seal> still = test::RaisedSeals(test::PublishedSnapshot(game.host));
+    REQUIRE(still.size() == raised.size());
+    CHECK(still.front().startTick == raised.front().startTick);
+    CHECK(still.front().endTick == raised.front().endTick);
     CHECK(game.host.WorldTicks() == worldTicks);
-    CHECK(game.logic.Counters().simulation == simulation);
+    CHECK(game.logic.Counters().simulation == simulation);   // the render clock, which the seals play on, holds
     CHECK(game.logic.Counters().wall > simulation + PAUSED); // the wall clock ran on
 }
 
@@ -279,8 +138,8 @@ TEST_CASE("a paused fight holds strikes, respawns, cooldowns and dying, and goes
     const u64 respawnTicks = data.combat.respawnTicks;
     REQUIRE(SECOND_DEATH + 1 < dyingTicks); // the second fox is still dying at the pause
 
-    // Kills a living fox with a lance, ticking one at a time until it is dying; returns the tick its health ran out.
-    const auto kill = [](Game& game) -> u64 {
+    /// Kills a living fox with a lance, ticking one at a time until it is dying; returns the tick its health ran out.
+    const auto kill = [](Session& game) -> u64 {
         const core::StableId fox = LivingFoxes(game.host).front();
         game.Cast(core::Slot::Spender, FootOf(game.host, fox));
         std::optional<u64> died = std::nullopt;
@@ -294,13 +153,14 @@ TEST_CASE("a paused fight holds strikes, respawns, cooldowns and dying, and goes
         REQUIRE_MESSAGE(died.has_value(), "the lance never killed the fox");
         return died.value_or(0);
     };
-    const auto ticksTo = [](Game& game, u64 simulation) {
+    /// Ticks `game` on to simulation tick `simulation`, which lies ahead.
+    const auto ticksTo = [](Session& game, u64 simulation) {
         REQUIRE(game.logic.Counters().simulation < simulation);
         game.Burst(simulation - game.logic.Counters().simulation);
         REQUIRE(game.logic.Counters().simulation == simulation);
     };
-    // Plays the fight up to the pause; returns the tick the first fox's respawn is due.
-    const auto fight = [&](Game& game) -> u64 {
+    /// Plays the fight up to the pause; returns the tick the first fox's respawn is due.
+    const auto fight = [&](Session& game) -> u64 {
         const u64 due = kill(game) + dyingTicks + respawnTicks;
         ticksTo(game, due - SWORDS);
         game.Cast(core::Slot::Special1, FootOf(game.host, LivingFoxes(game.host).back()));
@@ -311,8 +171,8 @@ TEST_CASE("a paused fight holds strikes, respawns, cooldowns and dying, and goes
     };
     const Folder pausedFolder{ "fight_paused" };
     const Folder runningFolder{ "fight_running" };
-    Game paused(pausedFolder.Path(), game::ARENA_SCENE, data);
-    Game running(runningFolder.Path(), game::ARENA_SCENE, data);
+    Session paused(pausedFolder.Path(), game::ARENA_SCENE, data);
+    Session running(runningFolder.Path(), game::ARENA_SCENE, data);
     const u64 due = fight(paused);
     REQUIRE(fight(running) == due);
     REQUIRE(paused.host.StateHash() == running.host.StateHash());
@@ -387,7 +247,7 @@ TEST_CASE("a walk-to while paused plans a route and walks it on resume") {
     const f32 tile = data.world->TileSize();
     const core::Vec2 start = data.world->StartCentre();
     const Folder folder{ "walk_to" };
-    Game game(folder.Path(), test::LoneCultivatorSave(data, start), data);
+    Session game(folder.Path(), test::LoneCultivatorSave(data, start), data);
     REQUIRE(game.started);
     game.Send(core::ActionKind::TogglePause);
     game.Burst(1);
@@ -427,11 +287,42 @@ TEST_CASE("a walk-to while paused plans a route and walks it on resume") {
     CHECK(walked.x == doctest::Approx(start.x)); // not east, along the first
 }
 
+TEST_CASE("a paused press counts a state change only when it changes the selection or the route") {
+    constexpr core::Vec2 EAST{ .x = 4.0F, .y = 0.0F }; // in tiles from the start city's
+    const core::GameData data = test::SmallData();
+    const core::Vec2 start = data.world->StartCentre();
+    const core::Vec2 east = start + (EAST * data.world->TileSize());
+    const Folder folder{ "state_count" };
+    Session game(folder.Path(), test::LoneCultivatorSave(data, start), data);
+    REQUIRE(game.started);
+    game.Send(core::ActionKind::TogglePause);
+    game.Burst(1);
+    REQUIRE(game.paused);
+    /// Sends `action` alone in a burst of one tick; returns the state changes the logic counted for it.
+    const auto countsOf = [&game](core::Action action) {
+        const u64 before = game.logic.Counters().state;
+        game.handover.SendInput(action);
+        game.Burst(1);
+        return game.logic.Counters().state - before;
+    };
+    const core::StableId player = game.host.Player();
+    const u64 simulation = game.logic.Counters().simulation;
+
+    CHECK(countsOf({ .kind = core::ActionKind::Select, .target = player }) == 1); // selects it
+    CHECK(countsOf({ .kind = core::ActionKind::Select, .target = player }) == 0); // already selected
+    CHECK(countsOf({ .kind = core::ActionKind::WalkTo, .point = east }) == 1);    // a route, and lets go of it
+    CHECK(countsOf({ .kind = core::ActionKind::WalkTo, .point = east }) == 0);    // the same route again
+    CHECK(countsOf({ .kind = core::ActionKind::Select, .target = {} }) == 0);     // nothing, as nothing is
+    CHECK(countsOf({ .kind = core::ActionKind::WalkTo, .point = start }) == 1);   // its own tile: the route ends
+    CHECK(countsOf({ .kind = core::ActionKind::WalkTo, .point = start }) == 0);   // no route to end
+    CHECK(game.logic.Counters().simulation == simulation);                        // none of them ran the game
+}
+
 TEST_CASE("held movement and casts while paused change nothing") {
     // In a fight the cast and the step are what would change it; on the world map the step would end the route.
     constexpr core::Vec2 EAST{ .x = 4.0F, .y = 0.0F }; // in tiles from the start city's
     const Folder arenaFolder{ "held_arena" };
-    Game arena(arenaFolder.Path(), game::ARENA_SCENE, game::BuiltInData());
+    Session arena(arenaFolder.Path(), game::ARENA_SCENE, game::BuiltInData());
     arena.Send(core::ActionKind::TogglePause);
     arena.Burst(1);
     REQUIRE(arena.paused);
@@ -447,7 +338,7 @@ TEST_CASE("held movement and casts while paused change nothing") {
     const core::GameData data = test::SmallData();
     const core::Vec2 start = data.world->StartCentre();
     const Folder worldFolder{ "held_world" };
-    Game world(worldFolder.Path(), test::LoneCultivatorSave(data, start), data);
+    Session world(worldFolder.Path(), test::LoneCultivatorSave(data, start), data);
     REQUIRE(world.started);
     world.WalkTo(start + (EAST * data.world->TileSize()));
     world.Burst(1);
@@ -474,7 +365,7 @@ TEST_CASE("a replay across a pause, a paused walk-to and a resume plays back to 
     const std::vector<std::byte> begin = test::LoneCultivatorSave(data, start);
     const Folder folder{ "replay" };
     {
-        Game recording(folder.Path(), begin, data);
+        Session recording(folder.Path(), begin, data);
         REQUIRE(recording.started);
         recording.Send(core::ActionKind::ToggleRecording);
         recording.Burst(1);
@@ -500,7 +391,7 @@ TEST_CASE("a replay across a pause, a paused walk-to and a resume plays back to 
         recording.Burst(1);
     } // its job system finishes writing the replay
 
-    Game playing(folder.Path(), begin, data);
+    Session playing(folder.Path(), begin, data);
     REQUIRE(playing.started);
     playing.Send(core::ActionKind::PlayReplay);
     playing.Burst(1);

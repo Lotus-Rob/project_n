@@ -9,166 +9,33 @@
 // and compares their hashes as they go.
 #include "core/cxx23.hpp" // IWYU pragma: keep
 #include "core/frame.hpp"
-#include "core/jobs.hpp"
 #include "core/log.hpp"
-#include "core/logic.hpp"
 #include "core/random.hpp"
 #include "core/replay.hpp"
-#include "core/saves.hpp"
-#include "core/scene_reports.hpp"
 #include "core/tick_clock.hpp"
 #include "core/world_map.hpp"
 #include "game/host.hpp"
 #include "support/fog.hpp"
 #include "support/host.hpp"
-#include "support/manifest.hpp"
 #include "support/saves.hpp"
-#include "support/seals.hpp"
+#include "support/session.hpp"
 #include "support/world.hpp"
 
 #include <doctest/doctest.h>
 
 namespace {
 
-// The build these replays are recorded and played by: clean, so a dirty tree logs nothing in these tests.
-core::BuildId CleanBuild() {
-    return { .version = "1.2.3", .commit = "0123456789ab", .build = "test-arch cc debug" };
-}
-
 using test::ExploredCount;
 using test::ExploredOf;
 using test::FootOf;
 using test::LivingFoxes;
+using test::Session;
 
-constexpr u32 WORKERS = 2;
-
-u64 NoClock() {
-    return 0;
-}
-
-// Has `host` load and enter `start`, a host save, as the logic does at a load's swap; returns whether it loaded.
-bool StartFrom(game::Host& host, std::span<const std::byte> start) {
-    core::Reader reader{ start };
-    if (!host.Load(reader, 0)) {
-        return false;
-    }
-    host.EnterScene();
-    return true;
-}
-
-// A game as app::Game holds one, built as `scene`, without its clock: the tests choose the bursts. As App does, it
-// reports each scene a snapshot needs resident, and each scene change's way out and way in played: at once, or `late`
-// bursts after the stage first shows, as a slow main thread would.
-struct Session {
-    explicit Session(
-        const std::filesystem::path& folder,
-        core::SceneKey scene = game::ARENA_SCENE,
-        const core::GameData& data = test::SmallData(),
-        u32 workers = WORKERS
-    )
-      : jobs{ workers }
-      , saves(folder / "slot.pns", jobs)
-      , replays(folder / "replay.pnr", jobs)
-      , host(test::TestManifest(), scene, data) { // parentheses: MSVC C4868
-        Start();
-    }
-
-    // A game whose host starts from `start`, a host save it loads and enters before the logic is built (on `data`, which
-    // the save was made for), as if its scene had been built so: a state no run reaches cheaply.
-    Session(const std::filesystem::path& folder, std::span<const std::byte> start, core::GameData data = test::SmallData())
-      : saves(folder / "slot.pns", jobs)
-      , replays(folder / "replay.pnr", jobs)
-      , host(test::TestManifest(), game::ARENA_SCENE, std::move(data)) // parentheses: MSVC C4868
-      , started(StartFrom(host, start)) {
-        Start();
-    }
-
-    // Runs the game's start: its scene loaded, entered and running.
-    void Start() {
-        Burst(1); // loading: reports the scene resident
-        Burst(1); // entering: reports the way in played
-        Burst(1); // takes that report
-    }
-
-    void Burst(u64 ticks) {
-        static_cast<void>(logic.RunBurst({ .ticks = ticks }));
-        core::Snapshot* published = handover.TakeState();
-        volleys = published->volleys.size();
-        transition = published->transition;
-        paused = published->paused;
-        seals = test::RaisedSeals(*published).size();
-        const core::SceneChange& change = published->sceneChange;
-        waited = change.change == shown.change && change.stage == shown.stage ? waited + 1 : 0;
-        shown = change;
-        if (waited >= late) {
-            if (published->scene != reported) {
-                reported = published->scene;
-                handover.SendInput({ .kind = core::ActionKind::SceneResident, .scene = published->scene });
-            }
-            if (const std::optional<core::Action> report = reports.Answer(change)) {
-                handover.SendInput(*report);
-            }
-        }
-        handover.ReturnState(published);
-    }
-
-    void Send(core::ActionKind kind, core::StableId target = {}) {
-        handover.SendInput({ .kind = kind, .target = target });
-    }
-
-    void Hold(core::Vec2 move) {
-        handover.SendHeld({ .move = move });
-    }
-
-    void Cast(core::Slot slot, core::Vec2 point) {
-        handover.SendInput({ .kind = core::ActionKind::Cast, .slot = slot, .point = point });
-    }
-
-    void WalkTo(core::Vec2 point) {
-        handover.SendInput({ .kind = core::ActionKind::WalkTo, .point = point });
-    }
-
-    core::GameHandover handover;
-    core::Jobs jobs{ WORKERS };
-    core::Saves saves;
-    core::Saves replays;
-    core::Replay replay{ CleanBuild() };
-    game::Host host;
-    bool started = false; // whether the host loaded the start state it was given
-    core::Logic logic{ handover, host, jobs, saves, replays, replay, NoClock };
-    core::SceneReports reports{};
-    std::optional<core::SceneId> reported = std::nullopt;
-    u32 late = 0;              // how many bursts after a stage shows it is answered
-    core::SceneChange shown{}; // the stage the last snapshot showed
-    u32 waited = 0;            // bursts since it first showed
-    std::size_t volleys = 0;   // in flight in the last snapshot published
-    std::size_t seals = 0;     // raised in play in the last snapshot published
-    bool transition = false;   // whether the last snapshot published showed a calendar step's transition
-    bool paused = false;       // whether the last snapshot published showed the game paused
-};
-
-// A folder of its own, removed when the test ends.
-class Folder {
-public:
+/// The folder of this suite's case `name`.
+struct Folder : test::TempFolder {
     explicit Folder(std::string_view name)
-      : m_path{ std::filesystem::temp_directory_path() / std::format("project_n_replay_tests_{}", name) } {
-        std::filesystem::remove_all(m_path);
+      : TempFolder("replay_tests", name) {
     }
-    Folder(const Folder&) = delete;
-    Folder& operator=(const Folder&) = delete;
-    Folder(Folder&&) = delete;
-    Folder& operator=(Folder&&) = delete;
-    ~Folder() {
-        std::error_code ignored;
-        std::filesystem::remove_all(m_path, ignored);
-    }
-
-    [[nodiscard]] const std::filesystem::path& Path() const {
-        return m_path;
-    }
-
-private:
-    std::filesystem::path m_path;
 };
 
 TEST_CASE("an arena with NPCs plays its replay back with every hash matching") {
@@ -306,8 +173,8 @@ TEST_CASE("a recorded fight replays with every hash matching") {
         CHECK(dashed == doctest::Approx(data.abilities.Of(core::AbilityKind::Dash).distance));
         recording.Cast(core::Slot::Special1, FootOf(recording.host, LivingFoxes(recording.host).back()));
         recording.Burst(TO_MID_VOLLEY);
-        REQUIRE(recording.volleys > 0); // the swords fly
-        REQUIRE(recording.seals > 0);   // over their seal, which the hashes then cover
+        REQUIRE(recording.volleys > 0);         // the swords fly
+        REQUIRE_FALSE(recording.seals.empty()); // over their seal, which the hashes then cover
         recording.Send(core::ActionKind::Save);
         recording.Burst(TO_RESPAWNS);
         recording.Burst(core::REPLAY_HASH_TICKS - (recording.logic.Counters().wall % core::REPLAY_HASH_TICKS));
