@@ -1157,7 +1157,7 @@ void Host::TakeActions(
         else if (action.kind == core::ActionKind::Cast) {
             CastAction(action, counters, events);
         }
-        else if (action.kind == core::ActionKind::ToggleWorldPause) {
+        else if (action.kind == core::ActionKind::TogglePause) {
             ToggleWorldPause(counters.simulation);
         }
         else if (action.kind == core::ActionKind::WalkTo) {

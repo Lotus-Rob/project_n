@@ -54,8 +54,8 @@ constexpr std::array ACTION_CONTROLS{
                    .kind = core::ActionKind::AdvanceCalendar,
                    .asked = "a month asked to pass" },
     ActionControl{ .control = Control::PauseWorld,
-                   .kind = core::ActionKind::ToggleWorldPause,
-                   .asked = "the world's pause asked for by a key or button" },
+                   .kind = core::ActionKind::TogglePause,
+                   .asked = "the pause asked for by a key or button" },
     ActionControl{ .control = Control::Save, .kind = core::ActionKind::Save, .asked = "a save asked for" },
     ActionControl{ .control = Control::Load, .kind = core::ActionKind::Load, .asked = "a load asked for" },
     ActionControl{ .control = Control::ToggleRecording,
@@ -632,16 +632,34 @@ void App::NoteFocus(const platform::WindowState& state) {
     }
 }
 
-void App::HandleInput(const platform::WindowState& state) {
-    PN_PROFILE_ZONE();
-    if (platform::PausesGame(state) != m_paused) {
-        m_paused = !m_paused;
-        PN_LOG_INFO("{}: the window is {}", m_paused ? "paused" : "resumed", m_paused ? "unfocused or minimised" : "back");
-        m_handover.SendInput({ .kind = m_paused ? core::ActionKind::Pause : core::ActionKind::Resume });
-        if (m_paused && m_pathSeconds) {
+void App::NoteWindowPause(const platform::WindowState& state) {
+    if (platform::PausesGame(state) == m_paused) {
+        return;
+    }
+    m_paused = !m_paused;
+    if (m_paused) {
+        // A run nobody watches has nobody to press the toggle, so it resumes by itself what the focus loss paused, and
+        // only that.
+        const core::Snapshot* drawn = m_display.Drawn();
+        m_pausedByFocus = Unattended() && (drawn == nullptr || !drawn->paused);
+        PN_LOG_INFO("paused: the window is unfocused or minimised");
+        m_handover.SendInput({ .kind = core::ActionKind::Pause });
+        if (m_pathSeconds) {
             PN_LOG_WARNING("the game paused during the camera path: from here it measures no running game");
         }
     }
+    else if (std::exchange(m_pausedByFocus, false)) {
+        PN_LOG_INFO("resumed: the window is back, and nobody watches this run to resume it");
+        m_handover.SendInput({ .kind = core::ActionKind::TogglePause });
+    }
+    else {
+        PN_LOG_INFO("the window is back: the game stays paused until the player resumes it");
+    }
+}
+
+void App::HandleInput(const platform::WindowState& state) {
+    PN_PROFILE_ZONE();
+    NoteWindowPause(state);
     if (m_paused) {
         // Maybe while nothing is drawn (minimised): the cursor's return across the edge mustn't pan. A Move press
         // waiting for its first drawn step would count the pause.
@@ -669,7 +687,7 @@ void App::HandleInput(const platform::WindowState& state) {
             const std::optional<core::Action> pause =
                 DateLineClick(control->control, input.device, control->position, m_hud.DateLineArea())
         ) {
-            PN_LOG_INFO("the world's pause asked for by the date line");
+            PN_LOG_INFO("the pause asked for by the date line");
             m_handover.SendInput(*pause);
         }
         else if (const core::Snapshot* drawn = m_display.Drawn(); SlotOf(control->control) && drawn != nullptr) {

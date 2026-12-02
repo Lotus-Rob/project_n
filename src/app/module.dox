@@ -54,7 +54,8 @@
 /// - The wheel, the shoulder buttons or `-` and `=` (by their place on the keyboard) zoom. Escape or the gamepad's
 ///   Start asks to quit: the HUD says "Press Esc again to quit" (the pad's own name for Start on a gamepad: Menu, Options
 ///   or +), and a second press within 3 seconds quits (`app::QuitGuard`); a save's notice waits behind the prompt. P or the
-///   gamepad's Back pauses the world (the date line's click too).
+///   gamepad's Back pauses or resumes the game in any scene (the date line's click too); losing the window's focus or
+///   minimising it pauses the game, which only those resume.
 /// - On `world`, T or the gamepad's Y shows the target cursor on the cultivator's tile (the same again hides it; it hides
 ///   too when a click walks or selects). While it shows, the movement keys, the d-pad or the left stick step it a tile at
 ///   a time (held: after 0.3 s, then every 0.15 s) instead of walking the cultivator, and Enter or the gamepad's A walks

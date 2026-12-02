@@ -42,9 +42,17 @@ public:
 
     /// Advances the game state by one simulation tick, `counters.simulation` (counting from 1),
     /// drawing random numbers keyed on `counters.state`, under the tick's `input`: the actions the
-    /// simulation acts on (Select) and the held input. Frozen ticks don't call it, so their actions
-    /// do nothing. It appends the events the tick starts to `events`; the logic stamps their tick and epoch.
+    /// simulation acts on (never Pause or TogglePause, which the logic takes) and the held input. Frozen ticks don't call
+    /// it, so their actions do nothing but a paused tick's, which go to Decide(). It appends the events the tick starts to
+    /// `events`; the logic stamps their tick and epoch.
     virtual void Tick(const TickCounters& counters, const TickInput& input, std::vector<Event>& events) = 0;
+
+    /// Applies, on a paused tick, the presses a pause still takes (`Select`, `WalkTo`) and moves nothing; returns whether
+    /// it changed the state. `counters` are the tick's as it counts when it changes the state, so random numbers keyed on
+    /// `counters.state` are its own. Called only with such presses. Changes nothing by default.
+    virtual bool Decide(const TickCounters& /*counters*/, std::span<const Action> /*actions*/) {
+        return false;
+    }
 
     /// Runs a calendar step on a frozen tick that changes the state, keyed
     /// on `counters.state`: forks over `jobs` from the thread that created it, and returns early,
@@ -156,13 +164,18 @@ public:
     ///   replace the old at the swap, where a new timeline epoch begins and a replay's start hash is checked; until then
     ///   nothing of it is in force.
     /// While a change is under way, or the simulation's scene isn't resident, the burst runs no tick but waits: it takes
-    /// live input only, records nothing and moves no counter; Pause and Resume still apply, SceneResident, ReloadData and the
-    /// reports naming the change's stage are taken, and everything else (a second change asked for, a Load, a stale report) is
-    /// dropped. Each tick takes the input sent since the one before (the last Pause or Resume wins; while a replay plays, the
-    /// recorded input instead) and the newest held input, which every tick of a burst gets, counts itself, frozen while paused
-    /// or while a calendar step is asked for, and ticks the simulation unless frozen. Ticks that change what comes next end the
-    /// burst after them, so every change sits at a fixed wall tick whatever the burst sizes:
-    /// - AdvanceCalendar, or a tick that ran the simulation after which it says a month is due (Simulation::MonthDue()):
+    /// live input only, records nothing and moves no counter; Pause and TogglePause still apply, SceneResident, ReloadData
+    /// and the reports naming the change's stage are taken, and everything else (a second change asked for, a Load, a stale
+    /// report) is dropped. Each tick takes the input sent since the one before (while a replay plays, the recorded input
+    /// instead) and the newest held input, which every tick of a burst gets, and counts itself, frozen while paused or while
+    /// a calendar step is asked for. The pause is the logic's, in every scene: Pause sets it and TogglePause flips it, in the
+    /// order sent, and only TogglePause ends it; the snapshot says whether it holds (Snapshot::paused), and the simulation
+    /// never sees either action. A running tick ticks the simulation; a paused one hands its Select and WalkTo actions to
+    /// Simulation::Decide(), counting a state change only when that changed the state, and drops Cast, DebugBurst, CycleScene
+    /// and AdvanceCalendar, logging each kind once. Ticks that change what comes next end the burst after them, so every
+    /// change sits at a fixed wall tick whatever the burst sizes:
+    /// - AdvanceCalendar unpaused, or a tick that ran the simulation after which it says a month is due
+    /// (Simulation::MonthDue()):
     ///   the burst publishes the transition, and the next tick runs the step instead of taking input (input waits in the
     ///   handover), unless the same tick starts a scene change: the step is dropped, and the simulation, still due, asks
     ///   again on its next running tick;
@@ -176,7 +189,8 @@ public:
     /// - ToggleRecording, PlayReplay: a replay starts or finishes recording, or starts or stops
     ///   playing (starting runs a scene change into its start, as a load does, and plays from the first tick after it);
     ///   every REPLAY_HASH_TICKS wall ticks the state's hash is recorded or checked, and a divergence stops playback with an
-    ///   error. While a replay plays, live Pause and Resume (the window's focus) are kept aside and take effect when it stops.
+    ///   error. While a replay plays, its recorded pauses rule: a live TogglePause is dropped like other live input, and a live
+    ///   Pause (the window's focus) is kept aside and takes effect when it stops.
     /// A SceneResident taken on a running tick is applied and never recorded, and a stale SceneLeft or SceneEntered is
     /// dropped. The stage is in neither Hash() nor a save. The publish is given the main thread's latest view
     /// (GameHandover::ReadView()) when it was taken of the scene shown (ViewReport::change is ShownChange()), else none;
@@ -224,10 +238,12 @@ private:
     static_assert(ACTION_KINDS <= std::numeric_limits<ActionSet>::digits, "an ActionSet holds a bit per kind");
 
     TickEnd RunTick(const std::stop_token& stop);
+    bool DecidePaused(ActionSet asked);
     void StartChange(const SceneFacts& next);
     void TakeRestored(const Restored& restored);
     [[nodiscard]] bool Waiting() const;
     bool Wait();
+    bool TakeWaitingPausing(ActionKind kind);
     bool TakeReport(const Action& report);
     ActionSet TakeInput();
     void CheckReplay();
@@ -255,13 +271,15 @@ private:
     u64 m_epoch = 0;
     u64 m_publishes = 0;         // the snapshots published so far: Snapshot::sequence, never hashed or saved
     Notice m_notice{};           // the latest save or load outcome, published with every snapshot: never hashed or saved
-    bool m_paused = false;       // the simulation's pausing: live input's, or the replay's while one plays
-    bool m_windowPaused = false; // the last Pause or Resume live input sent, also while a replay plays
+    bool m_paused = false;       // the game's pause: live input's, or the replay's while one plays
+    bool m_windowPaused = false; // the live pause: what live input last made it, also while a replay plays
     bool m_advanced = false;     // whether the simulation ran in the last tick
     Calendar m_calendar = Calendar::None;
-    std::optional<SceneId> m_resident = std::nullopt;       // the scene the main thread said it holds last
-    std::optional<Restored> m_restored = std::nullopt;      // a sound load or replay's, until its swap
-    std::optional<ActionKind> m_heldPausing = std::nullopt; // the last Pause or Resume taken during a change, for the next tick
+    std::optional<SceneId> m_resident = std::nullopt;  // the scene the main thread said it holds last
+    std::optional<Restored> m_restored = std::nullopt; // a sound load or replay's, until its swap
+    // What the pausing taken during a change did, as the one action that does it, for the next tick to record; none when
+    // it left the pause as it was.
+    std::optional<ActionKind> m_heldPausing = std::nullopt;
     std::vector<Action> m_input;
     std::vector<Event> m_events;
     HeldInput m_held{}; // the tick's held input: live, or the replay's while one plays
