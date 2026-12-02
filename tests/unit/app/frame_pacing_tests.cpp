@@ -215,4 +215,85 @@ TEST_CASE("the paused frames drawn are counted a second at a time, each count on
     CHECK(counted.Note(true, false, START + (6 * core::NS_PER_SECOND)) == 0U);
 }
 
+TEST_CASE("an input or a redraw stays wanted over passes that draw nothing and frames that never show, until one shows") {
+    app::DrawLatch latch;
+    latch.Input();
+    latch.Redraw();
+    app::PacingInputs in = IDLE;
+    latch.Fill(in, std::nullopt, false);
+    CHECK(in.inputArrived);
+    CHECK(in.redraw);
+    // A frame drawn without a swapchain texture (a restore's out-of-date swapchain) or with a failed acquire shows nothing.
+    latch.Drawn({ .nowNs = LAST_DRAW_NS, .sequence = 7, .cameraMoved = false, .promptShown = false, .presented = false });
+    in = IDLE;
+    latch.Fill(in, 7, false);
+    CHECK(in.inputArrived);
+    CHECK(in.redraw);
+    CHECK(in.newSnapshot);                // never shown
+    CHECK(in.lastDrawNs == LAST_DRAW_NS); // the cap still spaces the next try
+    latch.Drawn({ .nowNs = LAST_DRAW_NS + CAPS.pausedNs, .sequence = 7, .presented = true });
+    in = IDLE;
+    latch.Fill(in, 7, false);
+    CHECK_FALSE(in.inputArrived);
+    CHECK_FALSE(in.redraw);
+    CHECK_FALSE(in.newSnapshot);
+    CHECK(in.lastDrawNs == LAST_DRAW_NS + CAPS.pausedNs);
+}
+
+TEST_CASE("a snapshot adopted after the last frame shown is new") {
+    app::DrawLatch latch;
+    app::PacingInputs in = IDLE;
+    latch.Fill(in, std::nullopt, false);
+    CHECK_FALSE(in.newSnapshot); // nothing adopted yet
+    latch.Fill(in, 1, false);
+    CHECK(in.newSnapshot); // the first
+    latch.Drawn({ .nowNs = LAST_DRAW_NS, .sequence = 1, .presented = true });
+    latch.Fill(in, 1, false);
+    CHECK_FALSE(in.newSnapshot);
+    latch.Fill(in, 2, false);
+    CHECK(in.newSnapshot);
+}
+
+TEST_CASE("a scene load that ends asks for a frame, however the pass it ended in went") {
+    app::DrawLatch latch;
+    latch.Loading(true);
+    latch.Loading(true);
+    app::PacingInputs in = IDLE;
+    latch.Fill(in, std::nullopt, false);
+    CHECK_FALSE(in.redraw); // the load itself is the reason while it runs
+    latch.Loading(false);
+    latch.Fill(in, std::nullopt, false);
+    CHECK(in.redraw);
+    latch.Drawn({ .nowNs = LAST_DRAW_NS, .presented = true });
+    latch.Loading(false);
+    latch.Fill(in, std::nullopt, false);
+    CHECK_FALSE(in.redraw); // once
+}
+
+TEST_CASE("the camera counts as moving while it moved in the last frame or wants to, and rests only then") {
+    app::DrawLatch latch;
+    app::PacingInputs in = IDLE;
+    latch.Fill(in, std::nullopt, true);
+    CHECK(in.cameraMoving); // a held pan with no frame drawn yet
+    latch.Drawn({ .nowNs = LAST_DRAW_NS, .cameraMoved = true, .presented = true });
+    latch.Fill(in, std::nullopt, false);
+    CHECK(in.cameraMoving);
+    CHECK_FALSE(latch.CameraRests(false, false)); // a pass between two capped frames of a move
+    latch.Drawn({ .nowNs = LAST_DRAW_NS + CAPS.pausedNs, .cameraMoved = false, .presented = true });
+    latch.Fill(in, std::nullopt, false);
+    CHECK_FALSE(in.cameraMoving);
+    CHECK(latch.CameraRests(false, false));
+    CHECK_FALSE(latch.CameraRests(true, false)); // a drawn pass moved its clock itself
+    CHECK_FALSE(latch.CameraRests(false, true)); // a pan held, waiting for the cap
+}
+
+TEST_CASE("the quit prompt the last frame drew is remembered, shown or not") {
+    app::DrawLatch latch;
+    CHECK_FALSE(latch.PromptShown());
+    latch.Drawn({ .nowNs = LAST_DRAW_NS, .promptShown = true, .presented = true });
+    CHECK(latch.PromptShown());
+    latch.Drawn({ .nowNs = LAST_DRAW_NS + CAPS.pausedNs, .promptShown = false, .presented = false });
+    CHECK_FALSE(latch.PromptShown());
+}
+
 } // namespace

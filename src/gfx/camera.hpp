@@ -10,6 +10,7 @@
 #include "core/view_limits.hpp"
 #include "gfx/fog.hpp"
 
+#include <bit>
 #include <cstddef>
 #include <optional>
 
@@ -31,6 +32,11 @@ struct Camera {
     core::Vec2 centre = REFERENCE_CENTRE;
     /// How much larger than at the reference fit the world is drawn: above 1 shows less of it.
     f32 zoom = 1.0F;
+
+    /// Whether both show the same, bit for bit in centre and zoom alike, so any move counts (-Wfloat-equal rules out ==).
+    [[nodiscard]] friend constexpr bool operator==(const Camera& lhs, const Camera& rhs) {
+        return lhs.centre == rhs.centre && std::bit_cast<u32>(lhs.zoom) == std::bit_cast<u32>(rhs.zoom);
+    }
 };
 
 /// Which parts of the world map's terrain a frame draws. Only the shimmer measure sets anything but All: it holds the

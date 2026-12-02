@@ -124,6 +124,14 @@ Bindings::Bindings(core::StickDeadZones deadZones)
 
 std::optional<ControlEvent> Bindings::Handle(const platform::InputEvent& input) {
     PN_PROFILE_ZONE();
+    const core::Vec2 move = Move();
+    const core::Vec2 pan = Pan();
+    std::optional<ControlEvent> control = Take(input);
+    m_acted = control.has_value() || Move() != move || Pan() != pan;
+    return control;
+}
+
+std::optional<ControlEvent> Bindings::Take(const platform::InputEvent& input) {
     if (input.code == InputCode::PadRemoved) {
         m_heldKeys &= ~GAMEPAD_BITS;
         m_stick = {};

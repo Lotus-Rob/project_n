@@ -448,4 +448,40 @@ TEST_CASE("a trigger past half a pull puts the gamepad in use, one resting doesn
     CHECK(device.Used() == platform::Device::Gamepad);
 }
 
+TEST_CASE("an input acts only when it gives a control or moves the walk or the pan") {
+    struct Case {
+        const char* why;
+        platform::InputEvent input;
+        bool acted;
+    };
+    constexpr f32 INSIDE = core::DEFAULT_DEAD_ZONE * 0.9F;
+    const std::array cases{
+        Case{
+            .why = "a left stick drifting inside its dead zone", .input = Stick(InputCode::PadLeftX, INSIDE), .acted = false },
+        Case{ .why = "a right stick drifting inside its dead zone",
+              .input = Stick(InputCode::PadRightY, -INSIDE),
+              .acted = false },
+        Case{ .why = "a left stick pushed past it", .input = Stick(InputCode::PadLeftX, 0.9F), .acted = true },
+        Case{ .why = "a right stick pushed past it", .input = Stick(InputCode::PadRightX, 0.9F), .acted = true },
+        Case{ .why = "a movement key", .input = Key(InputCode::KeyD, true), .acted = true },
+        Case{ .why = "a pan key", .input = Key(InputCode::KeyJ, true), .acted = true },
+        Case{ .why = "a control's key", .input = Key(InputCode::KeyP, true), .acted = true },
+        Case{ .why = "the wheel",
+              .input = { .device = platform::Device::Mouse, .code = InputCode::MouseWheel, .value = 1.0F },
+              .acted = true },
+    };
+    for (const Case& sample : cases) {
+        INFO(sample.why);
+        app::Bindings bindings;
+        static_cast<void>(bindings.Handle(sample.input));
+        CHECK(bindings.Acted() == sample.acted);
+    }
+    app::Bindings bindings;
+    static_cast<void>(bindings.Handle(Stick(InputCode::PadLeftX, 0.9F)));
+    static_cast<void>(bindings.Handle(Stick(InputCode::PadLeftX, INSIDE)));
+    CHECK(bindings.Acted()); // back into the dead zone: the walk stops
+    static_cast<void>(bindings.Handle(Stick(InputCode::PadLeftX, -INSIDE)));
+    CHECK_FALSE(bindings.Acted()); // still at rest
+}
+
 } // namespace

@@ -1406,26 +1406,27 @@ void Renderer::Draw(
     const HudDraw& hud
 ) {
     PN_PROFILE_ZONE();
+    m_impl->presented = false;
     if (!m_impl->frame) {
         return; // the acquire failed, and said so
     }
     const internal::Frame acquired = *m_impl->frame;
     m_impl->frame.reset();
-    // Without a swapchain texture (the window can't be shown) nothing is drawn, so the frame says nothing about the card.
-    m_impl->Report(
-        m_impl->Frame(
-            acquired,
-            { .snapshot = &snapshot,
-              .extra = extra,
-              .hud = hud,
-              .view = &view,
-              .width = acquired.width,
-              .height = acquired.height,
-              .standalone = false },
-            jobs
-        ),
-        acquired.swapchain != nullptr
+    const std::expected<void, core::Error> drawn = m_impl->Frame(
+        acquired,
+        { .snapshot = &snapshot,
+          .extra = extra,
+          .hud = hud,
+          .view = &view,
+          .width = acquired.width,
+          .height = acquired.height,
+          .standalone = false },
+        jobs
     );
+    // Without a swapchain texture (the window can't be shown, or its swapchain is out of date after a resize or a
+    // restore) nothing is drawn, so the frame says nothing about the card.
+    m_impl->presented = drawn.has_value() && acquired.swapchain != nullptr;
+    m_impl->Report(drawn, acquired.swapchain != nullptr);
 }
 
 void Renderer::SetTextOptions(const TextOptions& text) {
@@ -1482,6 +1483,10 @@ void Renderer::SetTargetTile(std::optional<core::Vec2> centre) {
 void Renderer::SetReduceFlashing(bool reduce) {
     m_impl->reduceFlashing = reduce;
     ++m_impl->lookVersion;
+}
+
+bool Renderer::Presented() const {
+    return m_impl->presented;
 }
 
 bool Renderer::TextsSettled() const {

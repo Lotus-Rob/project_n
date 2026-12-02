@@ -111,4 +111,15 @@ TEST_CASE("PixelsPerUnit is WorldToClip's scale in pixels") {
     CHECK(gfx::PixelsPerUnit(CAMERA, WIDE, SHORT) == doctest::Approx(clip.scaleX / CLIP_PER_TARGET * static_cast<f32>(WIDE)));
 }
 
+TEST_CASE("two cameras are the same only bit for bit, centre and zoom alike") {
+    constexpr gfx::Camera CAMERA{ .centre = { .x = 10.0F, .y = 20.0F }, .zoom = 1.5F };
+    gfx::Camera moved = CAMERA;
+    moved.centre.x = std::nextafter(moved.centre.x, 11.0F);
+    gfx::Camera zoomed = CAMERA;
+    zoomed.zoom = std::nextafter(zoomed.zoom, 2.0F);
+    CHECK(CAMERA == CAMERA);
+    CHECK_FALSE(CAMERA == moved);
+    CHECK_FALSE(CAMERA == zoomed);
+}
+
 } // namespace

@@ -131,6 +131,12 @@ public:
     /// leaves Move() as it was.
     [[nodiscard]] std::optional<ControlEvent> Handle(const platform::InputEvent& input);
 
+    /// Whether the last Handle() acted: gave a control, or changed Move() or Pan(). A stick moving inside its dead zone, or an
+    /// input no binding uses, didn't, so it changes nothing drawn.
+    [[nodiscard]] bool Acted() const {
+        return m_acted;
+    }
+
     /// The first binding of `control` on the device's inputs: a gamepad's when `device` is the gamepad, else the keyboard's
     /// or the mouse's. None when it has none there.
     [[nodiscard]] std::optional<platform::InputCode> InputFor(Control control, platform::Device device) const;
@@ -150,6 +156,10 @@ private:
     u64 m_heldKeys = 0; // a bit per InputCode of a Move or PanCamera key held down
     core::Vec2 m_stick{};
     core::Vec2 m_panStick{};
+    bool m_acted = false; // Acted()
+
+    // Handle() before it notes whether it acted.
+    [[nodiscard]] std::optional<ControlEvent> Take(const platform::InputEvent& input);
 };
 
 } // namespace app

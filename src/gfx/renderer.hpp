@@ -193,6 +193,11 @@ public:
     /// recorded.
     void CancelNextCapture();
 
+    /// Whether the last Draw() put a picture on the screen: false when its acquire failed, the window gave no swapchain
+    /// texture (hidden, or a swapchain out of date after a resize or a restore) or the frame failed; then nothing new
+    /// shows, so a paused game must draw again.
+    [[nodiscard]] bool Presented() const;
+
     /// Whether the texts the last frame laid out stood still (TextsSettled()): no label fading, gliding or waiting its
     /// turn, no caption held back or fading in. While they don't, another frame of the same snapshot draws them further
     /// on by the frame clock, so a paused game keeps drawing until they settle. False before the first frame.

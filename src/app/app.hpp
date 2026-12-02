@@ -278,7 +278,8 @@ private:
     [[nodiscard]] bool Unattended() const {
         return m_options.cameraPath || m_options.quitAfterNs != 0;
     }
-    void NoteDevice(const platform::InputEvent& input);
+    // Notes the device `input` came from; true when the prompts changed with it.
+    [[nodiscard]] bool NoteDevice(const platform::InputEvent& input);
     // A quit press: the second within QUIT_CONFIRM_NS quits, the first arms the guard.
     void AskToQuit(const platform::InputEvent& input);
     // Has the HUD name each slot's control for the device in use; called when that changes, never per frame.
@@ -301,7 +302,19 @@ private:
     // Steers the cursor by this frame's held movement and draws it; hides it when the scene stops showing the map.
     void SteerCursor();
     void Cast(const platform::WindowState& state, const ControlEvent& control, platform::Device device, bool combat);
-    void MoveCamera(const platform::WindowState& state, const core::Snapshot& drawn, f64 alpha);
+    // Moves the camera on by this frame's input; true when it moved.
+    [[nodiscard]] bool MoveCamera(const platform::WindowState& state, const core::Snapshot& drawn, f64 alpha);
+    // The camera's input over `drawn` as the player's controls hold it now, `dragFrom` the frame's drag movement; its
+    // `followed` and `seconds` left for the frame to set.
+    [[nodiscard]] CameraInput CameraInputOf(
+        const platform::WindowState& state,
+        const core::Snapshot& drawn,
+        std::optional<core::Vec2> dragFrom
+    ) const;
+    // Whether the camera moves on with no new event (CameraControl::WantsToMove()).
+    [[nodiscard]] bool CameraWantsToMove(const platform::WindowState& state) const;
+    // Whether a scene is loading, or the snapshot drawn needs one the renderer doesn't hold yet.
+    [[nodiscard]] bool SceneLoading() const;
     // The failure that ends the game once frames have failed too long to be a hiccup; success while they haven't.
     [[nodiscard]] std::expected<void, Failure> CheckFrames(bool visible);
     [[nodiscard]] std::expected<void, Failure> Present(const platform::WindowState& state);
@@ -352,13 +365,7 @@ private:
     Drag m_drag{};                                           // the camera's, by the pointer
     FrameClock m_frameClock{};                               // what labels fade by
     u64 m_waitNs = 0;                                        // how long the next poll may wait for an event (WaitFor())
-    u64 m_lastDrawNs = 0;                                    // when a frame was last drawn, in wall time
-    std::optional<u64> m_drawnSequence = std::nullopt;       // the snapshot that frame drew (core::Snapshot::sequence)
-    bool m_inputSinceDraw = false;                           // an event arrived, or the target cursor stepped, since then
-    bool m_redrawSinceDraw = false;                          // the window or a reloaded look asked for one since then
-    bool m_cameraMoved = false;                              // that frame moved the camera
-    bool m_promptShown = false;                              // that frame showed the quit prompt
-    bool m_drawnPaused = false;                              // the snapshot drawn showed the game paused, as last seen
+    DrawLatch m_latch{};                                     // what changed the picture since the last frame shown
     PausedDraws m_pausedDraws{};                             // the debug log's paused frames a second
     f64 m_renderSeconds = 0.0;                               // the render clock at the last drawn frame
     FogFade m_fog{};                                         // the world map's fog as drawn
@@ -380,6 +387,7 @@ private:
     DataWatch m_dataWatch;
     DeviceInUse m_device{ m_options.settings.deadZones };
     FocusWatch m_focus;
+    PauseEdge m_pathPause{}; // `--camera-path`'s warning of a snapshot drawn turning paused
     bool m_quit = false;
     bool m_showcase = true; // whether the arena's showcase seals are drawn (F8)
     bool m_debugSight =
