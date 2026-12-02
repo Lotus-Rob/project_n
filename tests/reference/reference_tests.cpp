@@ -1508,7 +1508,7 @@ TEST_CASE("a new snapshot uploads again") {
     CHECK(renderer.LastUploads() > 0);
 }
 
-TEST_CASE("a world frame whose fog or cursor alone changed draws as a fresh renderer draws it") {
+TEST_CASE("a world frame whose fog, cursor, camera or size alone changed draws as a fresh renderer draws it") {
     core::math::SetFloatingPointEnvironment();
     core::Jobs jobs{ ReferenceWorkers() };
     const WorldMidRoute world(jobs);
@@ -1534,12 +1534,20 @@ TEST_CASE("a world frame whose fog or cursor alone changed draws as a fresh rend
     Shot moved = clear;
     moved.why = "the cursor a tile north";
     moved.cursor = cursor - core::Vec2{ .x = 0.0F, .y = world.map->TileSize() };
-    const std::array<Shot, 3> shots{ { start, clear, moved } };
+    Shot panned = moved;
+    panned.why = "the camera a tile east and closer";
+    panned.view.camera = { .centre = world.camera.centre + core::Vec2{ .x = world.map->TileSize(), .y = 0.0F },
+                           .zoom = world.camera.zoom * 1.25F };
+    Shot smaller = panned;
+    smaller.why = "a smaller picture";
+    smaller.width = WIDTH;
+    smaller.height = HEIGHT;
+    const std::array<Shot, 5> shots{ { start, clear, moved, panned, smaller } };
     platform::Window window = OpenWindow();
     CheckEachDrawnAsFirst(window, world.snapshot.scene, jobs, shots);
 }
 
-TEST_CASE("an arena frame whose render clock, own texts or HUD alone changed draws as a fresh renderer draws it") {
+TEST_CASE("an arena frame whose render clock, camera, own texts or HUD alone changed draws as a fresh renderer draws it") {
     core::math::SetFloatingPointEnvironment();
     core::Jobs jobs{ ReferenceWorkers() };
     const ArenaMidVolley arena(jobs);
@@ -1547,12 +1555,15 @@ TEST_CASE("an arena frame whose render clock, own texts or HUD alone changed dra
     Shot clock = start;
     clock.why = "the render clock half a tick back";
     clock.view.alpha = HALFWAY;
+    Shot panned = clock;
+    panned.why = "the camera a little east";
+    panned.view.camera.centre = AMONG_THE_FOXES + core::Vec2{ .x = 40.0F, .y = 0.0F };
     const std::array<core::TextItem, 1> otherNumber{ { [&] {
         core::TextItem item = arena.number.front();
         item.value = 7;
         return item;
     }() } };
-    Shot texts = clock;
+    Shot texts = panned;
     texts.why = "another damage number";
     texts.extra = otherNumber;
     const std::array<gfx::HudLine, 1> otherLines{ { [&] {
@@ -1571,7 +1582,7 @@ TEST_CASE("an arena frame whose render clock, own texts or HUD alone changed dra
     Shot bars = lines;
     bars.why = "a HUD bar filled further";
     bars.hud.bars = otherBars;
-    const std::array<Shot, 5> shots{ { start, clock, texts, lines, bars } };
+    const std::array<Shot, 6> shots{ { start, clock, panned, texts, lines, bars } };
     platform::Window window = OpenWindow();
     CheckEachDrawnAsFirst(window, arena.snapshot.scene, jobs, shots);
 }
