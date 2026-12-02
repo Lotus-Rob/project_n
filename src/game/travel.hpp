@@ -146,7 +146,8 @@ public:
     /// profile (ProfileFor() of its power) can enter sets out with a chance of `sharePerMille` in a thousand, to a city
     /// ChooseDestination() picks (none, and it stays, when it reaches none), along its profile's route from its tile
     /// (core::RouteDown()), leaving on a tick drawn uniformly over the month's and staying a number of days drawn uniformly
-    /// from the rules' fewest to their most (core::Visit()), so it comes back to its own tile. Every draw is keyed on
+    /// from the rules' fewest to their most (core::Visit()), so it comes back to its own tile; it stays when that visit's
+    /// legs would take more ticks than a leg counts (core::MakeTileLeg()). Every draw is keyed on
     /// `seed`, `stateCounter`, `monthStart` and the NPC (core/random.hpp), so the journeys are the same on any worker
     /// count; they join the journeys under way in their first members' order, and each member's month is Action::Travel
     /// until Finish() ends its journey. On the thread that created `jobs`.

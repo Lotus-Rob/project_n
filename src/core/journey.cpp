@@ -288,7 +288,13 @@ private:
 
 } // namespace
 
-Leg MakeTileLeg(const WorldMap& map, ProfileIndex profile, i64 startTick, Vec2 origin, std::span<const u32> tiles) {
+std::optional<Leg> MakeTileLeg(
+    const WorldMap& map,
+    ProfileIndex profile,
+    i64 startTick,
+    Vec2 origin,
+    std::span<const u32> tiles
+) {
     PN_ASSERT(!tiles.empty(), "a leg has a tile to start on");
     PN_ASSERT(profile < map.Profiles().size(), "a leg's profile is one of the map's");
     const u64 ticksPerCost = map.Profiles()[profile].ticksPerCost;
@@ -304,11 +310,11 @@ Leg MakeTileLeg(const WorldMap& map, ProfileIndex profile, i64 startTick, Vec2 o
     for (std::size_t index = 1; index < tiles.size(); ++index) {
         const u32 cost = map.StepCost(tiles[index - 1], tiles[index], profile);
         PN_ASSERT(cost != IMPASSABLE_COST, "a leg steps between adjacent tiles its profile can walk");
+        // In 64 bits and checked each step, so the sum can't wrap before it is caught.
         ticks += u64{ cost } * ticksPerCost;
-        PN_ASSERT(
-            ticks <= std::numeric_limits<u32>::max(),
-            "a leg's ticks fit its arrive ticks: WorldMap::Build keeps (tiles - 1) * MOST_STEP_COST * pace within 32 bits"
-        );
+        if (ticks > std::numeric_limits<u32>::max()) {
+            return std::nullopt;
+        }
         leg.arrive.push_back(static_cast<u32>(ticks));
     }
     return leg;
@@ -489,7 +495,7 @@ bool Underway(const Journey& journey, i64 tick) {
     return !journey.parts.empty() && tick >= StartTick(journey) && tick < EndTick(journey);
 }
 
-Journey Visit(
+std::optional<Journey> Visit(
     const WorldMap& map,
     std::span<const u32> out,
     ProfileIndex profile,
@@ -505,18 +511,24 @@ Journey Visit(
         destination < map.Places().size() && map.TileIndex(map.Places()[destination].tile) == out.back(),
         "a visit's route ends on its destination's tile, where its stay starts"
     );
-    Journey journey{ .members = { member }, .home = home, .destination = destination, .parts = {} };
-    Leg outward = MakeTileLeg(map, profile, departTick, map.TileCentre(out.front()), out);
+    std::optional<Leg> outward = MakeTileLeg(map, profile, departTick, map.TileCentre(out.front()), out);
+    if (!outward) {
+        return std::nullopt;
+    }
     const Stay stay{ .city = destination,
-                     .startTick = EndTick(outward),
-                     .endTick = EndTick(outward) + (i64{ stayDays } * DAY_TICKS),
+                     .startTick = EndTick(*outward),
+                     .endTick = EndTick(*outward) + (i64{ stayDays } * DAY_TICKS),
                      .seed = seed };
     const std::vector<u32> back{ out.rbegin(), out.rend() };
-    Leg homeward = MakeTileLeg(map, profile, stay.endTick, map.TileCentre(out.back()), back);
+    std::optional<Leg> homeward = MakeTileLeg(map, profile, stay.endTick, map.TileCentre(out.back()), back);
+    if (!homeward) {
+        return std::nullopt;
+    }
+    Journey journey{ .members = { member }, .home = home, .destination = destination, .parts = {} };
     journey.parts.reserve(3);
-    journey.parts.push_back({ .stay = false, .leg = std::move(outward), .rest = {} });
+    journey.parts.push_back({ .stay = false, .leg = *std::move(outward), .rest = {} });
     journey.parts.push_back({ .stay = true, .leg = {}, .rest = stay });
-    journey.parts.push_back({ .stay = false, .leg = std::move(homeward), .rest = {} });
+    journey.parts.push_back({ .stay = false, .leg = *std::move(homeward), .rest = {} });
     return journey;
 }
 
@@ -566,10 +578,12 @@ Journey Rebuild(const WorldMap& map, Paths& paths, const VisitPlan& plan) {
     if (route.empty()) {
         return journey;
     }
-    Journey visit = Visit(
+    std::optional<Journey> visit = Visit(
         map, route, plan.profile, plan.members.front(), plan.home, plan.destination, plan.departTick, plan.stayDays, plan.seed
     );
-    journey.parts = std::move(visit.parts);
+    if (visit) {
+        journey.parts = std::move(visit->parts);
+    }
     return journey;
 }
 

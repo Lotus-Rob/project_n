@@ -165,7 +165,13 @@ void SetOut(const VisitMonth& month, auto& npcs, const auto& ids, u32 chunk, std
             month.monthStart + i64{ core::ToBelow(draw(VISIT_DRAW_DEPARTURE), static_cast<u32>(core::TICKS_PER_MONTH)) };
         const u32 stayDays = u32{ rules.stayMinDays } + core::ToBelow(draw(VISIT_DRAW_STAY), stayChoices);
         const auto seed = static_cast<u32>(core::Random(month.key, 0, key, PURPOSE_JOURNEY_SEED, 0));
-        out.push_back(core::Visit(map, route, profile, npc, person.home, *destination, departure, stayDays, seed));
+        std::optional<core::Journey> visit =
+            core::Visit(map, route, profile, npc, person.home, *destination, departure, stayDays, seed);
+        // A way so long at so slow a pace that a leg can't count its ticks: the NPC stays home this month.
+        if (!visit) {
+            continue;
+        }
+        out.push_back(*std::move(visit));
         person.action = Action::Travel;
     }
 }

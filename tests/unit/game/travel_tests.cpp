@@ -10,6 +10,7 @@
 #include "core/world_map.hpp"
 #include "game/npcs.hpp"
 #include "game/travel.hpp"
+#include "support/journeys.hpp"
 #include "support/same.hpp"
 #include "support/world.hpp"
 
@@ -54,7 +55,7 @@ constexpr std::array<u32, 7> ROAD_ROUTE{ { 0, 1, 2, 3, 4, 5, 6 } };
 core::Journey VisitOf(const core::WorldMap& map, core::StableId member, i64 departTick, u32 stayDays = STAY_DAYS) {
     const auto seed =
         static_cast<u32>(core::Random(GAME_SEED, static_cast<u64>(departTick), std::to_underlying(member), STAY_PURPOSE, 0));
-    return core::Visit(map, ROAD_ROUTE, core::WALKING, member, HOME, DESTINATION, departTick, stayDays, seed);
+    return test::MadeVisit(map, ROAD_ROUTE, core::WALKING, member, HOME, DESTINATION, departTick, stayDays, seed);
 }
 
 /// A world NPC homed in the home city, on its tile, travelling.
@@ -877,6 +878,72 @@ TEST_CASE("an NPC standing where walkers can't step stays home") {
     CHECK_FALSE(travel.Travelling(stranded.back()));
 }
 
+// A row of the dearest meadow walked at the slowest pace, a step 1,000 * 65,535 ticks: 65 steps fit a leg's 32-bit ticks,
+// and the far city lies 66 steps from the home.
+constexpr u32 SLOW_STEPS_THAT_FIT = 65;
+constexpr u32 SLOW_COLUMNS = SLOW_STEPS_THAT_FIT + 2;
+constexpr u16 SLOWEST_PACE = std::numeric_limits<u16>::max();
+// Enough people that the far city still pulls across a cost of 66,000, and a reach past it.
+constexpr u32 SLOW_PEOPLE = 50'000;
+constexpr core::TravelRules SLOW_REACH{ .sharePerMille = 1'000,
+                                        .stayMinDays = STAY_MIN,
+                                        .stayMaxDays = STAY_MAX,
+                                        .reachBase = 100'000,
+                                        .reachPerPower = 0,
+                                        .cultivatorPower = 5.0F,
+                                        .bands = {} };
+
+/// The slow row: SLOW_COLUMNS tiles of meadow costing core::MAX_WALK_COST at SLOWEST_PACE, the home city at its left end
+/// and the far one (place 1) at its right.
+std::shared_ptr<const core::WorldMap> SlowRow() {
+    core::WorldMapSource source;
+    source.columns = SLOW_COLUMNS;
+    source.rows = 1;
+    source.tileSize = TILE;
+    source.kinds = { { .name = "meadow", .symbol = '.', .cost = core::MAX_WALK_COST } };
+    source.grid.assign(SLOW_COLUMNS, MEADOW);
+    source.profiles = { { .key = "slow", .ticksPerCost = SLOWEST_PACE, .kindCosts = { core::MAX_WALK_COST }, .features = {} } };
+    source.places = { City("home", { .column = 0, .row = 0 }, SLOW_PEOPLE, EVERYONE),
+                      City("far", { .column = SLOW_COLUMNS - 1, .row = 0 }, SLOW_PEOPLE, EVERYONE) };
+    source.travel = SLOW_REACH;
+    auto built = core::WorldMap::Build(std::move(source));
+    INFO((built ? std::string{} : built.error().message));
+    REQUIRE(built.has_value());
+    return std::make_shared<const core::WorldMap>(*std::move(built));
+}
+
+TEST_CASE("an NPC whose visit takes more ticks than a leg counts stays home") {
+    const std::shared_ptr<const core::WorldMap> map = SlowRow();
+    core::Paths paths{ map };
+    const game::Npc resident{ .cell = 0, .home = HOME, .action = game::Action::Rest, .power = MORTAL };
+    REQUIRE(game::ChooseDestination(*map, SLOW_REACH, paths, resident, 0) == u16{ 1 });
+
+    core::State state{ game::DOMAINS, STATE_SEED };
+    const std::vector<core::StableId> residents = Residents(state, 2, 0, HOME, MORTAL);
+    game::Travel travel;
+    VisitMonth(travel, state, *map, paths, 0);
+    CHECK(travel.Journeys().empty());
+    CHECK_FALSE(travel.Travelling(residents.front()));
+    CHECK(ActionOf(state, residents.front()) != game::Action::Travel);
+}
+
+TEST_CASE("a plan whose leg takes more ticks than a leg counts is refused on load") {
+    const std::shared_ptr<const core::WorldMap> map = SlowRow();
+    core::Paths paths{ map };
+    core::State state{ game::DOMAINS, STATE_SEED };
+    const core::StableId npc = Traveller(state);
+    const core::VisitPlan plan{
+        .members = { npc }, .home = HOME, .destination = 1, .from = 0, .departTick = 0, .stayDays = STAY_DAYS, .seed = 1
+    };
+    game::Travel travel;
+    std::vector<std::byte> bytes;
+    core::Writer writer{ bytes };
+    writer(std::vector<u64>{}, std::vector<core::VisitPlan>{ plan }, std::vector<core::Journey>{}, u64{ 0 });
+    core::Reader reader{ bytes };
+    CHECK_FALSE(travel.LoadDelta(reader, game::Travel{}, state, map.get(), &paths));
+    CHECK(reader.Failed());
+}
+
 TEST_CASE("the draw falls on the first city its share reaches") {
     const std::shared_ptr<const core::WorldMap> map = VisitMap();
     core::Paths paths{ map };
@@ -1158,7 +1225,7 @@ core::Journey RoutedVisit(
     i64 departTick
 ) {
     const std::vector<u32> route = core::RouteDown(map, paths.To(destination, core::WALKING), from);
-    return core::Visit(map, route, core::WALKING, member, HOME, destination, departTick, STAY_DAYS, 99);
+    return test::MadeVisit(map, route, core::WALKING, member, HOME, destination, departTick, STAY_DAYS, 99);
 }
 
 TEST_CASE("travel round-trips as its difference from a base, a journey its plan doesn't rebuild written whole") {
