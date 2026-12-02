@@ -69,9 +69,10 @@ bool Logic::RunBurst(const TickBurst& burst, const std::stop_token& stop) {
     const std::optional<ViewReport> view = m_handover->ReadView();
     if (idle && !Waiting() && m_paused && m_lastPublished && m_lastPublished->paused && m_lastPublished->view == view &&
         m_lastPublished->noticeSerial == m_notice.serial && m_lastPublished->stage == m_change.stage &&
-        m_lastPublished->change == m_change.change) {
+        m_lastPublished->change == m_change.change && !m_dataReloaded) {
         return end == TickEnd::Stall; // nothing the main thread would draw differs: it keeps the snapshot it holds
     }
+    m_dataReloaded = false;
     m_lastPublished = Published{
         .view = view,
         .noticeSerial = m_notice.serial,
@@ -569,6 +570,7 @@ void Logic::ReloadData() {
     PN_PROFILE_ZONE();
     const auto last = std::ranges::find_last(m_input, ActionKind::ReloadData, &Action::kind).begin();
     PN_ASSERT(last != m_input.end() && last->data != nullptr, "ReloadData sent without its data");
+    m_dataReloaded = true;
     if (m_replay->Recording()) {
         PN_LOG_INFO("the game data changed: the replay being recorded ends here");
         FinishRecording();

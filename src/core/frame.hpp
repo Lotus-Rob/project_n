@@ -24,7 +24,6 @@
 #include "core/volley.hpp"
 
 #include <array>
-#include <bit>
 #include <cstddef>
 #include <memory>
 #include <optional>
@@ -568,9 +567,7 @@ struct HeldInput {
     Vec2 move{};
 
     /// Whether two are bit for bit the same, as a replay must play them back.
-    [[nodiscard]] friend constexpr bool operator==(const HeldInput& lhs, const HeldInput& rhs) {
-        return std::bit_cast<u64>(lhs.move) == std::bit_cast<u64>(rhs.move);
-    }
+    [[nodiscard]] friend constexpr bool operator==(const HeldInput&, const HeldInput&) = default;
 };
 
 /// One tick's input: the presses it takes and what is held down.
