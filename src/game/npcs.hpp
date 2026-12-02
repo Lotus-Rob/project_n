@@ -50,7 +50,8 @@ inline constexpr u32 DECISION_TICKS = 6;
 /// where Npc::cell is such a cell (with the map it is a core::WorldMap tile index, whose centre is TileCentre's).
 [[nodiscard]] core::Vec2 CellCentre(u32 cell);
 /// The 64-column grid's cell `point` lies in; a point off any edge of the grid (the bottom one is LAST_CELL_ROW) counts
-/// as in the nearest edge cell. For scenes without the world map only, as CellCentre().
+/// as in the nearest edge cell, and a coordinate that is not a number as in the last column or row. For scenes without the
+/// world map only, as CellCentre().
 [[nodiscard]] u32 CellAt(core::Vec2 point);
 /// The box DecideActive() picks a wandering NPC of `cell`'s targets in: CellCentre(`cell`) ± WANDER_SPAN × CELL_SIZE / 2.
 [[nodiscard]] core::Rect WanderArea(u32 cell);
