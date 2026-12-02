@@ -58,6 +58,14 @@ TEST_CASE("an upload held before a cancelled frame that recorded another is held
     CHECK_FALSE(uploaded.Holds(NEXT));
 }
 
+TEST_CASE("an upload forgotten after its copy was recorded isn't held once its frame is submitted") {
+    gfx::HeldUpload<u64> uploaded;
+    uploaded.Recorded(SNAPSHOT);
+    uploaded.Forget();
+    uploaded.Submitted(true);
+    CHECK_FALSE(uploaded.Holds(SNAPSHOT));
+}
+
 TEST_CASE("a buffer held for fewer quads isn't held for more") {
     gfx::HeldUpload<u32> indices;
     indices.Recorded(64);

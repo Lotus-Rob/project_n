@@ -28,9 +28,11 @@ public:
         return m_held.has_value();
     }
 
-    /// Whatever was held is gone, as when the target it was copied into is made anew.
+    /// Whatever was held is gone, as when the target it was copied into is made anew, and a copy recorded in the command
+    /// buffer not yet submitted won't count either: what it copied isn't what the frame wants held.
     void Forget() {
         m_held.reset();
+        m_recorded.reset();
     }
 
     /// A copy of `key`'s upload was recorded into a command buffer not yet submitted.
