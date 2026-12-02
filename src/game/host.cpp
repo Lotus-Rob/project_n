@@ -1206,12 +1206,10 @@ void Host::WalkTo(core::Vec2 point, u64 tick) {
     const core::Vec2 foot = PlayerBody().current;
     const u32 target = map.TileAt(point);
     const u32 from = map.TileAt(foot);
-    const std::optional<u32> portalTile = Portal().transform([&map](core::Vec2 portal) { return map.TileAt(portal); });
-    std::vector<u32> tiles = core::FindShortestRoute(map, from, target, portalTile);
-    if (tiles.empty() && portalTile) {
-        // The portal's tile may be the only way there; Tick keeps a route from entering the portal all the same.
-        tiles = core::FindShortestRoute(map, from, target);
-    }
+    const std::optional<core::Vec2> portal = Portal();
+    // The portal's tile may be the only way there; Tick keeps a route from entering the portal all the same.
+    const std::vector<u32> tiles = portal ? core::FindShortestRouteAround(map, from, target, map.TileAt(*portal))
+                                          : core::FindShortestRoute(map, from, target);
     if (tiles.empty()) {
         PN_LOG_DEBUG("tick {}: a walk-to tile {} is ignored: no way there on foot", tick, target);
         return;

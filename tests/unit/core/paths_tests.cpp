@@ -144,6 +144,29 @@ TEST_CASE("a shortest route to a tile only the avoided one leads to is empty") {
     CHECK(core::FindShortestRoute(map, 5, 9, PASS).empty());
 }
 
+TEST_CASE("a shortest route round a tile goes over it only where no other way leads") {
+    // Deep water down the third column but for the middle row's tile, the one way to the fourth and fifth columns, and
+    // down the whole sixth column, which no way crosses. Tile = row * 7 + column.
+    const core::WorldMap map = MustBuild(Source({ "..~..~.", "0....~.", "..~..~." }));
+    constexpr u32 PASS = 9;
+    constexpr u32 LEFT = 7;
+    constexpr u32 RIGHT = 11;
+    CHECK(core::FindShortestRoute(map, LEFT, RIGHT, PASS).empty());
+    CHECK(core::FindShortestRouteAround(map, LEFT, RIGHT, PASS) == std::vector<u32>{ 7, 8, 9, 10, 11 });
+    // Down the fourth column round its middle tile, by the fifth: the route FindShortestRoute takes round it.
+    constexpr u32 MIDDLE = 10;
+    const std::vector<u32> round = core::FindShortestRoute(map, 3, 17, MIDDLE);
+    REQUIRE_FALSE(round.empty());
+    CHECK(core::FindShortestRouteAround(map, 3, 17, MIDDLE) == round);
+    CHECK_FALSE(std::ranges::contains(round, MIDDLE));
+    // Past the sixth column, which no way crosses, avoiding the one way over the third or not; and onto the water itself.
+    constexpr u32 FAR_SIDE = 13;
+    constexpr u32 WATER = 12;
+    CHECK(core::FindShortestRouteAround(map, LEFT, FAR_SIDE, PASS).empty());
+    CHECK(core::FindShortestRouteAround(map, RIGHT, FAR_SIDE, MIDDLE).empty());
+    CHECK(core::FindShortestRouteAround(map, LEFT, WATER, PASS).empty());
+}
+
 TEST_CASE("the shortest route over open ground keeps close to the straight line") {
     // Six columns by seven rows of meadow: tile = row * 6 + column.
     const core::WorldMap map = MustBuild(Source({ "0.....", "......", "......", "......", "......", "......", "......" }));
