@@ -4,6 +4,7 @@
 #include "core/log.hpp"
 #include "core/path_text.hpp"
 #include "core/profile.hpp"
+#include "core/tick_clock.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -340,7 +341,8 @@ const WindowState& Window::Poll(u64 waitNs, std::vector<InputEvent>& inputs) {
     state.events = 0;
     SDL_Event event;
     // Rounded up: a wait under a millisecond rounded down would return at once and spin until it ran out.
-    const u64 waitMs = std::min<u64>((waitNs + SDL_NS_PER_MS - 1) / SDL_NS_PER_MS, std::numeric_limits<i32>::max());
+    constexpr u64 MOST_WAIT_MS = static_cast<u64>(std::numeric_limits<i32>::max()); // SDL_WaitEventTimeout's i32
+    const u64 waitMs = std::min((waitNs + core::NS_PER_MS - 1) / core::NS_PER_MS, MOST_WAIT_MS);
     bool pending = waitMs == 0 ? SDL_PollEvent(&event) : SDL_WaitEventTimeout(&event, static_cast<i32>(waitMs));
     for (; pending; pending = SDL_PollEvent(&event)) {
         if (ChangesPicture(event.type)) {
