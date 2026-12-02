@@ -140,25 +140,27 @@ public:
     /// Appends to `lines` the pause mark, StringId::Paused, when `paused`, laid out and inked as the date line is and in
     /// its place (right-aligned, `dateInset` in from the top right), and keeps its area (PauseMarkArea()). App passes
     /// `paused` only in a scene without a calendar, where the date line's row is free. Not paused, it appends nothing and
-    /// the area is none. The text lives in the HUD.
+    /// the area is none. The box is measured once for a `width`, text scale and language, so a paused frame measures nothing
+    /// after. The text lives in the HUD, valid while the HUD lives.
     void BuildPauseMark(bool paused, u32 width, const TextWidth& textWidth, std::vector<gfx::HudLine>& lines);
 
     /// The pause mark's box from the last BuildPauseMark(), in target pixels: what a click resumes by (PauseClick()).
     /// None while no mark shows.
     [[nodiscard]] std::optional<core::Rect> PauseMarkArea() const;
 
+    /// What a click pauses or resumes by (PauseClick()): the pause mark's box (PauseMarkArea()) while it shows, else the
+    /// date line's (DateLineArea()), else none.
+    [[nodiscard]] std::optional<core::Rect> PauseArea() const;
+
     /// The date line's box from the last BuildDate(), in target pixels: what a click pauses by (PauseClick()). None
     /// while no date line shows.
     [[nodiscard]] std::optional<core::Rect> DateLineArea() const;
 
 private:
-    // Appends the date line's or the pause mark's `text` at the top right and returns its box.
-    core::Rect AppendTopRight(
-        const std::string& text,
-        u32 width,
-        const TextWidth& textWidth,
-        std::vector<gfx::HudLine>& lines
-    ) const;
+    // The box of the date line's or the pause mark's `text` at the top right, as `textWidth` measures it.
+    [[nodiscard]] core::Rect TopRightArea(const std::string& text, u32 width, const TextWidth& textWidth) const;
+    // Appends `text` right-aligned at `area`'s top right, inked as PlainColour() says.
+    void AppendTopRight(const std::string& text, const core::Rect& area, std::vector<gfx::HudLine>& lines) const;
 
     // The text of `string` in the HUD's language.
     [[nodiscard]] const std::string& Text(core::StringId string) const;
@@ -173,6 +175,15 @@ private:
     std::array<std::string, 2 + core::SLOTS> m_texts{};
     std::optional<core::Rect> m_dateArea = std::nullopt;
     std::optional<core::Rect> m_markArea = std::nullopt;
+    // What the pause mark's box was measured for: it changes only with these.
+    struct MarkKey {
+        u32 width = 0;
+        u32 scaleBits = 0;
+        core::Language language = core::Language::English;
+        [[nodiscard]] bool operator==(const MarkKey&) const = default;
+    };
+    std::optional<MarkKey> m_markKey = std::nullopt;
+    core::Rect m_markBox{};
     std::string m_date; // the date line's text, kept likewise
     std::string m_seconds;
     // One row of the notice's text: its bytes of its NoticeLayout's text and where it starts, centred.

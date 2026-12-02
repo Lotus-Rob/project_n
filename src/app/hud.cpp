@@ -115,12 +115,14 @@ void Hud::SetColours(const core::UiColours& colours) {
 void Hud::SetEffects(const core::Effects& effects) {
     m_layout = effects.hud;
     m_noticeKey.reset(); // the notice's rows depend on the layout
+    m_markKey.reset();
     m_promptKey.reset();
 }
 
 void Hud::SetTextOptions(const gfx::TextOptions& text) {
     m_text = text;
     m_noticeKey.reset(); // the notice's rows depend on the text options
+    m_markKey.reset();
     m_promptKey.reset();
 }
 
@@ -242,7 +244,8 @@ void Hud::BuildDate(
         m_date += SEPARATOR;
         m_date += Text(core::StringId::Paused);
     }
-    m_dateArea = AppendTopRight(m_date, width, textWidth, lines);
+    m_dateArea = TopRightArea(m_date, width, textWidth);
+    AppendTopRight(m_date, *m_dateArea, lines);
 }
 
 void Hud::BuildPauseMark(bool paused, u32 width, const TextWidth& textWidth, std::vector<gfx::HudLine>& lines) {
@@ -251,32 +254,35 @@ void Hud::BuildPauseMark(bool paused, u32 width, const TextWidth& textWidth, std
         m_markArea.reset();
         return;
     }
-    m_markArea = AppendTopRight(Text(core::StringId::Paused), width, textWidth, lines);
+    // The text is fixed, so its box changes only with these: a paused frame measures nothing once it is laid.
+    const MarkKey key{ .width = width, .scaleBits = std::bit_cast<u32>(m_text.scale), .language = m_text.language };
+    if (m_markKey != key) {
+        m_markBox = TopRightArea(Text(core::StringId::Paused), width, textWidth);
+        m_markKey = key;
+    }
+    m_markArea = m_markBox;
+    AppendTopRight(Text(core::StringId::Paused), m_markBox, lines);
 }
 
 std::optional<core::Rect> Hud::PauseMarkArea() const {
     return m_markArea;
 }
 
-core::Rect Hud::AppendTopRight(
-    const std::string& text,
-    u32 width,
-    const TextWidth& textWidth,
-    std::vector<gfx::HudLine>& lines
-) const {
+std::optional<core::Rect> Hud::PauseArea() const {
+    return m_markArea ? m_markArea : m_dateArea;
+}
+
+core::Rect Hud::TopRightArea(const std::string& text, u32 width, const TextWidth& textWidth) const {
     const f32 right = static_cast<f32>(width) - m_layout.dateInset;
     const core::Vec2 size{ .x = std::max(m_layout.dateWidth * m_text.scale, textWidth(text)),
                            .y = m_layout.lineHeight * m_text.scale };
-    // Over the ground, as the slots' lines are: the ink when the text has neither outline nor shadow.
-    const u32 colour = m_colours.Of(core::UiColour::HudText);
-    const bool inked = !m_text.outline && !m_text.shadow;
-    lines.push_back(
-        { .text = text,
-          .topLeft = { .x = right, .y = m_layout.dateInset },
-          .colour = inked ? core::ScaledColour(m_colours.Of(core::UiColour::TextInk), core::OpacityOf(colour)) : colour,
-          .alignRight = true }
-    );
     return { .min = { .x = right - size.x, .y = m_layout.dateInset }, .max = { .x = right, .y = m_layout.dateInset + size.y } };
+}
+
+void Hud::AppendTopRight(const std::string& text, const core::Rect& area, std::vector<gfx::HudLine>& lines) const {
+    lines.push_back(
+        { .text = text, .topLeft = { .x = area.max.x, .y = area.min.y }, .colour = PlainColour(), .alignRight = true }
+    );
 }
 
 void Hud::BuildNotice(

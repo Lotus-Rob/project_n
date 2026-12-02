@@ -472,6 +472,53 @@ TEST_CASE("the pause mark sits where the date line does and never on the notice'
     CHECK(notice.front().topLeft.y >= hud.PauseMarkArea().value_or(core::Rect{}).max.y);
 }
 
+TEST_CASE("the area a click pauses by is the mark's while it shows, else the date line's") {
+    std::vector<gfx::HudLine> lines;
+    app::Hud hud = English();
+    CHECK_FALSE(hud.PauseArea().has_value());
+    hud.BuildDate(MARCH_TWELFTH, RUNNING, WIDTH, Narrow, lines);
+    hud.BuildPauseMark(RUNNING, WIDTH, Narrow, lines);
+    REQUIRE(hud.PauseArea().has_value());
+    CHECK(hud.PauseArea() == hud.DateLineArea());
+    hud.BuildDate(std::nullopt, RUNNING, WIDTH, Narrow, lines);
+    hud.BuildPauseMark(PAUSED, WIDTH, Narrow, lines);
+    REQUIRE(hud.PauseArea().has_value());
+    CHECK(hud.PauseArea() == hud.PauseMarkArea());
+    hud.BuildPauseMark(RUNNING, WIDTH, Narrow, lines);
+    CHECK_FALSE(hud.PauseArea().has_value());
+}
+
+TEST_CASE("the pause mark's click lands in the box the mark was built with") {
+    std::vector<gfx::HudLine> lines;
+    app::Hud hud = English();
+    hud.BuildPauseMark(PAUSED, WIDTH, Narrow, lines);
+    const core::Rect box = hud.PauseMarkArea().value_or(core::Rect{});
+    const core::Vec2 inside{ .x = box.min.x + 1.0F, .y = box.min.y + 1.0F };
+    const std::optional<core::Action> click =
+        app::PauseClick(app::Control::Primary, platform::Device::Mouse, inside, hud.PauseArea());
+    REQUIRE(click.has_value());
+    CHECK(click.value_or(core::Action{}).kind == core::ActionKind::TogglePause);
+    const core::Vec2 left{ .x = box.min.x - 1.0F, .y = box.min.y + 1.0F };
+    CHECK_FALSE(app::PauseClick(app::Control::Primary, platform::Device::Mouse, left, hud.PauseArea()).has_value());
+}
+
+TEST_CASE("a paused frame measures the pause mark once, and again when the width changes") {
+    std::size_t measured = 0;
+    const app::TextWidth counting = [&measured](std::string_view /*text*/) {
+        ++measured;
+        return 0.0F;
+    };
+    std::vector<gfx::HudLine> lines;
+    app::Hud hud = English();
+    hud.BuildPauseMark(PAUSED, WIDTH, counting, lines);
+    CHECK(measured == 1);
+    hud.BuildPauseMark(PAUSED, WIDTH, counting, lines);
+    CHECK(measured == 1);
+    CHECK(lines.size() == 2);
+    hud.BuildPauseMark(PAUSED, WIDTH + 1, counting, lines);
+    CHECK(measured == 2);
+}
+
 TEST_CASE("the date line marks a paused game") {
     std::vector<gfx::HudLine> lines;
     app::Hud english = English();
@@ -792,7 +839,7 @@ TEST_CASE("a notice stays as long as the layout says") {
     CHECK(NoticeAt(hud, SAVED, 11 * SECOND_NS).empty());
 }
 
-// A date line's box and points around its edges.
+// The date line's or the pause mark's box and points around its edges.
 constexpr core::Rect AREA{ .min = { .x = 1000.0F, .y = 16.0F }, .max = { .x = 1264.0F, .y = 40.0F } };
 constexpr core::Vec2 MIDDLE{ .x = 1100.0F, .y = 20.0F };
 constexpr core::Vec2 LAST_PIXEL{ .x = 1263.0F, .y = 39.0F };
