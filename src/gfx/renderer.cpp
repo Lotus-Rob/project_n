@@ -467,7 +467,7 @@ void Renderer::Impl::LayTexts(const Shown& shown, core::Jobs& jobs, bool pagesMa
     meshVertices.clear();
     meshRuns.clear();
     barsShown.clear();
-    textLaid = { .labelsWaiting = true }; // without glyph pages nothing is laid out, so nothing repeats
+    textLaid = { .labelsWaiting = true, .pagesMissing = true }; // without glyph pages nothing is laid out, so nothing repeats
     // The HUD first in both buffers, so an overflow drops the world's texts and effects, never it.
     openRun = 0;
     if (pagesMade) {
