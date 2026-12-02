@@ -141,7 +141,7 @@ ranged f32 reader in `data/internal` used by abilities, effects and seals. After
 scene-change tick no longer carries its calendar step across the change. GAME-HOST-B-01: a held route ends with the player
 it belongs to. GAME-HOST-A-02: a walk-to route doesn't send the player through the portal's area. GAME-SCENES-02: arena
 NPCs keep off the showcase seals (memory: showcases never overlap). GAME-TRAVEL-NPCS-05: `CellAt`'s float-to-integer
-conversion is checked. X-CPP-SAFETY-03: a leg's arrive ticks can't wrap u32 (the map is refused first). After R5.
+conversion is checked. X-CPP-SAFETY-03: a leg's arrive ticks can't wrap u32 (a leg that would is not made). After R5.
 **Implemented** (Outcome: R5b, below).
 
 **R6. Rendering bugs** (full; plan only). GAP1-SCENE-TRANSITION-FLOW-01: `core::Logic` stamps every snapshot with a publish
@@ -816,32 +816,35 @@ R5b's plan (`docs/superpowers/plans/2026-12-01-review-r5b-low-game-bugs.md`, sev
   ticks through `combat.dyingTicks`, as one tick is not enough.
 - **A walk-to goes round the world portal and never through it** (GAME-HOST-A-02): `core::FindShortestRoute` takes an
   optional `avoid` tile, which no step and no diagonal corner may touch unless it is the start or the target;
-  `Host::WalkTo` avoids the portal's tile. `Host::Move` returns whether a route drove the move, and `Tick` checks the
-  portal only when none did, so a route never enters the arena; held movement and dashes still do.
-- **Beyond the plan, from the reviews**: a paused route counts as routed, so pausing with the foot in the step area
-  never drops the cultivator into the arena. `CheckScenes` refuses a map whose portal's step area holds its own tile's
-  centre. When the portal's tile is the only way through, `WalkTo` falls back to the unavoided route, and the Tick gate
-  still keeps it out of the arena. The refusal is one more rule the procedural generator must respect.
-- **Arena NPCs keep off the showcase seals** (GAME-SCENES-02): three of the six `ACTIVE_CELLS`, those whose wander box
-  overlapped a seal (C+4, 3C+2 and 3C+3), moved to the top row as cells 2, 4 and 6, so the set is
-  `{C+1, C+6, 3C+5, 2, 4, 6}` (`arena_layout.cpp`). No swap to (1,0) or (3,0) was needed for a cut-off NPC.
-  `WanderArea` is the one wander box and a test ties it to `DecideActive`'s targets. A test checks no
-  wandering NPC overlaps a seal, the portal's included. Nine `fog_*` and `world_*` pictures that had drifted within
-  tolerance were refreshed in their own commit (`test(tests): refresh the world pictures that drifted`).
+  `Host::WalkTo` avoids the portal's tile through `core::FindShortestRouteAround`, which goes over it only when no other
+  way leads there, and searches again without the avoid only when the avoided tile turned the first search back. The
+  portal is entered only on a tick with held movement or a dash, while the world is not paused: a route (walked, held by
+  the pause, or ended by a click on the tile it stands on) never enters the arena, wherever it leaves the foot.
+- **Beyond the plan, from the reviews**: `CheckScenes` refuses a map whose portal's step area holds its own tile's
+  centre. A step through from inside the step area (held movement from where a route or a month step's jump stood the
+  cultivator) brings it back to that centre, beside the portal, not to the start city (the user, 2026-12-01). Both are
+  rules the procedural generator must respect.
+- **Arena NPCs keep off the showcase seals** (GAME-SCENES-02): a test checks that no wandering NPC, drawn (its body and
+  shadow) anywhere in its wander box, reaches any seal as drawn over time (washes, upright planes, satellites and light;
+  the portal's included). Three of the six `ACTIVE_CELLS` broke it, so the set is `{C+1, C+6, 2C+6, 1, C, 6}`
+  (`arena_layout.cpp`): the clear cells left are few, so the NPCs of cells C and 2C+6 walk over the red wisps and the
+  blighted treant, props rather than seals. `WanderArea` is the wander box the test reads; `DecideActive` still computes
+  its own, and a test ties the two.
 - **`CellAt` checks its float-to-integer conversion** (GAME-TRAVEL-NPCS-05): the row is clamped in f64 to
-  `LAST_CELL_ROW` before it is converted, so a far point lands in the last row, not on an overflowed one. Audit 11's
-  most-days-away journal clamp (255) has its own test.
-- **A map whose pace could overflow a leg's ticks is refused** (X-CPP-SAFETY-03, audit 13): `world_map` checks every
-  pace profile against the longest route it allows, `(tiles - 1) * 1400 * pace` within u32. At pace 16 that is
-  191,740 tiles (`tiles - 1 <= 191,739`); at pace 65,535 it is 47 tiles. The bound sits below `MAX_TILES` (2^24), so the
-  procedural generator must stay under it (about 437 by 437 tiles at pace 16). `MakeTileLeg`'s doc and assert name it.
+  `LAST_CELL_ROW` before it is converted, so a far point lands in the last row, not on an overflowed one, and both
+  coordinates are clamped with `fmin` and `fmax`, so one that is not a number lands in the last column or row, as
+  `WorldMap::TileAt` puts it. Audit 11's most-days-away journal clamp (255) has its own test.
+- **A leg whose ticks would overflow is not made** (X-CPP-SAFETY-03, audit 13): `core::MakeTileLeg` returns no leg when
+  an arrive tick would not fit 32 bits (summed in u64), as `core::MakePacedLeg` does. `core::Visit` then returns no
+  journey, `core::Rebuild` a journey without parts (so a load refuses the plan), and an NPC whose visit can't be timed
+  stays home that month. The map itself is never refused for its pace: a bound on the longest conceivable route refused
+  the routing benchmark's scale-50 synthetic map (637,661 tiles), so the check is per leg (the user, 2026-12-01).
 
 Rulings made while building it:
 
-- The brief said 191,739 tiles at pace 16; the bound is 191,740 (the tile count is one more than the step count), and 47
-  tiles at pace 65,535 stands.
 - The paused-route extension and the `WalkTo` fallback came from the walk-to task's reviews and each cost a test; the
-  `CheckScenes` rule costs a test and one more refusal.
+  `CheckScenes` rule costs a test and one more refusal. The final review made the portal's rule the held step or dash
+  itself, as the route gate left a click on the tile it stands on, or the pause, able to enter.
 - A click can't take the cultivator through the world portal now; only held movement and dashes enter it. Mouse-only
   entry to the arena waits for the middle-mouse radial wheel or a later portal action (backlog).
 - Each task's reviews and fixes: Minors included; release builds of linux-gcc and windows-msvc passed after each wave.
@@ -973,9 +976,9 @@ Every medium finding, with the area that closes it. Each area's pull request upd
 | CORE-SIM-01 | R5b | fixed (a month's step waits for the scene change's end; Outcome: R5b) |
 | GAME-HOST-A-02 | R5b | fixed (a route goes round the portal; Outcome: R5b) |
 | GAME-HOST-B-01 | R5b | fixed (a route ends with its cultivator; Outcome: R5b) |
-| GAME-SCENES-02 | R5b | fixed (three of six arena cells moved off the seals; Outcome: R5b) |
+| GAME-SCENES-02 | R5b | fixed (three of six arena cells moved off the seals as drawn; Outcome: R5b) |
 | GAME-TRAVEL-NPCS-05 | R5b | fixed (the row clamped in f64; Outcome: R5b) |
-| X-CPP-SAFETY-03 | R5b | fixed (a map whose pace could overflow is refused; Outcome: R5b) |
+| X-CPP-SAFETY-03 | R5b | fixed (a leg whose ticks would overflow is not made; Outcome: R5b) |
 | GFX-TEXT-01 | R6 | fixed (text with a NUL or bad UTF-8 refused; Outcome: R6) |
 | X-UNTRUSTED-INPUT-05 | R6 | fixed (page geometry refused before any size; Outcome: R6) |
 | DATA-YAML-CORE-08 | R8 | fixed (settings replaced through a temporary file; Outcome: R8) |
