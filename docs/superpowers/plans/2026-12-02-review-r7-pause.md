@@ -8,6 +8,8 @@
 
 **Tech Stack:** C++23, SDL3 (`SDL_WaitEventTimeout`), doctest.
 
+**Status:** approved 2026-12-02 with its calls, subagent-driven.
+
 **Spec:** `docs/superpowers/specs/2026-12-01-pause-design.md` (approved 2026-12-01); parent `docs/superpowers/specs/2026-11-25-review-mediums-design.md`, area R7 (GAP1-CLOCK-DISCIPLINE-PAUSE-01, -02, -03, X-ACCESSIBILITY-04, backlog audit 12).
 
 ## History
