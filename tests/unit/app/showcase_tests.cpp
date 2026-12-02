@@ -3,12 +3,15 @@
 #include "core/cxx23.hpp" // IWYU pragma: keep
 #include "core/frame.hpp"
 #include "core/game_data.hpp"
+#include "core/generated/atlas.hpp"
 #include "core/jobs.hpp"
+#include "core/manifest.hpp"
 #include "core/rect.hpp"
 #include "core/seal.hpp"
 #include "core/seals.hpp"
 #include "core/tick_clock.hpp"
 #include "core/ui_colours.hpp"
+#include "game/components.hpp"
 #include "game/host.hpp"
 #include "gfx/seal_draw.hpp"
 #include "support/manifest.hpp"
@@ -152,17 +155,21 @@ TEST_CASE(
     CHECK(overlaps == 0);
 }
 
-/// A seal's ground disc: where it lies on the ground, flattened by `viewRatio`.
-Box DiscOf(const core::Seal& seal, f32 viewRatio) {
+/// Where `sprite`, drawn `scale` times its size with its foot anywhere in `area` (as the host draws a Look), reaches.
+Box DrawnOver(const core::Rect& area, const core::SpriteInfo& sprite, f32 scale) {
+    const core::Vec2 foot{ .x = static_cast<f32>(sprite.footX), .y = static_cast<f32>(sprite.footY) };
+    const core::Vec2 size{ .x = static_cast<f32>(sprite.width), .y = static_cast<f32>(sprite.height) };
     Box box;
-    box.Add(seal.point - core::Vec2{ .x = seal.size, .y = seal.size * viewRatio });
-    box.Add(seal.point + core::Vec2{ .x = seal.size, .y = seal.size * viewRatio });
+    box.Add(area.min - (foot * scale));
+    box.Add(area.max + ((size - foot) * scale));
     return box;
 }
 
 TEST_CASE("the arena's wandering NPCs keep off every seal, the portal's included") {
     core::Jobs jobs{ 1 };
     const core::Seals looks = test::ShippedSeals();
+    const core::Manifest& manifest = *test::TestManifest();
+    const gfx::SealPack pack = gfx::PackSeals(looks, manifest);
     for (const core::SceneKey scene : { game::ARENA_SCENE, game::STRESS_SCENE }) {
         CAPTURE(game::SceneName(scene));
         game::Host host(test::TestManifest(), scene);
@@ -170,17 +177,32 @@ TEST_CASE("the arena's wandering NPCs keep off every seal, the portal's included
         host.Publish(snapshot, jobs, std::nullopt);
         // The arena shows its showcase seals and the portal's; the stress arena only the portal's.
         REQUIRE(snapshot.seals.size() > (scene == game::ARENA_SCENE ? 1U : 0U));
+        std::vector<std::pair<core::SealKey, Box>> seals;
+        for (const core::Seal& seal : snapshot.seals) {
+            seals.emplace_back(seal.key, FootprintOverTime(seal, looks, pack));
+        }
         std::size_t overlaps = 0;
         std::string report;
-        const core::Domain& active = host.State()[game::ACTIVE];
-        for (const auto [entity, person, wander] : active.Entities().view<const game::Npc, const game::Wander>().each()) {
+        const core::Registry& active = host.State()[game::ACTIVE].Entities();
+        for (const auto [entity, person, wander, look] :
+             active.view<const game::Npc, const game::Wander, const game::Look>().each()) {
+            // Its body as drawn, and the shadow under it, wherever in its wander area it walks.
             const core::Rect area = game::WanderArea(person.cell);
-            Box walk;
-            walk.Add(area.min);
-            walk.Add(area.max);
-            for (const core::Seal& seal : snapshot.seals) {
-                if (walk.Overlaps(DiscOf(seal, looks.viewRatio))) {
-                    report += std::format("the NPCs of cell {} wander over seal {}\n", person.cell, seal.key);
+            std::vector<Box> drawn{ DrawnOver(area, manifest.Sprite(look.sprite), look.scale) };
+            if (look.shadow) {
+                drawn.push_back(DrawnOver(area, manifest.Sprite(core::atlas::SpriteId::Shadow), 1.0F));
+            }
+            for (const auto& [key, reach] : seals) {
+                if (std::ranges::any_of(drawn, [&reach](const Box& box) { return box.Overlaps(reach); })) {
+                    report += std::format(
+                        "the NPCs of cell {} wander over seal {}, reaching ({}, {}) to ({}, {})\n",
+                        person.cell,
+                        key,
+                        reach.min.x,
+                        reach.min.y,
+                        reach.max.x,
+                        reach.max.y
+                    );
                     ++overlaps;
                 }
             }
