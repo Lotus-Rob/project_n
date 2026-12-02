@@ -29,6 +29,7 @@
 #include "support/same.hpp"
 #include "support/saves.hpp"
 #include "support/seals.hpp"
+#include "support/session.hpp"
 #include "support/world.hpp"
 
 #include <doctest/doctest.h>
@@ -1438,56 +1439,77 @@ void TickWith(game::Host& host, u64 tick, core::ActionKind kind, core::HeldInput
     host.Tick(At(tick), { .actions = actions, .held = held }, events);
 }
 
-TEST_CASE("the world clock runs only on the world map and not while paused") {
+/// The folder of this suite's case `name`.
+struct Folder : test::TempFolder {
+    explicit Folder(std::string_view name)
+      : TempFolder("host_tests", name) {
+    }
+};
+
+TEST_CASE("the world clock runs only on the world map and not while the game is paused") {
     constexpr u64 TICKS = 10;
-    game::Host world(test::TestManifest(), game::WORLD_SCENE, test::SmallData());
-    TickRange(world, 1, TICKS);
-    CHECK(world.WorldTicks() == TICKS);
-    CHECK_FALSE(world.WorldPaused());
+    const core::GameData data = test::SmallData();
+    const core::Vec2 start = data.world->StartCentre();
+    const Folder folder{ "world_clock" };
+    test::Session world(folder.Path(), test::LoneCultivatorSave(data, start), data);
+    REQUIRE(world.started);
+    world.Burst(TICKS);
+    CHECK(world.host.WorldTicks() == TICKS);
 
-    TickWith(world, TICKS + 1, core::ActionKind::TogglePause, HELD_RIGHT);
-    const core::Vec2 foot = FootOf(world, world.Player());
-    TickRange(world, TICKS + 2, TICKS + 1 + TICKS, HELD_RIGHT);
-    CHECK(world.WorldPaused());
-    CHECK(world.WorldTicks() == TICKS);
-    const core::Vec2 after = FootOf(world, world.Player());
-    CHECK(after.x == foot.x); // the cultivator stands under held movement
-    CHECK(after.y == foot.y);
+    world.Send(core::ActionKind::TogglePause);
+    world.Hold(HELD_RIGHT.move);
+    world.Burst(TICKS);
+    CHECK(world.paused);
+    CHECK(world.host.WorldTicks() == TICKS);
+    CHECK(SamePoint(FootOf(world.host, world.host.Player()), start)); // the cultivator stands under held movement
 
-    TickWith(world, (2 * TICKS) + 2, core::ActionKind::TogglePause);
-    TickRange(world, (2 * TICKS) + 3, (2 * TICKS) + 2 + TICKS);
-    CHECK_FALSE(world.WorldPaused());
-    CHECK(world.WorldTicks() == (2 * TICKS) + 1); // resumed from the toggle's own tick
+    world.Send(core::ActionKind::TogglePause);
+    world.Hold({});
+    world.Burst(TICKS);
+    CHECK_FALSE(world.paused);
+    CHECK(world.host.WorldTicks() == 2 * TICKS); // resumed from the toggle's own tick
 
     game::Host arena(test::TestManifest());
-    TickWith(arena, 1, core::ActionKind::TogglePause);
-    TickRange(arena, 2, 1 + TICKS);
+    TickRange(arena, 1, TICKS);
     CHECK(arena.WorldTicks() == 0);
-    CHECK_FALSE(arena.WorldPaused()); // ignored off the map
 }
 
-TEST_CASE("the world keeps its pause and its clock through other scenes, which run on their own calendar") {
-    constexpr u64 TICKS = 10;
-    game::Host host(test::TestManifest(), game::WORLD_SCENE, test::SmallData());
-    TickRange(host, 1, TICKS);
-    TickWith(host, TICKS + 1, core::ActionKind::TogglePause);
-    REQUIRE(host.WorldPaused());
-    TickWith(host, TICKS + 2, core::ActionKind::CycleScene);
-    host.EnterScene(); // the arena, as the logic does after the tick
-    REQUIRE(host.Current().key == game::ARENA_SCENE);
-    CHECK_FALSE(host.WorldPaused()); // the arena's own world, never paused
-    TickRange(host, TICKS + 3, TICKS + 2 + TICKS);
-    CHECK(host.WorldTicks() == 0); // its own clock, which stands still off the map
-
-    u64 tick = TICKS + 3 + TICKS;
-    while (host.Current().key != game::WORLD_SCENE) {
-        TickWith(host, tick++, core::ActionKind::CycleScene);
-        host.EnterScene();
+/// Cycles `session`'s scenes (F2) through the logic until `scene` runs; REQUIREs it within one lap.
+void CycleTo(test::Session& session, core::SceneKey scene) {
+    for (std::size_t cycled = 0; cycled < game::Scenes().size() && session.host.Current().key != scene; ++cycled) {
+        session.Send(core::ActionKind::CycleScene);
+        session.Burst(1);
+        REQUIRE(session.Settle());
     }
-    CHECK(host.WorldPaused());
-    CHECK(host.WorldTicks() == TICKS);
-    TickRange(host, tick, tick + TICKS);
-    CHECK(host.WorldTicks() == TICKS); // still paused
+    REQUIRE(session.host.Current().key == scene);
+}
+
+TEST_CASE("the pause holds through a scene change, and the world keeps its clock through other scenes' own calendars") {
+    constexpr u64 TICKS = 10;
+    const Folder folder{ "other_scenes" };
+    test::Session session(folder.Path(), game::WORLD_SCENE);
+    session.Burst(TICKS);
+    REQUIRE(session.host.WorldTicks() == TICKS);
+    session.Send(core::ActionKind::CycleScene);
+    session.Burst(1); // asks for the arena
+    session.Send(core::ActionKind::TogglePause);
+    REQUIRE(session.Settle());
+    REQUIRE(session.host.Current().key == game::ARENA_SCENE);
+    CHECK(session.paused);
+    CHECK(session.host.WorldTicks() == 0); // the arena's own world
+    const u64 hash = session.host.StateHash();
+    session.Burst(TICKS);
+    CHECK(session.host.StateHash() == hash);
+
+    session.Send(core::ActionKind::TogglePause);
+    session.Burst(TICKS);
+    CHECK_FALSE(session.paused);
+    CHECK(session.host.WorldTicks() == 0); // its own clock, which stands still off the map
+
+    CycleTo(session, game::WORLD_SCENE);
+    CHECK(session.host.WorldTicks() == TICKS);
+    session.Burst(TICKS);
+    CHECK(session.host.WorldTicks() == 2 * TICKS);
 }
 
 // A host with the small test map that has loaded and entered an empty world save at `clock`: a world clock anywhere in a
@@ -1555,20 +1577,48 @@ TEST_CASE("M moves the clock to the next month's first tick") {
     CHECK(world->Months() == 1);
     CHECK_FALSE(world->MonthDue());
 
-    // Pressed while the world is paused: the clock jumps and the pause holds.
-    TickWith(*world, 1, core::ActionKind::TogglePause);
-    StepMonthFrozen(*world, 2);
-    CHECK(world->WorldTicks() == 2 * game::TICKS_PER_MONTH);
-    CHECK(world->Months() == 2);
-    CHECK(world->WorldPaused());
-    TickRange(*world, 2, 2);
-    CHECK(world->WorldTicks() == 2 * game::TICKS_PER_MONTH);
-
     // Off the map the clock still moves with the steps, so the calendar keeps up with them.
     game::Host arena(test::TestManifest());
     StepMonthFrozen(arena, 1);
     CHECK(arena.WorldTicks() == game::TICKS_PER_MONTH);
     CHECK(arena.Months() == 1);
+}
+
+TEST_CASE("M while the game is paused is dropped: the clock, the months and the cultivator on its route hold") {
+    constexpr u64 MONTH = game::TICKS_PER_MONTH;
+    constexpr u64 BEFORE_MONTH = 40;
+    constexpr u64 BURST = 3;
+    constexpr core::Vec2 EAST{ .x = 4.0F, .y = 0.0F }; // in tiles from the start city's
+    const core::GameData data = test::SmallData();
+    const core::Vec2 start = data.world->StartCentre();
+    const Folder folder{ "paused_month" };
+    test::Session session(folder.Path(), test::LoneCultivatorSave(data, start, { .ticks = MONTH - BEFORE_MONTH }), data);
+    REQUIRE(session.started);
+    session.WalkTo(start + (EAST * data.world->TileSize()));
+    session.Burst(1);
+    REQUIRE(session.host.PlayerRoute().has_value());
+    session.Send(core::ActionKind::TogglePause);
+    session.Burst(1);
+    REQUIRE(session.paused);
+    const u64 clock = session.host.WorldTicks();
+    const game::Body body = test::BodyOf(session.host, session.host.Player());
+
+    session.Send(core::ActionKind::AdvanceCalendar);
+    session.Burst(BURST);
+    CHECK(session.paused);
+    CHECK(session.host.WorldTicks() == clock);
+    CHECK(session.host.Months() == 0);
+    CHECK(SamePoint(test::BodyOf(session.host, session.host.Player()).current, body.current));
+    CHECK(session.host.PlayerRoute().has_value());
+
+    // Resumed, the same press runs the step.
+    session.Send(core::ActionKind::TogglePause);
+    session.Send(core::ActionKind::AdvanceCalendar);
+    session.Burst(BURST); // ends at the request
+    session.Burst(BURST); // the month step
+    CHECK_FALSE(session.paused);
+    CHECK(session.host.Months() == 1);
+    CHECK(session.host.WorldTicks() >= MONTH);
 }
 
 TEST_CASE("the calendar view shows the month and the day") {
@@ -1578,17 +1628,23 @@ TEST_CASE("the calendar view shows the month and the day") {
     constexpr u32 LAST_DAY = game::DAYS_PER_MONTH - 1;
     constexpr u64 INTO_DAY = 5;
     const auto calendarAt = [](u64 ticks, u64 months) { return CalendarOf(*WorldAt({ .ticks = ticks, .months = months })); };
-    CHECK(calendarAt(0, 0) == core::CalendarView{ .month = 0, .day = 0, .paused = false });       // the first tick
-    CHECK(calendarAt(DAY - 1, 0) == core::CalendarView{ .month = 0, .day = 0, .paused = false }); // a day's last
-    CHECK(calendarAt(DAY, 0) == core::CalendarView{ .month = 0, .day = 1, .paused = false });     // the next day's first
-    CHECK(calendarAt(MONTH - 1, 0) == core::CalendarView{ .month = 0, .day = LAST_DAY, .paused = false }); // a month's last
-    CHECK(calendarAt(MONTH, 0) == core::CalendarView{ .month = 1, .day = 0, .paused = false });            // its step due
+    CHECK(calendarAt(0, 0) == core::CalendarView{ .month = 0, .day = 0 });                // the first tick
+    CHECK(calendarAt(DAY - 1, 0) == core::CalendarView{ .month = 0, .day = 0 });          // a day's last
+    CHECK(calendarAt(DAY, 0) == core::CalendarView{ .month = 0, .day = 1 });              // the next day's first
+    CHECK(calendarAt(MONTH - 1, 0) == core::CalendarView{ .month = 0, .day = LAST_DAY }); // a month's last
+    CHECK(calendarAt(MONTH, 0) == core::CalendarView{ .month = 1, .day = 0 });            // its step due
     constexpr u64 MID_MONTH = (MONTH * 2) + (DAY * ELEVENTH) + INTO_DAY; // two months on, five ticks into the 11th day
-    CHECK(calendarAt(MID_MONTH, 2) == core::CalendarView{ .month = 2, .day = ELEVENTH, .paused = false });
+    CHECK(calendarAt(MID_MONTH, 2) == core::CalendarView{ .month = 2, .day = ELEVENTH });
 
-    const std::unique_ptr<game::Host> paused = WorldAt({ .ticks = 0, .months = 0 });
-    TickWith(*paused, 1, core::ActionKind::TogglePause);
-    CHECK(CalendarOf(*paused) == core::CalendarView{ .month = 0, .day = 0, .paused = true });
+    // Paused through the logic, the snapshot says so beside the calendar, which holds the date.
+    const core::GameData data = test::SmallData();
+    const Folder folder{ "paused_calendar" };
+    test::Session paused(folder.Path(), test::WorldSaveAt({ .ticks = MID_MONTH, .months = 2 }, &data), data);
+    REQUIRE(paused.started);
+    paused.Send(core::ActionKind::TogglePause);
+    paused.Burst(DAY);
+    CHECK(paused.paused);
+    CHECK(CalendarOf(paused.host) == core::CalendarView{ .month = 2, .day = ELEVENTH });
 
     game::Host arena(test::TestManifest());
     CHECK_FALSE(CalendarOf(arena).has_value());
@@ -1691,6 +1747,12 @@ core::StableId AddCultivator(core::State& state, const core::GameData& data, cor
     entities.emplace<game::Health>(entity, data.cultivator.health, data.cultivator.health);
     entities.emplace<game::Caster>(entity, data.abilities.qiStart);
     return stableId;
+}
+
+/// A press a paused tick hands the host to decide (Host::Decide()) that changes nothing: a Select of nothing, with
+/// nothing selected.
+std::array<core::Action, 1> SelectNothing() {
+    return { { { .kind = core::ActionKind::Select } } };
 }
 
 /// A host that has loaded and entered a world save at `clock`, with the months it has passed, holding one visit along
@@ -1908,7 +1970,7 @@ TEST_CASE("the cultivator draws over a traveller standing where it stands") {
     CHECK(indexOf(world.player) > indexOf(world.journeys[1].members.front()));
 }
 
-TEST_CASE("travellers stand still while the world is paused") {
+TEST_CASE("travellers stand still while the game is paused") {
     const std::array<Departure, 1> departures{ { { .tick = static_cast<i64>(TRAVEL_CLOCK) - JUST_LEFT } } };
     const TravelWorld world = TravelWorldOf(departures);
     const core::StableId traveller = world.journeys.front().members.front();
@@ -1928,19 +1990,15 @@ TEST_CASE("travellers stand still while the world is paused") {
         )
     ));
 
-    // Paused, on the pausing tick and after it.
-    TickWith(*world.host, 2, core::ActionKind::TogglePause);
-    TickRange(*world.host, 3, 3);
+    // Paused, the logic ticks nothing, handing the host only the Select and WalkTo presses of its paused ticks to decide.
+    CHECK_FALSE(world.host->Decide(At(2), SelectNothing()));
+    CHECK_FALSE(world.host->Decide(At(3), SelectNothing()));
     const core::Snapshot paused = PublishedSnapshot(*world.host, view);
-    CHECK(SameInstance(
-        InstanceOf(paused, traveller),
-        core::MakeInstance(
-            *manifest,
-            { .sprite = SpriteId::Villager, .previous = onward, .current = onward, .flags = core::INSTANCE_SIGHT_FADE }
-        )
-    ));
+    CHECK(SameInstance(InstanceOf(paused, traveller), InstanceOf(running, traveller)));
     const core::TextItem label = LabelOf(paused, traveller);
-    CHECK(SamePoint(label.previous, label.current));
+    const core::TextItem ran = LabelOf(running, traveller);
+    CHECK(SamePoint(label.previous, ran.previous));
+    CHECK(SamePoint(label.current, ran.current));
 }
 
 TEST_CASE("a month step asked for early stands travellers where the new clock puts them, with no streak") {
@@ -2195,7 +2253,7 @@ TEST_CASE("walking changes no hash") {
     CHECK(walking.host->WorldHash() == standing.host->WorldHash());
 }
 
-TEST_CASE("a paused world draws the same frames") {
+TEST_CASE("a paused game draws the same frames") {
     constexpr u64 PAUSED_TICKS = 10;
     const std::array<Departure, 1> out{ { { .tick = static_cast<i64>(TRAVEL_CLOCK) - JUST_LEFT, .members = 2 } } };
     const TravelWorld world = TravelWorldOf(out);
@@ -2203,20 +2261,14 @@ TEST_CASE("a paused world draws the same frames") {
     const core::Rect view = NearHome(*world.map);
     TickRange(*world.host, 1, 1);
     const core::Snapshot running = PublishedSnapshot(*world.host, view);
-    TickWith(*world.host, 2, core::ActionKind::TogglePause);
-    REQUIRE(world.host->WorldPaused());
-    const core::Snapshot paused = PublishedSnapshot(*world.host, view);
-    REQUIRE(WalkFrames(paused).first == 2);
-    // The pausing tick stops the clock where the last running tick left it, so the frames are the same. Compared by frame
-    // and facing only: once the clock stops, each instance's previous point collapses onto its current one.
-    for (const core::StableId traveller : world.journeys.front().members) {
-        CHECK(InstanceOf(paused, traveller).regionMin == InstanceOf(running, traveller).regionMin);
-        CHECK(InstanceOf(paused, traveller).size == InstanceOf(running, traveller).size);
-    }
+    REQUIRE(WalkFrames(running).first == 2);
 
-    TickRange(*world.host, 3, 2 + PAUSED_TICKS);
-    const core::Snapshot later = PublishedSnapshot(*world.host, view);
-    CHECK(std::ranges::equal(std::as_bytes(std::span{ paused.instances }), std::as_bytes(std::span{ later.instances })));
+    // Paused, the logic ticks nothing, handing the host only the Select and WalkTo presses of its paused ticks to decide.
+    for (u64 tick = 2; tick < 2 + PAUSED_TICKS; ++tick) {
+        CHECK_FALSE(world.host->Decide(At(tick), SelectNothing()));
+    }
+    const core::Snapshot paused = PublishedSnapshot(*world.host, view);
+    CHECK(std::ranges::equal(std::as_bytes(std::span{ running.instances }), std::as_bytes(std::span{ paused.instances })));
 }
 
 /// FirstRoad()'s tiles with one between its ends swapped for another tile next to both its neighbours that walking can enter:
@@ -3184,21 +3236,37 @@ u64 IntoStepArea(game::Host& host, const core::WorldMap& map, core::Vec2 portal)
     return tick;
 }
 
-TEST_CASE("a route paused with the cultivator in the portal's step area holds it there") {
-    const core::GameData data = test::ShippedData();
-    const core::WorldMap& map = *data.world;
+// How long a case below holds the pause.
+constexpr u64 PAUSED_TICKS = 10;
+
+/// A game on `data` through the logic, its saves and replays in `folder`, started from a save of a host on `data` whose
+/// cultivator a route has stood in the world portal's step area (IntoStepArea()), paused there; REQUIREs it.
+std::unique_ptr<test::Session> PausedInStepArea(const std::filesystem::path& folder, const core::GameData& data) {
     game::Host host(test::TestManifest(), game::WORLD_SCENE, data);
     const std::optional<core::Vec2> portal = host.Portal();
     REQUIRE(portal.has_value());
-    const core::Vec2 point = portal.value_or(core::Vec2{});
-    u64 tick = IntoStepArea(host, map, point);
+    static_cast<void>(IntoStepArea(host, *data.world, portal.value_or(core::Vec2{})));
+    auto session = std::make_unique<test::Session>(folder, test::Saved(host), data);
+    REQUIRE(session->started);
+    REQUIRE(game::InStepArea(FootOf(session->host, session->host.Player()), portal.value_or(core::Vec2{})));
+    session->Send(core::ActionKind::TogglePause);
+    session->Burst(1);
+    REQUIRE(session->paused);
+    return session;
+}
+
+TEST_CASE("a route paused with the cultivator in the portal's step area holds it there") {
+    const core::GameData data = test::ShippedData();
+    const Folder folder{ "step_area_route" };
+    const std::unique_ptr<test::Session> session = PausedInStepArea(folder.Path(), data);
+    const core::Vec2 foot = FootOf(session->host, session->host.Player());
 
     // Held on its route by the pause, it no more steps through than its route would.
-    TickWith(host, tick++, core::ActionKind::TogglePause);
-    REQUIRE(host.WorldPaused());
-    TickRange(host, tick, tick + 1);
-    CHECK_FALSE(host.Requested().has_value());
-    CHECK(host.PlayerRoute().has_value());
+    session->Burst(PAUSED_TICKS);
+    CHECK(session->shown.stage == core::SceneStage::Running); // no scene change asked for
+    CHECK(session->host.Current().key == game::WORLD_SCENE);
+    CHECK(session->host.PlayerRoute().has_value());
+    CHECK(SamePoint(FootOf(session->host, session->host.Player()), foot));
 }
 
 TEST_CASE("a walk-to onto the tile it stands on, in the portal's step area, stops it there and stays on the world map") {
@@ -3227,33 +3295,30 @@ TEST_CASE("a walk-to onto the tile it stands on, in the portal's step area, whil
     const std::optional<core::Vec2> portal = host.Portal();
     REQUIRE(portal.has_value());
     const core::Vec2 point = portal.value_or(core::Vec2{});
-    u64 tick = IntoStepArea(host, map, point);
-    TickWith(host, tick++, core::ActionKind::TogglePause);
-    REQUIRE(host.WorldPaused());
+    const u64 tick = IntoStepArea(host, map, point);
 
-    WalkTo(host, tick++, map.TileCentre(map.TileAt(point)));
+    // Paused, the logic hands the walk-to to the host to decide, ticking nothing.
+    const std::array<core::Action, 1> walk{ { { .kind = core::ActionKind::WalkTo,
+                                                .point = map.TileCentre(map.TileAt(point)) } } };
+    CHECK(host.Decide(At(tick), walk));
     CHECK_FALSE(host.Requested().has_value());
     CHECK_FALSE(host.PlayerRoute().has_value());
-    TickRange(host, tick, tick + 1);
+    TickRange(host, tick, tick + 1); // resumed, standing in the step area
     CHECK_FALSE(host.Requested().has_value());
 }
 
 TEST_CASE("held movement while paused, in the portal's step area, stays on the world map") {
     const core::GameData data = test::ShippedData();
-    const core::WorldMap& map = *data.world;
-    game::Host host(test::TestManifest(), game::WORLD_SCENE, data);
-    const std::optional<core::Vec2> portal = host.Portal();
-    REQUIRE(portal.has_value());
-    const core::Vec2 point = portal.value_or(core::Vec2{});
-    u64 tick = IntoStepArea(host, map, point);
-    const core::Vec2 foot = FootOf(host, host.Player());
-    TickWith(host, tick++, core::ActionKind::TogglePause);
-    REQUIRE(host.WorldPaused());
+    const Folder folder{ "step_area_held" };
+    const std::unique_ptr<test::Session> session = PausedInStepArea(folder.Path(), data);
+    const core::Vec2 foot = FootOf(session->host, session->host.Player());
 
     // The pause holds the cultivator where it stands, so the key moves nothing across the step area.
-    TickRange(host, tick, tick + 1, { .move = { .x = 1.0F } });
-    CHECK_FALSE(host.Requested().has_value());
-    CHECK(SamePoint(FootOf(host, host.Player()), foot));
+    session->Hold({ .x = 1.0F, .y = 0.0F });
+    session->Burst(PAUSED_TICKS);
+    CHECK(session->shown.stage == core::SceneStage::Running); // no scene change asked for
+    CHECK(session->host.Current().key == game::WORLD_SCENE);
+    CHECK(SamePoint(FootOf(session->host, session->host.Player()), foot));
 }
 
 TEST_CASE("held movement from inside the portal's step area enters it, and the return is to the portal tile's centre") {
@@ -3303,52 +3368,74 @@ TEST_CASE("a walk-to onto the portal's own tile stops at its centre on the world
     CHECK_FALSE(host.Requested().has_value());
 }
 
-TEST_CASE("the paused world holds the cultivator on its route") {
-    const TravelWorld world = TravelWorldOf({}, true);
-    const core::WorldMap& map = *world.map;
-    const core::Vec2 start = FootOf(*world.host, world.player);
-    const core::Leg leg = LegTo(map, start, map.TileCentre(RouteRoad(map)[ROUTE_TILES]), TRAVEL_CLOCK);
+/// A game on the small map through the logic, its saves and replays in `folder`, whose cultivator, alone, set out from
+/// the first road's first city on world tick TRAVEL_CLOCK on a walk-to towards the first road's ROUTE_TILES'th tile and
+/// has walked WALKED ticks of it; REQUIREs the route.
+std::unique_ptr<test::Session> WalkingAlongTheRoad(const std::filesystem::path& folder, const core::GameData& data) {
+    const core::WorldMap& map = *data.world;
+    const core::Vec2 home = map.TileCentre(FirstRoad(map).tiles.front());
+    auto session =
+        std::make_unique<test::Session>(folder, test::LoneCultivatorSave(data, home, { .ticks = TRAVEL_CLOCK }), data);
+    REQUIRE(session->started);
+    session->WalkTo(map.TileCentre(RouteRoad(map)[ROUTE_TILES]));
+    session->Burst(WALKED);
+    REQUIRE(session->host.PlayerRoute().has_value());
+    return session;
+}
+
+TEST_CASE("the paused game holds the cultivator on its route") {
+    const core::GameData data = test::SmallData();
+    const core::WorldMap& map = *data.world;
+    const Folder folder{ "route_held" };
+    const std::unique_ptr<test::Session> session = WalkingAlongTheRoad(folder.Path(), data);
+    const core::StableId player = session->host.Player();
+    const core::Leg leg =
+        LegTo(map, map.TileCentre(FirstRoad(map).tiles.front()), map.TileCentre(RouteRoad(map)[ROUTE_TILES]), TRAVEL_CLOCK);
     REQUIRE(leg.arrive[1] > WALKED + 1);
-    WalkTo(*world.host, 1, map.TileCentre(leg.tiles.back()));
-    TickRange(*world.host, 2, WALKED);
     const core::Vec2 held = core::Where(map, leg, static_cast<i64>(TRAVEL_CLOCK + WALKED));
+    REQUIRE(SamePoint(BodyOf(session->host, player).current, held));
 
     // Paused, it stands, its route held.
-    constexpr u64 RESUMED = WALKED + 5;
-    TickWith(*world.host, WALKED + 1, core::ActionKind::TogglePause);
-    TickRange(*world.host, WALKED + 2, RESUMED - 1);
-    CHECK(SamePoint(BodyOf(*world.host, world.player).previous, held));
-    CHECK(SamePoint(BodyOf(*world.host, world.player).current, held));
-    CHECK(world.host->PlayerRoute().has_value());
-    const bool fromHeld = RouteIs(PublishedSnapshot(*world.host).route, map, held, leg, 1);
+    constexpr u64 PAUSED = 5;
+    session->Send(core::ActionKind::TogglePause);
+    session->Burst(PAUSED);
+    REQUIRE(session->paused);
+    CHECK(SamePoint(BodyOf(session->host, player).current, held));
+    CHECK(session->host.PlayerRoute().has_value());
+    const bool fromHeld = RouteIs(session->route, map, held, leg, 1);
     CHECK(fromHeld);
 
     // Resumed, it goes on from there.
-    TickWith(*world.host, RESUMED, core::ActionKind::TogglePause);
-    CHECK(SamePoint(BodyOf(*world.host, world.player).previous, held));
-    CHECK(
-        SamePoint(BodyOf(*world.host, world.player).current, core::Where(map, leg, static_cast<i64>(TRAVEL_CLOCK + WALKED + 1)))
-    );
+    session->Send(core::ActionKind::TogglePause);
+    session->Burst(1);
+    CHECK(SamePoint(BodyOf(session->host, player).previous, held));
+    CHECK(SamePoint(BodyOf(session->host, player).current, core::Where(map, leg, static_cast<i64>(TRAVEL_CLOCK + WALKED + 1))));
 }
 
-TEST_CASE("held movement cancels a route while the world is paused too") {
-    const TravelWorld world = TravelWorldOf({}, true);
-    const core::WorldMap& map = *world.map;
-    WalkTo(*world.host, 1, map.TileCentre(RouteRoad(map)[ROUTE_TILES]));
-    TickRange(*world.host, 2, WALKED);
-    const core::Vec2 there = FootOf(*world.host, world.player);
+TEST_CASE("held movement while the game is paused ends no route") {
+    const core::GameData data = test::SmallData();
+    const Folder folder{ "route_held_key" };
+    const std::unique_ptr<test::Session> session = WalkingAlongTheRoad(folder.Path(), data);
+    const core::StableId player = session->host.Player();
+    const core::Vec2 there = FootOf(session->host, player);
 
-    // Paused, the held direction ends the route, and the cultivator still stands.
-    TickWith(*world.host, WALKED + 1, core::ActionKind::TogglePause, HELD_RIGHT);
-    CHECK_FALSE(world.host->PlayerRoute().has_value());
-    CHECK(SamePoint(BodyOf(*world.host, world.player).current, there));
-    CHECK(PublishedSnapshot(*world.host).route.empty());
+    // Paused, the held direction ends nothing, and the cultivator stands.
+    constexpr u64 PAUSED = 5;
+    session->Send(core::ActionKind::TogglePause);
+    session->Hold(HELD_RIGHT.move);
+    session->Burst(PAUSED);
+    REQUIRE(session->paused);
+    CHECK(session->host.PlayerRoute().has_value());
+    CHECK(SamePoint(FootOf(session->host, player), there));
+    CHECK_FALSE(session->route.empty());
 
-    // Resumed, it walks where the held input points, not along the old route.
-    TickWith(*world.host, WALKED + 2, core::ActionKind::TogglePause, HELD_RIGHT);
-    const core::Vec2 walked = there + core::Vec2{ .x = test::SmallData().cultivator.walkSpeed };
-    CHECK(SamePoint(BodyOf(*world.host, world.player).previous, there));
-    CHECK(SamePoint(BodyOf(*world.host, world.player).current, walked));
+    // Resumed with it still held, it walks where the held input points, not along the old route.
+    session->Send(core::ActionKind::TogglePause);
+    session->Burst(1);
+    const core::Vec2 walked = there + core::Vec2{ .x = data.cultivator.walkSpeed };
+    CHECK_FALSE(session->host.PlayerRoute().has_value());
+    CHECK(SamePoint(BodyOf(session->host, player).previous, there));
+    CHECK(SamePoint(BodyOf(session->host, player).current, walked));
 }
 
 /// A world loaded `before` ticks ahead of the first month's end with the player's cultivator walking a route along the
@@ -3391,7 +3478,6 @@ TEST_CASE("the automatic month step and an early one carry the cultivator on alo
         TickRange(*world.host, 2, WALKED);
         StepMonthFrozen(*world.host, WALKED + 1);
         REQUIRE(world.host->WorldTicks() == MONTH);
-        CHECK_FALSE(world.host->WorldPaused());
         const core::Vec2 stepped = core::Where(map, leg, static_cast<i64>(MONTH));
         CHECK(SamePoint(BodyOf(*world.host, world.player).previous, stepped));
         CHECK(SamePoint(BodyOf(*world.host, world.player).current, stepped));
@@ -3402,37 +3488,21 @@ TEST_CASE("the automatic month step and an early one carry the cultivator on alo
     }
 }
 
-TEST_CASE("a month step carries the cultivator on along its route, and the pause holds through it") {
+TEST_CASE("a month step past the end of the cultivator's route leaves it on the route's last tile, the route done") {
     constexpr u64 MONTH = game::TICKS_PER_MONTH;
     constexpr u64 BEFORE_MONTH = 40;
     const TravelWorld world = TravelWorldOf({}, true, MONTH - BEFORE_MONTH);
     const core::WorldMap& map = *world.map;
     const core::Vec2 start = FootOf(*world.host, world.player);
     const core::Leg leg = LegTo(map, start, map.TileCentre(RouteRoad(map)[ROUTE_TILES]), MONTH - BEFORE_MONTH);
-    REQUIRE(core::EndTick(leg) > static_cast<i64>(MONTH + 1)); // still walking past the step
+    REQUIRE(core::EndTick(leg) > static_cast<i64>(MONTH + 1)); // still walking past the first step
     REQUIRE(core::EndTick(leg) < static_cast<i64>(2 * MONTH));
     WalkTo(*world.host, 1, map.TileCentre(leg.tiles.back()));
-
-    // M while paused: the clock jumps, the pause holds, and the cultivator stands where the new tick puts it, not streaking
-    // there.
-    TickWith(*world.host, 2, core::ActionKind::TogglePause);
-    StepMonthFrozen(*world.host, 3);
+    StepMonthFrozen(*world.host, 2);
     REQUIRE(world.host->WorldTicks() == MONTH);
-    CHECK(world.host->WorldPaused());
-    const core::Vec2 stepped = core::Where(map, leg, static_cast<i64>(MONTH));
-    CHECK(SamePoint(BodyOf(*world.host, world.player).previous, stepped));
-    CHECK(SamePoint(BodyOf(*world.host, world.player).current, stepped));
-    CHECK(world.host->PlayerRoute().has_value());
-    TickRange(*world.host, 3, 3);
-    CHECK(SamePoint(FootOf(*world.host, world.player), stepped));
+    REQUIRE(world.host->PlayerRoute().has_value());
 
-    // Resumed, it walks on from there.
-    TickWith(*world.host, 4, core::ActionKind::TogglePause);
-    CHECK(SamePoint(BodyOf(*world.host, world.player).previous, stepped));
-    CHECK(SamePoint(BodyOf(*world.host, world.player).current, core::Where(map, leg, static_cast<i64>(MONTH + 1))));
-
-    // M past the route's end leaves it on the last tile, the route done.
-    StepMonthFrozen(*world.host, 4);
+    StepMonthFrozen(*world.host, 3);
     REQUIRE(world.host->WorldTicks() == 2 * MONTH);
     CHECK(SamePoint(BodyOf(*world.host, world.player).previous, map.TileCentre(leg.tiles.back())));
     CHECK(SamePoint(BodyOf(*world.host, world.player).current, map.TileCentre(leg.tiles.back())));
@@ -4040,7 +4110,7 @@ TravelWorld WalkingWest() {
     return world;
 }
 
-TEST_CASE("on the world map it walks a route and stands while paused") {
+TEST_CASE("on the world map it walks a route, and holds its frame while the game is paused") {
     constexpr u64 ROUTE_WALK = 10; // ticks: 40 units, about three frames on
     const TravelWorld world = WalkingWest();
     game::Host& host = *world.host;
@@ -4064,13 +4134,11 @@ TEST_CASE("on the world map it walks a route and stands while paused") {
     CHECK(Draws(drawn, frame));
     CHECK(Mirrored(drawn));
 
-    TickWith(host, tick + 1, core::ActionKind::TogglePause);
-    REQUIRE(host.WorldPaused());
-    const core::Instance paused = PlayerDrawn(host);
-    CHECK(Draws(paused, SpriteId::Cultivator));
-    CHECK(Mirrored(paused));
-    TickRange(host, tick + 2, tick + 2);
-    CHECK(SameInstance(PlayerDrawn(host), paused));
+    // Paused, the logic ticks nothing, handing the host only the Select and WalkTo presses of its paused ticks to decide.
+    CHECK_FALSE(host.Decide(At(tick + 1), SelectNothing()));
+    CHECK_FALSE(host.Decide(At(tick + 2), SelectNothing()));
+    CHECK(SameInstance(PlayerDrawn(host), drawn));
+    CHECK(host.PlayerWalk().moving);
 }
 
 TEST_CASE("M's jump stands the cultivator, keeping its walk and facing") {

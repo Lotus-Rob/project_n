@@ -397,10 +397,12 @@ TEST_CASE("new effects move and resize the HUD at its next build, keeping the wa
 }
 
 // Month 3, day 12 as the player reads them: the clock counts from 0.
-constexpr core::CalendarView MARCH_TWELFTH{ .month = 2, .day = 11, .paused = false };
-constexpr core::CalendarView PAUSED_MARCH_TWELFTH{ .month = 2, .day = 11, .paused = true };
-constexpr core::CalendarView FIRST_DAY{ .month = 0, .day = 0, .paused = false };
-constexpr core::CalendarView LAST_DAY_OF_THE_FOURTEENTH_MONTH{ .month = 13, .day = 29, .paused = false };
+constexpr core::CalendarView MARCH_TWELFTH{ .month = 2, .day = 11 };
+constexpr core::CalendarView FIRST_DAY{ .month = 0, .day = 0 };
+constexpr core::CalendarView LAST_DAY_OF_THE_FOURTEENTH_MONTH{ .month = 13, .day = 29 };
+// Whether the game is paused, as the snapshot says.
+constexpr bool PAUSED = true;
+constexpr bool RUNNING = false;
 constexpr u32 WIDTH = 1280;
 
 /// A text width below the date line's least box, whatever the text.
@@ -411,7 +413,7 @@ f32 Narrow(std::string_view /*text*/) {
 TEST_CASE("the date line shows the month and day in each language") {
     std::vector<gfx::HudLine> lines;
     app::Hud english = English();
-    english.BuildDate(MARCH_TWELFTH, WIDTH, Narrow, lines);
+    english.BuildDate(MARCH_TWELFTH, RUNNING, WIDTH, Narrow, lines);
     REQUIRE(lines.size() == 1);
     CHECK(lines.front().text == "Month 3, day 12");
     CHECK(lines.front().alignRight);
@@ -419,38 +421,38 @@ TEST_CASE("the date line shows the month and day in each language") {
 
     lines.clear();
     app::Hud chinese(HudStrings(), { .language = core::Language::Chinese }, core::UiColours{});
-    chinese.BuildDate(MARCH_TWELFTH, WIDTH, Narrow, lines);
+    chinese.BuildDate(MARCH_TWELFTH, RUNNING, WIDTH, Narrow, lines);
     REQUIRE(lines.size() == 1);
     CHECK(lines.front().text == "3月12日");
 
     // The first day of the first month, and a later year's month, read as plain numbers.
     lines.clear();
-    english.BuildDate(FIRST_DAY, WIDTH, Narrow, lines);
+    english.BuildDate(FIRST_DAY, RUNNING, WIDTH, Narrow, lines);
     CHECK(lines.front().text == "Month 1, day 1");
     lines.clear();
-    english.BuildDate(LAST_DAY_OF_THE_FOURTEENTH_MONTH, WIDTH, Narrow, lines);
+    english.BuildDate(LAST_DAY_OF_THE_FOURTEENTH_MONTH, RUNNING, WIDTH, Narrow, lines);
     CHECK(lines.front().text == "Month 14, day 30");
 }
 
-TEST_CASE("the date line marks a paused world") {
+TEST_CASE("the date line marks a paused game") {
     std::vector<gfx::HudLine> lines;
     app::Hud english = English();
-    english.BuildDate(PAUSED_MARCH_TWELFTH, WIDTH, Narrow, lines);
+    english.BuildDate(MARCH_TWELFTH, PAUSED, WIDTH, Narrow, lines);
     REQUIRE(lines.size() == 1);
     CHECK(lines.front().text == "Month 3, day 12  Paused");
     lines.clear();
     app::Hud chinese(HudStrings(), { .language = core::Language::Chinese }, core::UiColours{});
-    chinese.BuildDate(PAUSED_MARCH_TWELFTH, WIDTH, Narrow, lines);
+    chinese.BuildDate(MARCH_TWELFTH, PAUSED, WIDTH, Narrow, lines);
     CHECK(lines.front().text == "3月12日  暂停");
 }
 
 TEST_CASE("no date line outside the world map") {
     std::vector<gfx::HudLine> lines;
     app::Hud hud = English();
-    hud.BuildDate(MARCH_TWELFTH, WIDTH, Narrow, lines);
+    hud.BuildDate(MARCH_TWELFTH, RUNNING, WIDTH, Narrow, lines);
     REQUIRE(hud.DateLineArea().has_value());
     lines.clear();
-    hud.BuildDate(std::nullopt, WIDTH, Narrow, lines);
+    hud.BuildDate(std::nullopt, RUNNING, WIDTH, Narrow, lines);
     CHECK(lines.empty());
     CHECK_FALSE(hud.DateLineArea().has_value());
     CHECK_FALSE(English().DateLineArea().has_value()); // before any build
@@ -460,7 +462,7 @@ TEST_CASE("the date line's area sits at the top right and grows with the text sc
     constexpr f32 DOUBLE = 2.0F;
     std::vector<gfx::HudLine> lines;
     app::Hud hud = English();
-    hud.BuildDate(MARCH_TWELFTH, WIDTH, Narrow, lines);
+    hud.BuildDate(MARCH_TWELFTH, RUNNING, WIDTH, Narrow, lines);
     REQUIRE(hud.DateLineArea().has_value());
     const core::Rect area = hud.DateLineArea().value_or(core::Rect{});
     CHECK(area.max.x == static_cast<f32>(WIDTH) - HUD.dateInset);
@@ -471,7 +473,7 @@ TEST_CASE("the date line's area sits at the top right and grows with the text sc
 
     app::Hud big(HudStrings(), { .language = core::Language::English, .scale = DOUBLE }, core::UiColours{});
     lines.clear();
-    big.BuildDate(MARCH_TWELFTH, WIDTH, Narrow, lines);
+    big.BuildDate(MARCH_TWELFTH, RUNNING, WIDTH, Narrow, lines);
     REQUIRE(big.DateLineArea().has_value());
     const core::Rect larger = big.DateLineArea().value_or(core::Rect{});
     CHECK(larger.max.x - larger.min.x == HUD.dateWidth * DOUBLE);
@@ -489,7 +491,7 @@ TEST_CASE("the date line's area widens to a text wider than its least box") {
     };
     std::vector<gfx::HudLine> lines;
     app::Hud hud = English();
-    hud.BuildDate(PAUSED_MARCH_TWELFTH, WIDTH, wide, lines);
+    hud.BuildDate(MARCH_TWELFTH, PAUSED, WIDTH, wide, lines);
     REQUIRE(hud.DateLineArea().has_value());
     const core::Rect area = hud.DateLineArea().value_or(core::Rect{});
     CHECK(area.max.x - area.min.x == WIDE_TEXT);
@@ -629,7 +631,7 @@ void CheckWrapped(const std::vector<gfx::HudLine>& lines, u32 window, std::strin
 TEST_CASE("on a narrow window a notice wraps at spaces, below the date line, and keeps every word") {
     app::Hud hud = English();
     std::vector<gfx::HudLine> lines;
-    hud.BuildDate(MARCH_TWELFTH, NARROW_WINDOW, PerCharacter, lines);
+    hud.BuildDate(MARCH_TWELFTH, RUNNING, NARROW_WINDOW, PerCharacter, lines);
     REQUIRE(hud.DateLineArea().has_value());
     const core::Rect date = hud.DateLineArea().value_or(core::Rect{});
     std::vector<gfx::HudLine> notice;

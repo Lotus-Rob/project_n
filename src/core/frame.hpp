@@ -345,8 +345,6 @@ struct CalendarView {
     u64 month = 0;
     /// The day of the month, from 0.
     u32 day = 0;
-    /// Whether the player has paused the world.
-    bool paused = false;
 
     /// Whether two views are alike, field by field.
     friend constexpr bool operator==(const CalendarView&, const CalendarView&) = default;

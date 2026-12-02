@@ -96,13 +96,14 @@ public:
     );
 
     /// Appends to `lines` the date line for `calendar` on a target `width` pixels wide, and keeps its area (DateLineArea()):
-    /// the month and day counted from 1 as StringId::DateLine says, and while the calendar is paused StringId::DatePaused
+    /// the month and day counted from 1 as StringId::DateLine says, and while the game is `paused` StringId::DatePaused
     /// after it, in the slots' text colour. The line ends at the box's right edge, `dateInset` in from the top right; the
     /// box is `lineHeight` tall times the text scale, and as wide as `textWidth` says the line is, but never narrower than
     /// `dateWidth` times the text scale, so all the text a player sees takes the click. With no calendar (not the world
     /// map) it appends nothing and the area is none. The text lives in the HUD, valid until the next BuildDate().
     void BuildDate(
         const std::optional<core::CalendarView>& calendar,
+        bool paused,
         u32 width,
         const TextWidth& textWidth,
         std::vector<gfx::HudLine>& lines

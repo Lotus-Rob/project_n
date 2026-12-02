@@ -29,15 +29,15 @@ namespace game {
 /// makes (StartingPower() included), as a world made by another version is another world.
 inline constexpr u32 GENERATOR_VERSION = 1;
 
-/// Everything a world is: its entities, relationships and travel, its world clock, the month steps run on it, the
-/// player's world pause, and the tiles of the world map the player has explored and how far the cultivator sees.
+/// Everything a world is: its entities, relationships and travel, its world clock, the month steps run on it, and the
+/// tiles of the world map the player has explored and how far the cultivator sees.
 ///
 /// Its order is part of what it is, as iteration follows it: a save leaves it as it is and holds it (the active domain
 /// written whole in storage order, the world domain's order beside its difference from the world it was made as:
 /// core::SaveDomainOrder()), and a load gives it back, so a game that saves runs on exactly as one that never did,
 /// whatever was created, destroyed or moved between saves.
 struct WorldState {
-    /// A world of `worldState`'s entities, with no relationships, no travel, the calendar at its start, not paused.
+    /// A world of `worldState`'s entities, with no relationships, no travel, the calendar at its start.
     /// A constructor rather than an aggregate: core::State has no default, and MSVC warns (C4623) where an aggregate's
     /// default constructor is implicitly deleted.
     explicit WorldState(core::State worldState)
@@ -50,13 +50,11 @@ struct WorldState {
     Relationships relationships;
     /// The NPCs' journeys under way and their travel journals.
     Travel travel;
-    /// The world clock: the ticks that ran while the world map showed, unpaused, and no month was due, plus those an
-    /// early month step skipped.
+    /// The world clock: the ticks that ran while the world map showed and no month was due, plus those an early month
+    /// step skipped.
     u64 worldTicks = 0;
     /// How many month steps have run.
     u64 months = 0;
-    /// Whether the player has paused the world.
-    bool paused = false;
     /// Where the player's cultivator comes back to on the world map, kept from when it left the map until it is back
     /// there; none while it stands on the map, or in a game that hasn't left it.
     std::optional<core::Vec2> mapPlace;

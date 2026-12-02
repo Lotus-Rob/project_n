@@ -1036,6 +1036,7 @@ std::expected<void, Failure> App::Present(const platform::WindowState& state) {
             }
             m_hud.BuildDate(
                 drawn.calendar,
+                drawn.paused,
                 static_cast<u32>(std::max(state.width, 0)),
                 [this](std::string_view text) { return m_renderer.HudLineWidth(text); },
                 m_hudLines
