@@ -310,8 +310,8 @@ Logic::ActionSet Logic::TakeInput() {
     });
     const std::optional<ActionKind> heldPausing = std::exchange(m_heldPausing, std::nullopt);
     m_held = m_handover->ReadHeld();
-    if (std::ranges::contains(m_input, ActionKind::Pause, &Action::kind)) {
-        m_windowPaused = true; // the window's, kept also while a replay's input rules
+    if (m_replay->Playing() && std::ranges::contains(m_input, ActionKind::Pause, &Action::kind)) {
+        m_windowPaused = true; // the window's, kept aside while the replay's input rules
     }
     bool live = true;
     if (m_replay->Playing()) {

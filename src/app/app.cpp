@@ -637,23 +637,21 @@ void App::NoteWindowPause(const platform::WindowState& state) {
         return;
     }
     m_paused = !m_paused;
+    const std::optional<core::ActionKind> send = m_windowPause.Take(m_paused, Unattended());
     if (m_paused) {
-        // A run nobody watches has nobody to press the toggle, so it resumes by itself what the focus loss paused, and
-        // only that.
-        const core::Snapshot* drawn = m_display.Drawn();
-        m_pausedByFocus = Unattended() && (drawn == nullptr || !drawn->paused);
         PN_LOG_INFO("paused: the window is unfocused or minimised");
-        m_handover.SendInput({ .kind = core::ActionKind::Pause });
         if (m_pathSeconds) {
             PN_LOG_WARNING("the game paused during the camera path: from here it measures no running game");
         }
     }
-    else if (std::exchange(m_pausedByFocus, false)) {
+    else if (send) {
         PN_LOG_INFO("resumed: the window is back, and nobody watches this run to resume it");
-        m_handover.SendInput({ .kind = core::ActionKind::TogglePause });
     }
     else {
         PN_LOG_INFO("the window is back: the game stays paused until the player resumes it");
+    }
+    if (send) {
+        m_handover.SendInput({ .kind = *send });
     }
 }
 
@@ -688,6 +686,7 @@ void App::HandleInput(const platform::WindowState& state) {
                 DateLineClick(control->control, input.device, control->position, m_hud.DateLineArea())
         ) {
             PN_LOG_INFO("the pause asked for by the date line");
+            m_windowPause.Toggled();
             m_handover.SendInput(*pause);
         }
         else if (const core::Snapshot* drawn = m_display.Drawn(); SlotOf(control->control) && drawn != nullptr) {
@@ -703,6 +702,9 @@ void App::HandleInput(const platform::WindowState& state) {
             action != actionControls.end()
         ) {
             PN_LOG_INFO("{}", action->asked);
+            if (action->kind == core::ActionKind::TogglePause) {
+                m_windowPause.Toggled();
+            }
             m_handover.SendInput({ .kind = action->kind });
         }
     }
