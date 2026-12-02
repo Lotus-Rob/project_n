@@ -12,8 +12,8 @@
 namespace app {
 
 /// Follows the game's pause as the app's own actions make it, so that a run nobody watches resumes by itself what a
-/// focus loss paused, and nothing the player paused. It can't see a replay's playback, which drops a toggle: a run nobody
-/// watches never plays one (only a key starts it), and `measure` rejects a run that paused.
+/// focus loss paused, and nothing the player paused. It can't see a replay's playback, which drops a toggle: in a run
+/// nobody watches a replay starts only when someone presses its key, and `measure` rejects a run that paused.
 class WindowPause {
 public:
     /// Notes a TogglePause the player sent (a key, a button, the date line): it ends a pause a focus loss made.
