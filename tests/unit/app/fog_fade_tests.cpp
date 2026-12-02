@@ -67,6 +67,14 @@ TEST_CASE("a fog fade under way stops on a zero step and finishes after") {
     CHECK(Value(fade, CENTRE_TILE, 0) == 255);
 }
 
+TEST_CASE("the fog's step is the render clock's progress: none while frozen or stepping back") {
+    constexpr u64 TICK = 120;
+    const f64 held = core::RenderSeconds(TICK, 1.0);
+    CHECK(app::FogStep(held, TICK, 1.0) == 0.0F);
+    CHECK(app::FogStep(held, TICK + 1, 1.0) == doctest::Approx(1.0F / static_cast<f32>(core::TICKS_PER_SECOND)));
+    CHECK(app::FogStep(held, TICK - 5, 1.0) == 0.0F);
+}
+
 TEST_CASE("the first fog, a new epoch, a scene change and a debug sight switch snap the values") {
     const core::WorldMap map = SmallMap();
     app::FogFade fade;

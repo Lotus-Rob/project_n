@@ -1037,10 +1037,7 @@ std::expected<void, Failure> App::Present(const platform::WindowState& state) {
             const f64 renderSeconds = core::RenderSeconds(drawn.simulationTick, alpha);
             if (const core::WorldMap* map = m_options.data.world.get(); map != nullptr) {
                 m_fog.Update(
-                    drawn,
-                    *map,
-                    static_cast<f32>(std::max(renderSeconds - m_renderSeconds, 0.0)),
-                    m_options.worldLook.fog.fadeSeconds
+                    drawn, *map, FogStep(m_renderSeconds, drawn.simulationTick, alpha), m_options.worldLook.fog.fadeSeconds
                 );
             }
             m_renderSeconds = renderSeconds;

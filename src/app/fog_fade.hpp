@@ -7,6 +7,7 @@
 /// snapshots.
 
 #include "core/frame.hpp"
+#include "core/tick_clock.hpp"
 #include "core/types.hpp"
 #include "core/world_map.hpp"
 #include "gfx/fog.hpp"
@@ -15,6 +16,13 @@
 #include <vector>
 
 namespace app {
+
+/// The step to pass FogFade::Update() for a frame drawing the snapshot at `simulationTick` at `alpha`, after one at render
+/// clock `previousSeconds`: the render clock's progress, 0 while the game is frozen or the clock steps back (a new scene's
+/// ticks start over).
+[[nodiscard]] inline f32 FogStep(f64 previousSeconds, u64 simulationTick, f64 alpha) {
+    return static_cast<f32>(std::max(core::RenderSeconds(simulationTick, alpha) - previousSeconds, 0.0));
+}
 
 /// The eased fog values of the world map's tiles.
 class FogFade {
