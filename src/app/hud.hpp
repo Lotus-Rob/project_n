@@ -126,6 +126,11 @@ public:
         std::vector<gfx::HudLine>& lines
     );
 
+    /// Whether the notice the last BuildNotice() drew has run out of its `noticeSeconds` by wall time `nowNs`, so the next
+    /// BuildNotice() drops it; false when it drew none, and while a quit prompt drawn since covers it, whose notice gets
+    /// its full time again once the prompt is gone.
+    [[nodiscard]] bool NoticeOver(u64 nowNs) const;
+
     /// App calls exactly one of BuildQuitPrompt() and BuildNotice() each HUD frame: the prompt marks the notice it
     /// covers as held and the next BuildNotice() restarts that notice's clock, so a frame calling neither would leave the
     /// hold set.

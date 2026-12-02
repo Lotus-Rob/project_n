@@ -13,6 +13,7 @@
 #include "app/damage_numbers.hpp"
 #include "app/focus_watch.hpp"
 #include "app/fog_fade.hpp"
+#include "app/frame_pacing.hpp"
 #include "app/game.hpp"
 #include "app/hud.hpp"
 #include "app/quit_guard.hpp"
@@ -110,6 +111,9 @@ struct Options {
     /// scripted Move, and quit after it (`--camera-path`), logging each segment's start and the Move's input latency, for the
     /// measurements.
     bool cameraPath = false;
+    /// How often a paused game draws at most, and whether it redraws an unchanged picture (`--paused-cap-hz`,
+    /// `--unfocused-cap-hz`, `--paused-redraw`: CapsOf()).
+    Caps caps{};
     /// Let one month pass at this second of the camera path (`--month-step-at`, MonthStepAtOf()), logging `camera path:
     /// month step`, so the step's cost shows in a measurement; none for no step.
     std::optional<f32> monthStepAt = std::nullopt;
@@ -301,6 +305,8 @@ private:
     // The failure that ends the game once frames have failed too long to be a hiccup; success while they haven't.
     [[nodiscard]] std::expected<void, Failure> CheckFrames(bool visible);
     [[nodiscard]] std::expected<void, Failure> Present(const platform::WindowState& state);
+    // What decides whether this pass draws (DrawDue()) and how long the next waits (WaitFor()), at wall time `nowNs`.
+    [[nodiscard]] PacingInputs Pacing(const platform::WindowState& state, u64 nowNs) const;
     [[nodiscard]] std::expected<void, Failure> LoadScene(core::SceneId wanted);
     [[nodiscard]] std::optional<std::size_t> Hovered(
         const platform::WindowState& state,
@@ -345,6 +351,15 @@ private:
     CameraControl m_camera;                                  // starts each scene at m_options.zoom
     Drag m_drag{};                                           // the camera's, by the pointer
     FrameClock m_frameClock{};                               // what labels fade by
+    u64 m_waitNs = 0;                                        // how long the next poll may wait for an event (WaitFor())
+    u64 m_lastDrawNs = 0;                                    // when a frame was last drawn, in wall time
+    std::optional<u64> m_drawnSequence = std::nullopt;       // the snapshot that frame drew (core::Snapshot::sequence)
+    bool m_inputSinceDraw = false;                           // an event arrived, or the target cursor stepped, since then
+    bool m_redrawSinceDraw = false;                          // the window or a reloaded look asked for one since then
+    bool m_cameraMoved = false;                              // that frame moved the camera
+    bool m_promptShown = false;                              // that frame showed the quit prompt
+    bool m_drawnPaused = false;                              // the snapshot drawn showed the game paused, as last seen
+    PausedDraws m_pausedDraws{};                             // the debug log's paused frames a second
     f64 m_renderSeconds = 0.0;                               // the render clock at the last drawn frame
     FogFade m_fog{};                                         // the world map's fog as drawn
     TargetCursor m_cursor{};                                 // the keyboard and gamepad's way to set a route

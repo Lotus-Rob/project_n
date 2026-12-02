@@ -193,6 +193,11 @@ public:
     /// recorded.
     void CancelNextCapture();
 
+    /// Whether the texts the last frame laid out stood still (TextsSettled()): no label fading, gliding or waiting its
+    /// turn, no caption held back or fading in. While they don't, another frame of the same snapshot draws them further
+    /// on by the frame clock, so a paused game keeps drawing until they settle. False before the first frame.
+    [[nodiscard]] bool TextsSettled() const;
+
     /// How many copies into the GPU's buffers and textures the last drawn frame (Draw() or Capture()) recorded: for tests.
     [[nodiscard]] u32 LastUploads() const;
 

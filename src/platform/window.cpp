@@ -324,15 +324,19 @@ Window::Window(std::unique_ptr<Impl> impl)
 Window::Window(Window&& other) noexcept = default;
 Window::~Window() = default;
 
-const WindowState& Window::Poll(u64 hiddenWaitNs, std::vector<InputEvent>& inputs) {
+const WindowState& Window::Poll(u64 waitNs, std::vector<InputEvent>& inputs) {
     PN_PROFILE_ZONE();
     WindowState& state = m_impl->state;
     inputs.clear();
     state.focusLost = false;
+    state.redraw = false;
+    state.events = 0;
     SDL_Event event;
-    bool pending =
-        state.visible ? SDL_PollEvent(&event) : SDL_WaitEventTimeout(&event, static_cast<i32>(hiddenWaitNs / SDL_NS_PER_MS));
+    // Rounded up: a wait under a millisecond rounded down would return at once and spin until it ran out.
+    const u64 waitMs = std::min<u64>((waitNs + SDL_NS_PER_MS - 1) / SDL_NS_PER_MS, std::numeric_limits<i32>::max());
+    bool pending = waitMs == 0 ? SDL_PollEvent(&event) : SDL_WaitEventTimeout(&event, static_cast<i32>(waitMs));
     for (; pending; pending = SDL_PollEvent(&event)) {
+        ++state.events;
         if (const std::optional<InputEvent> input = InputOf(event)) {
             inputs.push_back(*input);
             continue;
@@ -354,6 +358,7 @@ const WindowState& Window::Poll(u64 hiddenWaitNs, std::vector<InputEvent>& input
             case SDL_EVENT_WINDOW_RESIZED:
                 state.width = event.window.data1;
                 state.height = event.window.data2;
+                state.redraw = true;
                 break;
             case SDL_EVENT_WINDOW_MINIMIZED:
                 state.minimised = true;
@@ -362,6 +367,7 @@ const WindowState& Window::Poll(u64 hiddenWaitNs, std::vector<InputEvent>& input
             case SDL_EVENT_WINDOW_RESTORED:
                 state.minimised = false;
                 state.visible = true;
+                state.redraw = true;
                 break;
             case SDL_EVENT_WINDOW_HIDDEN:
             case SDL_EVENT_WINDOW_OCCLUDED:
@@ -369,10 +375,12 @@ const WindowState& Window::Poll(u64 hiddenWaitNs, std::vector<InputEvent>& input
                 break;
             case SDL_EVENT_WINDOW_SHOWN:
                 state.visible = true;
+                state.redraw = true;
                 m_impl->ReadDisplay(); // placed now
                 break;
             case SDL_EVENT_WINDOW_EXPOSED:
                 state.visible = true;
+                state.redraw = true;
                 break;
             case SDL_EVENT_WINDOW_FOCUS_GAINED:
                 state.focused = true;
@@ -384,6 +392,7 @@ const WindowState& Window::Poll(u64 hiddenWaitNs, std::vector<InputEvent>& input
             case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
             case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
             case SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED:
+                state.redraw = true;
                 m_impl->ReadDisplay();
                 break;
             default:

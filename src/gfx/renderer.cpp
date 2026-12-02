@@ -1484,6 +1484,10 @@ void Renderer::SetReduceFlashing(bool reduce) {
     ++m_impl->lookVersion;
 }
 
+bool Renderer::TextsSettled() const {
+    return gfx::TextsSettled(m_impl->textLaid);
+}
+
 u32 Renderer::LastUploads() const {
     return m_impl->lastUploads;
 }

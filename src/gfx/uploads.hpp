@@ -72,10 +72,16 @@ struct TextHold {
     bool labelsWaiting = false;
 };
 
+/// Whether the texts `laid` out last stood still: no label fading, cross-fading, gliding or waiting its turn, no caption
+/// held back or fading in; its keyHeld and standalone don't count. Until they do, the next frame draws them further on.
+[[nodiscard]] constexpr bool TextsSettled(const TextHold& laid) {
+    return laid.labelsSettled && laid.captionsSettled && !laid.labelsWaiting;
+}
+
 /// Whether a frame draws the texts the GPU holds again: only those laid out from its inputs, and then for a capture, or once
 /// their labels and captions stood still with no label waiting its turn; the frame clock moves anything still on its way.
 [[nodiscard]] constexpr bool RepeatsTexts(const TextHold& hold) {
-    return hold.keyHeld && (hold.standalone || (hold.labelsSettled && hold.captionsSettled && !hold.labelsWaiting));
+    return hold.keyHeld && (hold.standalone || TextsSettled(hold));
 }
 
 /// A capture's steps after recording its upload: `rest()` only if the upload was `copied`; otherwise `cancel()`s the
