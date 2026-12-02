@@ -214,9 +214,10 @@ public:
     void Tick(const core::TickCounters& counters, const core::TickInput& input, std::vector<core::Event>& events) override;
 
     /// On a paused tick, applies `actions` in order as a tick does, moving nothing: a Select selects what it names
-    /// (nothing for a dying one), and a WalkTo plans the cultivator's route from where its foot stands at the held world
-    /// clock, letting go of the selection, as on a running tick, its walk starting once the game resumes. Ignores every
-    /// other kind. Returns whether the selection or the route changed.
+    /// (nothing for a dying one), and a WalkTo in a scene showing the world map plans the cultivator's route from where its
+    /// foot stands at the held world clock, letting go of the selection, as on a running tick, its walk starting once the
+    /// game resumes; a WalkTo elsewhere is ignored, letting go of nothing. Ignores every other kind. Returns whether the
+    /// selection or the route changed.
     bool Decide(const core::TickCounters& counters, std::span<const core::Action> actions) override;
 
     /// Lets a month pass for the running world's NPCs and counts it (Months()): a dev scene's scratch world while one
