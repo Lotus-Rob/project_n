@@ -58,6 +58,26 @@ private:
     std::optional<Key> m_recorded = std::nullopt;
 };
 
+/// What decides whether a frame draws the texts the GPU holds again instead of laying them out anew.
+struct TextHold {
+    /// The GPU holds texts laid out from the frame's inputs (all but the frame clock).
+    bool keyHeld = false;
+    /// The frame is a capture: its labels and captions are laid out from nothing, the same each time.
+    bool standalone = false;
+    /// The last layout's labels stood still (LabelPass::Settled()).
+    bool labelsSettled = false;
+    /// The last layout's captions showed whole (CaptionFades::Settled()).
+    bool captionsSettled = false;
+    /// A label of the last layout waited its turn for the layout budget.
+    bool labelsWaiting = false;
+};
+
+/// Whether a frame draws the texts the GPU holds again: only those laid out from its inputs, and then for a capture, or once
+/// their labels and captions stood still with no label waiting its turn; the frame clock moves anything still on its way.
+[[nodiscard]] constexpr bool RepeatsTexts(const TextHold& hold) {
+    return hold.keyHeld && (hold.standalone || (hold.labelsSettled && hold.captionsSettled && !hold.labelsWaiting));
+}
+
 /// A capture's steps after recording its upload: `rest()` only if the upload was `copied`; otherwise `cancel()`s the
 /// capture's command buffer and returns the upload's error, not a picture of the backdrop alone.
 template<typename Cancel, typename Rest>
