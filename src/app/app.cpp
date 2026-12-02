@@ -682,12 +682,8 @@ void App::HandleInput(const platform::WindowState& state) {
             continue;
         }
         else if (
-            const std::optional<core::Action> pause = PauseClick(
-                control->control,
-                input.device,
-                control->position,
-                m_hud.PauseMarkArea() ? m_hud.PauseMarkArea() : m_hud.DateLineArea()
-            )
+            const std::optional<core::Action> pause =
+                PauseClick(control->control, input.device, control->position, m_hud.PauseArea())
         ) {
             PN_LOG_INFO("the pause asked for by a click on the date line or the pause mark");
             m_windowPause.Toggled();
