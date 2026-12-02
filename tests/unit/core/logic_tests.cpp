@@ -338,13 +338,6 @@ TEST_CASE("pausing lasts across bursts until resumed") {
     CHECK(rig.Burst(1).snapshot.advanced);
 }
 
-// The render clock a snapshot is drawn at when it is due: a frozen one's stands at its own tick.
-f64 RenderTickOf(const core::Snapshot& snapshot) {
-    return core::RenderTick(
-        snapshot.simulationTick, core::Alpha(snapshot.scheduledNs, snapshot.scheduledNs, 0, snapshot.advanced)
-    );
-}
-
 // Pauses `rig`'s game with a TogglePause, holds it paused for 20 ticks and resumes it with a second one.
 void ToggleAndHold(Rig& rig) {
     constexpr u64 HELD = 20;
@@ -358,7 +351,7 @@ void ToggleAndHold(Rig& rig) {
     CHECK(held.paused);
     CHECK(held.wallTick == paused.wallTick + HELD);
     CHECK(held.simulationTick == paused.simulationTick);
-    CHECK(RenderTickOf(held) == RenderTickOf(paused));
+    CHECK_FALSE(held.advanced);
     CHECK(rig.simulation.ticks.size() == ran);
     rig.handover.SendInput({ .kind = core::ActionKind::TogglePause });
     const core::Snapshot resumed = rig.Burst(1).snapshot;
@@ -1376,38 +1369,45 @@ TEST_CASE("a Pause sent while a replay plays holds once the replay ends by itsel
     Recorded recorded{ "replay_pause_holds" };
     StartPlaying(recorded.rig);
     recorded.rig.handover.SendInput({ .kind = core::ActionKind::Pause });
+    CHECK_FALSE(recorded.rig.Burst(1).snapshot.paused); // the replay's pauses rule until it stops
     for (u32 bursts = 0; bursts < MAX_BURSTS && recorded.rig.replay.Playing() && !recorded.rig.replay.AtEnd(); ++bursts) {
         static_cast<void>(recorded.rig.Burst(1));
     }
     REQUIRE(recorded.rig.replay.AtEnd());
     const BurstResult result = recorded.rig.Burst(1);
     CHECK_FALSE(recorded.rig.replay.Playing());
+    CHECK(result.snapshot.paused);
     CHECK_FALSE(result.snapshot.advanced);
 }
 
-TEST_CASE("a live toggle during playback changes nothing, and a focus loss is handed back when playback stops") {
+TEST_CASE("a live toggle during playback changes nothing") {
     constexpr u32 MAX_BURSTS = 1'000;
-    {
-        Recorded recorded{ "replay_live_toggle" }; // it starts unpaused and ends resumed
-        StartPlaying(recorded.rig);
-        recorded.rig.handover.SendInput({ .kind = core::ActionKind::TogglePause });
-        const BurstResult toggled = recorded.rig.Burst(1);
-        CHECK(recorded.rig.replay.Playing());
-        CHECK_FALSE(toggled.snapshot.paused);
-        CHECK(toggled.snapshot.advanced);
-        for (u32 bursts = 0; bursts < MAX_BURSTS && recorded.rig.replay.Playing() && !recorded.rig.replay.AtEnd(); ++bursts) {
-            static_cast<void>(recorded.rig.Burst(1));
-        }
-        REQUIRE(recorded.rig.replay.AtEnd());
-        const BurstResult stopped = recorded.rig.Burst(1);
-        CHECK_FALSE(recorded.rig.replay.Playing());
-        CHECK_FALSE(stopped.snapshot.paused);
-        CHECK(stopped.snapshot.advanced);
-    }
-    Recorded recorded{ "replay_live_pause" };
+    Recorded recorded{ "replay_live_toggle" }; // it starts unpaused and ends resumed
     StartPlaying(recorded.rig);
-    recorded.rig.handover.SendInput({ .kind = core::ActionKind::Pause });
-    CHECK_FALSE(recorded.rig.Burst(1).snapshot.paused);
+    recorded.rig.handover.SendInput({ .kind = core::ActionKind::TogglePause });
+    const BurstResult toggled = recorded.rig.Burst(1);
+    CHECK(recorded.rig.replay.Playing());
+    CHECK_FALSE(toggled.snapshot.paused);
+    CHECK(toggled.snapshot.advanced);
+    for (u32 bursts = 0; bursts < MAX_BURSTS && recorded.rig.replay.Playing() && !recorded.rig.replay.AtEnd(); ++bursts) {
+        static_cast<void>(recorded.rig.Burst(1));
+    }
+    REQUIRE(recorded.rig.replay.AtEnd());
+    const BurstResult stopped = recorded.rig.Burst(1);
+    CHECK_FALSE(recorded.rig.replay.Playing());
+    CHECK_FALSE(stopped.snapshot.paused);
+    CHECK(stopped.snapshot.advanced);
+}
+
+TEST_CASE("a pause the player toggled before playback holds again once the replay ends by itself") {
+    constexpr u32 MAX_BURSTS = 1'000;
+    Recorded recorded{ "replay_toggle_handed_back" }; // it starts unpaused and ends resumed
+    recorded.rig.handover.SendInput({ .kind = core::ActionKind::TogglePause });
+    REQUIRE(recorded.rig.Burst(1).snapshot.paused);
+    StartPlaying(recorded.rig);
+    const BurstResult playing = recorded.rig.Burst(1);
+    CHECK_FALSE(playing.snapshot.paused); // the replay's pauses rule
+    CHECK(playing.snapshot.advanced);
     for (u32 bursts = 0; bursts < MAX_BURSTS && recorded.rig.replay.Playing() && !recorded.rig.replay.AtEnd(); ++bursts) {
         static_cast<void>(recorded.rig.Burst(1));
     }
