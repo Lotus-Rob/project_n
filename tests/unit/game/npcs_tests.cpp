@@ -659,4 +659,35 @@ TEST_CASE("a point off the grid's edges counts in its nearest edge cell") {
     }
 }
 
+TEST_CASE("a point not a number counts in the last column or row, an infinite one in the edge cell it points to") {
+    constexpr u32 LAST_COLUMN = game::MAP_COLUMNS - 1;
+    constexpr u32 LAST_ROW_START = game::LAST_CELL_ROW * game::MAP_COLUMNS;
+    constexpr f32 NOT_A_NUMBER = std::numeric_limits<f32>::quiet_NaN();
+    constexpr f32 INFINITE = std::numeric_limits<f32>::infinity();
+    {
+        INFO("not a number either way");
+        CHECK(game::CellAt({ .x = NOT_A_NUMBER, .y = NOT_A_NUMBER }) == LAST_ROW_START + LAST_COLUMN);
+    }
+    {
+        INFO("not a number across, in the top row");
+        CHECK(game::CellAt({ .x = NOT_A_NUMBER, .y = 0.0F }) == LAST_COLUMN);
+    }
+    {
+        INFO("not a number down, in the first column");
+        CHECK(game::CellAt({ .x = 0.0F, .y = NOT_A_NUMBER }) == LAST_ROW_START);
+    }
+    {
+        INFO("infinitely below and right");
+        CHECK(game::CellAt({ .x = INFINITE, .y = INFINITE }) == LAST_ROW_START + LAST_COLUMN);
+    }
+    {
+        INFO("infinitely above and left");
+        CHECK(game::CellAt({ .x = -INFINITE, .y = -INFINITE }) == 0);
+    }
+    {
+        INFO("infinitely left and below");
+        CHECK(game::CellAt({ .x = -INFINITE, .y = INFINITE }) == LAST_ROW_START);
+    }
+}
+
 } // namespace
