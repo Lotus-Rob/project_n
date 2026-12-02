@@ -4,6 +4,7 @@
 #include "core/segments.hpp"
 #include "core/world_map.hpp"
 #include "support/hand_map.hpp"
+#include "support/journeys.hpp"
 
 #include <doctest/doctest.h>
 
@@ -115,10 +116,10 @@ TEST_CASE("a segment's walk marks are a leg's over its tiles, each way") {
     core::SectorWalk walk;
     const core::Segment segment = core::MakeSegment(fixture.map, fixture.Graph(), AsymmetricEdge(fixture.Graph()), walk);
     const core::Leg leg =
-        core::MakeTileLeg(fixture.map, core::WALKING, 0, fixture.map.TileCentre(segment.tiles.front()), segment.tiles);
+        test::MadeTileLeg(fixture.map, core::WALKING, 0, fixture.map.TileCentre(segment.tiles.front()), segment.tiles);
     CHECK(SameMarks(segment.walk, core::MakeLegWalk(fixture.map, leg).marks));
     const std::vector<u32> reversed(segment.tiles.rbegin(), segment.tiles.rend());
-    const core::Leg back = core::MakeTileLeg(fixture.map, core::WALKING, 0, fixture.map.TileCentre(reversed.front()), reversed);
+    const core::Leg back = test::MadeTileLeg(fixture.map, core::WALKING, 0, fixture.map.TileCentre(reversed.front()), reversed);
     CHECK(SameMarks(segment.walkBack, core::MakeLegWalk(fixture.map, back).marks));
     CHECK(segment.walk.size() == segment.tiles.size());
     CHECK(segment.WalkBytes() > 0);

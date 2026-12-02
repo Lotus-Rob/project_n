@@ -23,6 +23,7 @@
 #include "support/fog.hpp"
 #include "support/hand_map.hpp"
 #include "support/host.hpp"
+#include "support/journeys.hpp"
 #include "support/manifest.hpp"
 #include "support/road_curves.hpp"
 #include "support/same.hpp"
@@ -1654,7 +1655,7 @@ Road FirstRoad(const core::WorldMap& map) {
         map, core::WALKING, map.TileIndex(map.Places()[road.from].tile), map.TileIndex(map.Places()[road.to].tile)
     );
     REQUIRE(road.tiles.size() >= 3);
-    const core::Journey probe = core::Visit(
+    const core::Journey probe = test::MadeVisit(
         map, road.tiles, core::WALKING, core::StableId{ 1 }, road.from, road.to, 0, TRAVEL_STAY_DAYS, TRAVEL_STAY_SEED
     );
     road.arrive = probe.parts.front().leg.arrive;
@@ -1727,7 +1728,7 @@ TravelWorld TravelWorldOf(
             state[game::WORLD].Entities().get<game::Npc>(state[game::WORLD].Find(npc)).action = game::Action::Travel;
             members.push_back(npc);
         }
-        core::Journey journey = core::Visit(
+        core::Journey journey = test::MadeVisit(
             *world.map,
             departure.route.value_or(road.tiles),
             core::WALKING,

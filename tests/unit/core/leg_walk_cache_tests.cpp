@@ -4,6 +4,7 @@
 #include "core/leg_walk_cache.hpp"
 #include "core/world_map.hpp"
 
+#include "support/journeys.hpp"
 #include "support/meadow.hpp"
 
 #include <doctest/doctest.h>
@@ -28,7 +29,7 @@ core::WorldMap SmallMap() {
 }
 
 core::Journey VisitAlong(const core::WorldMap& map, std::span<const u32> route, i64 departure) {
-    return core::Visit(map, route, core::WALKING, WALKER, HOME, DESTINATION, departure, STAY_DAYS, SEED);
+    return test::MadeVisit(map, route, core::WALKING, WALKER, HOME, DESTINATION, departure, STAY_DAYS, SEED);
 }
 
 TEST_CASE("legs over the same points share one walk table, and others get their own") {
@@ -54,7 +55,7 @@ TEST_CASE("legs over the same points share one walk table, and others get their 
 
     // The road's tiles from a foot off the first tile's centre, as the player's own route sets out.
     const core::Vec2 foot = map.TileCentre(ROAD.front()) + core::Vec2{ .x = 10.0F, .y = 5.0F };
-    const core::Leg fromFoot = core::MakeTileLeg(map, core::WALKING, DEPARTURE, foot, ROAD);
+    const core::Leg fromFoot = test::MadeTileLeg(map, core::WALKING, DEPARTURE, foot, ROAD);
     CHECK(&walks.Of(fromFoot) != &road);
     CHECK(walks.Size() == 4);
 

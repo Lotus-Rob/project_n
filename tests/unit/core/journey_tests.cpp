@@ -6,6 +6,7 @@
 #include "core/paths.hpp"
 #include "core/world_map.hpp"
 
+#include "support/journeys.hpp"
 #include "support/meadow.hpp"
 
 #include <doctest/doctest.h>
@@ -124,7 +125,7 @@ TEST_CASE("a tile leg takes its cost in ticks") {
     const core::WorldMap map = TestMap();
     constexpr i64 START = 1'000;
     constexpr std::array<u32, 3> SAND_THEN_ROAD{ { 0, 1, 2 } };
-    const core::Leg road = core::MakeTileLeg(map, core::WALKING, START, map.TileCentre(0), SAND_THEN_ROAD);
+    const core::Leg road = test::MadeTileLeg(map, core::WALKING, START, map.TileCentre(0), SAND_THEN_ROAD);
     CHECK(road.shape == core::LegShape::TileRoute);
     CHECK(road.profile == core::WALKING);
     CHECK(road.startTick == START);
@@ -133,8 +134,53 @@ TEST_CASE("a tile leg takes its cost in ticks") {
     CHECK(core::EndTick(road) == START + 128);
 
     constexpr std::array<u32, 2> DIAGONAL_MEADOW{ { 0, COLUMNS + 1 } };
-    const core::Leg diagonal = core::MakeTileLeg(map, core::WALKING, START, map.TileCentre(0), DIAGONAL_MEADOW);
+    const core::Leg diagonal = test::MadeTileLeg(map, core::WALKING, START, map.TileCentre(0), DIAGONAL_MEADOW);
     CHECK(diagonal.arrive == std::vector<u32>{ 0, 14 * 16 });
+}
+
+// A row of the dearest meadow walked at the slowest pace, a step 1,000 * 65,535 ticks: 65 steps fit a leg's 32-bit
+// ticks, 66 don't.
+constexpr u32 SLOW_STEPS_THAT_FIT = 65;
+constexpr u32 SLOW_COLUMNS = SLOW_STEPS_THAT_FIT + 2;
+constexpr u16 SLOWEST_PACE = std::numeric_limits<u16>::max();
+
+/// The slow row: SLOW_COLUMNS tiles of meadow costing core::MAX_WALK_COST at SLOWEST_PACE, city 0 (the home) at its left
+/// end and city 1 (the destination) at its right.
+core::WorldMap SlowRow() {
+    core::WorldMapSource source = TestSource();
+    source.columns = SLOW_COLUMNS;
+    source.rows = 1;
+    source.kinds = { { .name = "meadow", .symbol = '.', .cost = core::MAX_WALK_COST } };
+    source.grid.assign(SLOW_COLUMNS, MEADOW);
+    source.roads.clear();
+    source.places[DESTINATION].tile = { .column = SLOW_COLUMNS - 1, .row = 0 };
+    source.profiles = { { .key = "slow", .ticksPerCost = SLOWEST_PACE, .kindCosts = { core::MAX_WALK_COST }, .features = {} } };
+    return Built(std::move(source));
+}
+
+/// The slow row's tiles from its left end, `count` of them.
+std::vector<u32> SlowRoute(u32 count) {
+    std::vector<u32> tiles;
+    for (u32 tile = 0; tile < count; ++tile) {
+        tiles.push_back(tile);
+    }
+    return tiles;
+}
+
+TEST_CASE("a tile leg whose ticks wouldn't fit 32 bits is none") {
+    const core::WorldMap map = SlowRow();
+    const std::vector<u32> fits = SlowRoute(SLOW_STEPS_THAT_FIT + 1);
+    const std::optional<core::Leg> longest = core::MakeTileLeg(map, core::WALKING, 0, map.TileCentre(0), fits);
+    REQUIRE(longest.has_value());
+    CHECK(longest.value_or(core::Leg{}).arrive.back() == 4'259'775'000U); // 65 * 1,000 * 65,535
+    const std::vector<u32> overflows = SlowRoute(SLOW_COLUMNS);
+    CHECK_FALSE(core::MakeTileLeg(map, core::WALKING, 0, map.TileCentre(0), overflows).has_value());
+}
+
+TEST_CASE("a visit whose legs' ticks wouldn't fit 32 bits is none") {
+    const core::WorldMap map = SlowRow();
+    const std::vector<u32> out = SlowRoute(SLOW_COLUMNS);
+    CHECK_FALSE(core::Visit(map, out, core::WALKING, WALKER, HOME, DESTINATION, 0, TWO_DAYS, SEED).has_value());
 }
 
 /// The leg core::MakePacedLeg() makes of these; REQUIREs one.
@@ -195,7 +241,7 @@ TEST_CASE("a walker is at its origin before the leg and its last tile after") {
     constexpr i64 START = 100;
     // The player's foot, off its tile's centre: the leg starts from it, not from the centre.
     const core::Vec2 foot = map.TileCentre(0) + core::Vec2{ .x = 30.0F, .y = -20.0F };
-    const core::Leg leg = core::MakeTileLeg(map, core::WALKING, START, foot, ROAD_ROUTE);
+    const core::Leg leg = test::MadeTileLeg(map, core::WALKING, START, foot, ROAD_ROUTE);
     const core::Vec2 last = map.TileCentre(ROAD_ROUTE.back());
     const core::Vec2 halfway = (foot + map.TileCentre(1)) * 0.5F;
 
@@ -218,7 +264,8 @@ TEST_CASE("a walker is at its origin before the leg and its last tile after") {
 TEST_CASE("a walker moves without a jump") {
     const core::WorldMap map = TestMap();
     constexpr i64 DEPART = 0;
-    const core::Journey visit = core::Visit(map, ROAD_ROUTE, core::WALKING, WALKER, HOME, DESTINATION, DEPART, TWO_DAYS, SEED);
+    const core::Journey visit =
+        test::MadeVisit(map, ROAD_ROUTE, core::WALKING, WALKER, HOME, DESTINATION, DEPART, TWO_DAYS, SEED);
     REQUIRE(visit.parts.size() == 3);
     const core::Leg& out = visit.parts[0].leg;
     const core::Stay& stay = visit.parts[1].rest;
@@ -243,7 +290,8 @@ TEST_CASE("a walker moves without a jump") {
 TEST_CASE("a visit comes home by its own road reversed") {
     const core::WorldMap map = TestMap();
     constexpr i64 DEPART = 500;
-    const core::Journey visit = core::Visit(map, ROAD_ROUTE, core::WALKING, WALKER, HOME, DESTINATION, DEPART, TWO_DAYS, SEED);
+    const core::Journey visit =
+        test::MadeVisit(map, ROAD_ROUTE, core::WALKING, WALKER, HOME, DESTINATION, DEPART, TWO_DAYS, SEED);
     CHECK(visit.members == std::vector<core::StableId>{ WALKER });
     CHECK(visit.home == HOME);
     CHECK(visit.destination == DESTINATION);
@@ -274,7 +322,7 @@ TEST_CASE("a visit comes home by its own road reversed") {
 
 TEST_CASE("a stay keeps its walker near the city's tile") {
     const core::WorldMap map = TestMap();
-    const core::Journey visit = core::Visit(map, ROAD_ROUTE, core::WALKING, WALKER, HOME, DESTINATION, 0, FIVE_DAYS, SEED);
+    const core::Journey visit = test::MadeVisit(map, ROAD_ROUTE, core::WALKING, WALKER, HOME, DESTINATION, 0, FIVE_DAYS, SEED);
     const core::Stay& stay = visit.parts[1].rest;
     const core::Vec2 centre = map.TileCentre(ROAD_ROUTE.back());
     // The stay's ends, each day point and the ticks either side of it, and the middles of a few days.
@@ -308,7 +356,7 @@ TEST_CASE("a stay keeps its walker near the city's tile") {
 
 TEST_CASE("two members of one journey stand apart") {
     const core::WorldMap map = TestMap();
-    core::Journey convoy = core::Visit(map, ROAD_ROUTE, core::WALKING, WALKER, HOME, DESTINATION, 0, TWO_DAYS, SEED);
+    core::Journey convoy = test::MadeVisit(map, ROAD_ROUTE, core::WALKING, WALKER, HOME, DESTINATION, 0, TWO_DAYS, SEED);
     convoy.members = { WALKER, SECOND, THIRD };
     constexpr i64 ON_THE_ROAD = 100;
     const i64 inTheCity = convoy.parts[1].rest.startTick + DAY + 30;
@@ -329,9 +377,9 @@ TEST_CASE("a journey places its legs exactly as Where of the leg does") {
     const core::WorldMap map = TestMap();
     constexpr std::array<u32, 4> ALONG_THE_ROAD{ { 0, 1, 2, 3 } };
     constexpr std::array<u32, 3> DOWN_THE_MEADOW{ { 3, COLUMNS + 3, (2 * COLUMNS) + 3 } };
-    const core::Leg first = core::MakeTileLeg(map, core::WALKING, 0, map.TileCentre(0), ALONG_THE_ROAD);
+    const core::Leg first = test::MadeTileLeg(map, core::WALKING, 0, map.TileCentre(0), ALONG_THE_ROAD);
     const core::Leg second =
-        core::MakeTileLeg(map, core::WALKING, core::EndTick(first), map.TileCentre(ALONG_THE_ROAD.back()), DOWN_THE_MEADOW);
+        test::MadeTileLeg(map, core::WALKING, core::EndTick(first), map.TileCentre(ALONG_THE_ROAD.back()), DOWN_THE_MEADOW);
     core::Journey journey;
     journey.members = { WALKER };
     journey.parts = { { .stay = false, .leg = first, .rest = {} }, { .stay = false, .leg = second, .rest = {} } };
@@ -357,7 +405,8 @@ TEST_CASE("a journey places its legs exactly as Where of the leg does") {
 TEST_CASE("signed ticks place a journey that left before tick 0") {
     const core::WorldMap map = TestMap();
     constexpr i64 DEPART = BEFORE_ZERO;
-    const core::Journey visit = core::Visit(map, ROAD_ROUTE, core::WALKING, WALKER, HOME, DESTINATION, DEPART, TWO_DAYS, SEED);
+    const core::Journey visit =
+        test::MadeVisit(map, ROAD_ROUTE, core::WALKING, WALKER, HOME, DESTINATION, DEPART, TWO_DAYS, SEED);
     CHECK(core::StartTick(visit) == DEPART);
     CHECK(core::EndTick(visit) == DEPART + 480 + (TWO_DAYS * DAY) + 544);
     CHECK_FALSE(core::Underway(visit, DEPART - 1));
@@ -372,7 +421,8 @@ TEST_CASE("signed ticks place a journey that left before tick 0") {
 
 TEST_CASE("a journey is written and read back whole") {
     const core::WorldMap map = TestMap();
-    core::Journey visit = core::Visit(map, ROAD_ROUTE, core::WALKING, WALKER, HOME, DESTINATION, BEFORE_ZERO, TWO_DAYS, SEED);
+    core::Journey visit =
+        test::MadeVisit(map, ROAD_ROUTE, core::WALKING, WALKER, HOME, DESTINATION, BEFORE_ZERO, TWO_DAYS, SEED);
     visit.members.push_back(SECOND);
     std::vector<std::byte> bytes;
     core::Writer writer{ bytes };
@@ -496,7 +546,7 @@ TEST_CASE("a visit by any profile rebuilt from its plan equals the visit") {
             const std::vector<u32> route = core::RouteDown(*map, paths.To(DESTINATION, profile), sample.from);
             REQUIRE_FALSE(route.empty());
             core::Journey visit =
-                core::Visit(*map, route, profile, WALKER, HOME, DESTINATION, sample.departTick, sample.stayDays, SEED);
+                test::MadeVisit(*map, route, profile, WALKER, HOME, DESTINATION, sample.departTick, sample.stayDays, SEED);
             visit.members.assign(everyone.begin(), std::next(everyone.begin(), static_cast<std::ptrdiff_t>(sample.members)));
             CHECK(visit.parts[0].leg.profile == profile);
             CHECK(visit.parts[2].leg.profile == profile);
@@ -526,12 +576,12 @@ TEST_CASE("a visit by any profile rebuilt from its plan equals the visit") {
 TEST_CASE("a journey whose legs differ in profile has no plan") {
     const core::WorldMap map = TwoProfileMap();
     // The road row is as walkable laden, so one route serves both profiles.
-    const core::Journey laden = core::Visit(map, ROAD_ROUTE, LADEN, WALKER, HOME, DESTINATION, 0, TWO_DAYS, SEED);
+    const core::Journey laden = test::MadeVisit(map, ROAD_ROUTE, LADEN, WALKER, HOME, DESTINATION, 0, TWO_DAYS, SEED);
     REQUIRE(core::PlanOf(laden).has_value());
     CHECK(core::PlanOf(laden).value_or(core::VisitPlan{}).profile == LADEN);
 
     core::Journey walkedHome = laden;
-    walkedHome.parts[2].leg = core::MakeTileLeg(
+    walkedHome.parts[2].leg = test::MadeTileLeg(
         map, core::WALKING, laden.parts[2].leg.startTick, laden.parts[2].leg.origin, laden.parts[2].leg.tiles
     );
     CHECK_FALSE(core::PlanOf(walkedHome).has_value());
@@ -543,7 +593,7 @@ TEST_CASE("a journey whose legs differ in profile has no plan") {
 
 TEST_CASE("a journey a visit didn't make has no plan") {
     const auto map = std::make_shared<const core::WorldMap>(TestMap());
-    const core::Journey visit = core::Visit(*map, ROAD_ROUTE, core::WALKING, WALKER, HOME, DESTINATION, 0, TWO_DAYS, SEED);
+    const core::Journey visit = test::MadeVisit(*map, ROAD_ROUTE, core::WALKING, WALKER, HOME, DESTINATION, 0, TWO_DAYS, SEED);
     REQUIRE(core::PlanOf(visit).has_value());
 
     core::Journey withoutParts = visit;
@@ -651,7 +701,7 @@ core::WorldMap WalkMap() {
 
 /// A journey of WALKER alone along one tile leg over `tiles` from the first one's centre, setting out on WALK_START.
 core::Journey OneLeg(const core::WorldMap& map, std::span<const u32> tiles) {
-    core::Leg leg = core::MakeTileLeg(map, core::WALKING, WALK_START, map.TileCentre(tiles.front()), tiles);
+    core::Leg leg = test::MadeTileLeg(map, core::WALKING, WALK_START, map.TileCentre(tiles.front()), tiles);
     core::Journey journey{ .members = { WALKER }, .home = HOME, .destination = HOME, .parts = {} };
     journey.parts.push_back({ .stay = false, .leg = std::move(leg), .rest = {} });
     return journey;
@@ -731,7 +781,7 @@ TEST_CASE("a walk that never steps across faces right") {
 TEST_CASE("a walk runs on from its leg into its stay without a jump") {
     const core::WorldMap map = WalkMap();
     constexpr std::array<u32, 3> OUT{ { TOP_LEFT, TOP_MIDDLE, 2 } };
-    const core::Journey visit = core::Visit(map, OUT, core::WALKING, WALKER, HOME, DESTINATION, WALK_START, TWO_DAYS, SEED);
+    const core::Journey visit = test::MadeVisit(map, OUT, core::WALKING, WALKER, HOME, DESTINATION, WALK_START, TWO_DAYS, SEED);
     const i64 arrival = core::EndTick(visit.parts[0]);
     const core::Walked arrived = core::WalkedAt(map, visit, arrival);
     CHECK(arrived.distance == 2.0 * WALK_TILE);
@@ -748,7 +798,7 @@ TEST_CASE("a walk stays still through a stay standing on its tile centre") {
     const core::WorldMap map = WalkMap();
     constexpr std::array<u32, 3> OUT{ { TOP_LEFT, TOP_MIDDLE, 2 } };
     // A one-day stay runs from the tile centre to the tile centre.
-    const core::Journey visit = core::Visit(map, OUT, core::WALKING, WALKER, HOME, DESTINATION, WALK_START, 1, SEED);
+    const core::Journey visit = test::MadeVisit(map, OUT, core::WALKING, WALKER, HOME, DESTINATION, WALK_START, 1, SEED);
     const core::Stay& stay = visit.parts[1].rest;
     bool anyMoving = false;
     f64 farthest = 0.0;
@@ -765,7 +815,8 @@ TEST_CASE("a walk stays still through a stay standing on its tile centre") {
 TEST_CASE("a walk in a stay faces the way each day drifts across") {
     const core::WorldMap map = WalkMap();
     constexpr std::array<u32, 3> OUT{ { TOP_LEFT, TOP_MIDDLE, 2 } };
-    const core::Journey visit = core::Visit(map, OUT, core::WALKING, WALKER, HOME, DESTINATION, WALK_START, FIVE_DAYS, SEED);
+    const core::Journey visit =
+        test::MadeVisit(map, OUT, core::WALKING, WALKER, HOME, DESTINATION, WALK_START, FIVE_DAYS, SEED);
     const core::Stay& stay = visit.parts[1].rest;
     std::size_t leftward = 0;
     std::size_t rightward = 0;
@@ -792,7 +843,8 @@ TEST_CASE("a walk keeps its leg's facing through a stay standing on its tile cen
     constexpr std::array<u32, 3> WESTWARD{ { 2, TOP_MIDDLE, TOP_LEFT } };
     constexpr u16 EAST_CITY = 1;
     constexpr u16 WEST_CITY = 0;
-    const core::Journey visit = core::Visit(map, WESTWARD, core::WALKING, WALKER, EAST_CITY, WEST_CITY, WALK_START, 1, SEED);
+    const core::Journey visit =
+        test::MadeVisit(map, WESTWARD, core::WALKING, WALKER, EAST_CITY, WEST_CITY, WALK_START, 1, SEED);
     const core::Stay& stay = visit.parts[1].rest;
     CHECK(core::WalkedAt(map, visit, stay.startTick + (DAY / 2)).facesLeft);
     // Its end, where the walk home east has yet to begin.
@@ -802,11 +854,11 @@ TEST_CASE("a walk keeps its leg's facing through a stay standing on its tile cen
 TEST_CASE("a walk is the same for the same journey rebuilt") {
     constexpr std::array<u32, 3> OUT{ { TOP_LEFT, TOP_MIDDLE, 2 } };
     const core::WorldMap map = WalkMap();
-    const core::Journey visit = core::Visit(map, OUT, core::WALKING, WALKER, HOME, DESTINATION, WALK_START, TWO_DAYS, SEED);
+    const core::Journey visit = test::MadeVisit(map, OUT, core::WALKING, WALKER, HOME, DESTINATION, WALK_START, TWO_DAYS, SEED);
     // A map and journey made again from the same inputs, as a load makes them.
     const core::WorldMap loadedMap = WalkMap();
     const core::Journey loaded =
-        core::Visit(loadedMap, OUT, core::WALKING, WALKER, HOME, DESTINATION, WALK_START, TWO_DAYS, SEED);
+        test::MadeVisit(loadedMap, OUT, core::WALKING, WALKER, HOME, DESTINATION, WALK_START, TWO_DAYS, SEED);
     // Mid-leg, and mid-stay, where the distance sums drifts of uneven lengths; a paused world asks for one tick again and
     // again.
     for (const i64 tick : { WALK_START + 100, visit.parts[1].rest.startTick + DAY + (DAY / 3) }) {
@@ -828,7 +880,7 @@ bool SameWalk(const core::Walked& lhs, const core::Walked& rhs) {
 /// diagonal, a step west and back east; the way home walks it reversed.
 core::Journey WindingVisit(const core::WorldMap& map) {
     constexpr std::array<u32, 6> WINDING{ { TOP_LEFT, MIDDLE_LEFT, 7, 5, CENTRE, 2 } };
-    return core::Visit(map, WINDING, core::WALKING, WALKER, HOME, DESTINATION, WALK_START, FIVE_DAYS, SEED);
+    return test::MadeVisit(map, WINDING, core::WALKING, WALKER, HOME, DESTINATION, WALK_START, FIVE_DAYS, SEED);
 }
 
 // Named, and its size checked, before a function returns it: MSVC warns at the first call of a function returning a
@@ -899,7 +951,7 @@ TEST_CASE("a walk from kept tables looks ahead for its facing, into its next leg
     core::Journey twoLegs = OneLeg(map, SOUTH);
     const i64 turn = core::EndTick(twoLegs);
     twoLegs.parts.push_back(
-        { .stay = false, .leg = core::MakeTileLeg(map, core::WALKING, turn, map.TileCentre(CENTRE), WEST), .rest = {} }
+        { .stay = false, .leg = test::MadeTileLeg(map, core::WALKING, turn, map.TileCentre(CENTRE), WEST), .rest = {} }
     );
     const i64 down = HalfwayThrough(twoLegs, 0);
     CHECK(core::WalkedAt(map, twoLegs, down, walks).facesLeft);
@@ -939,7 +991,7 @@ TEST_CASE("a kept walk looks ahead for its facing, into its next leg too") {
     core::Journey twoLegs = OneLeg(map, SOUTH);
     const i64 turn = core::EndTick(twoLegs);
     twoLegs.parts.push_back(
-        { .stay = false, .leg = core::MakeTileLeg(map, core::WALKING, turn, map.TileCentre(CENTRE), WEST), .rest = {} }
+        { .stay = false, .leg = test::MadeTileLeg(map, core::WALKING, turn, map.TileCentre(CENTRE), WEST), .rest = {} }
     );
     core::LegWalkCache walks{ map };
     core::KeptWalk kept;

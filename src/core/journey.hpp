@@ -101,11 +101,11 @@ struct Journey {
     }
 };
 
-/// A tile route leg along `tiles` (at least one, each step between adjacent tiles that `profile` can walk, no tile visited
-/// twice) by `profile`, starting on `startTick` from `origin`: its first step takes the cost of entering `tiles[1]`, each
-/// step's ticks being its whole-number cost (WorldMap::StepCost) times the profile's ticks per cost. The ticks fit 32 bits
-/// because WorldMap::Build bounds each pace for routes of at most the map's tile count.
-[[nodiscard]] Leg MakeTileLeg(
+/// A tile route leg along `tiles` (at least one, each step between adjacent tiles that `profile` can walk) by `profile`,
+/// starting on `startTick` from `origin`: its first step takes the cost of entering `tiles[1]`, each step's ticks being
+/// its whole-number cost (WorldMap::StepCost) times the profile's ticks per cost. Empty when an arrive tick wouldn't fit
+/// 32 bits: a long enough route at a slow enough pace.
+[[nodiscard]] std::optional<Leg> MakeTileLeg(
     const WorldMap& map,
     ProfileIndex profile,
     i64 startTick,
@@ -266,8 +266,9 @@ struct KeptWalk {
 /// A visit by `member` from city `home` to city `destination` along `out` (from the home's tile to the destination's, each
 /// step one `profile`, a profile of `map`, can walk), leaving on `departTick`: the out leg by `profile` from the first
 /// tile's centre, a stay of `stayDays` days in the destination drawn from `seed`, and the leg home by `profile` along `out`
-/// reversed, its ticks its own entering costs; each part starts where and when the one before ends.
-[[nodiscard]] Journey Visit(
+/// reversed, its ticks its own entering costs; each part starts where and when the one before ends. None when either leg
+/// can't be made (MakeTileLeg()).
+[[nodiscard]] std::optional<Journey> Visit(
     const WorldMap& map,
     std::span<const u32> out,
     ProfileIndex profile,
@@ -315,8 +316,8 @@ struct VisitPlan {
 
 /// The journey `plan` describes: the route down `paths`' map by its profile to its destination from its tile (RouteDown()),
 /// Visit() of the first member over it by that profile, then the other members appended. A journey without parts when the
-/// way is empty: the tile is impassable to the profile, or the destination out of its reach. `plan` has a member, cities
-/// of `map`, a tile on it and a profile of it.
+/// way is empty (the tile is impassable to the profile, or the destination out of its reach) or Visit() makes none (a leg
+/// whose ticks wouldn't fit 32 bits). `plan` has a member, cities of `map`, a tile on it and a profile of it.
 [[nodiscard]] Journey Rebuild(const WorldMap& map, Paths& paths, const VisitPlan& plan);
 
 } // namespace core

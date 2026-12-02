@@ -38,8 +38,6 @@ inline constexpr u8 MAX_DANGER_REACH = 16;
 inline constexpr u32 DIAGONAL_NUMERATOR = 7;
 /// The denominator of the diagonal step's fraction; see DIAGONAL_NUMERATOR.
 inline constexpr u32 DIAGONAL_DENOMINATOR = 5;
-/// The most an allowed step costs (StepCost()): a diagonal onto a tile at MAX_WALK_COST.
-inline constexpr u32 MOST_STEP_COST = MAX_WALK_COST * DIAGONAL_NUMERATOR / DIAGONAL_DENOMINATOR;
 
 /// A way of moving over the map, by its place in WorldMapSource::profiles.
 using ProfileIndex = u8;
