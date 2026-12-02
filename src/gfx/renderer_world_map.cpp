@@ -117,7 +117,7 @@ internal::Dropped Renderer::Impl::UploadRoute(internal::CopyPass& copy, const Sh
         return {};
     }
     const CursorKey cursorKey{ .centre = targetTile.transform([](core::Vec2 centre) {
-                                  return std::array<u32, 2>{ { std::bit_cast<u32>(centre.x), std::bit_cast<u32>(centre.y) } };
+                                  return PointBits{ { std::bit_cast<u32>(centre.x), std::bit_cast<u32>(centre.y) } };
                               }),
                                .world = worldVersion };
     if (!cursorUploaded.Holds(cursorKey)) {
