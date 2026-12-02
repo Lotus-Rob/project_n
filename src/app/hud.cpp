@@ -227,6 +227,7 @@ std::optional<core::Rect> Hud::DateLineArea() const {
 
 void Hud::BuildDate(
     const std::optional<core::CalendarView>& calendar,
+    bool paused,
     u32 width,
     const TextWidth& textWidth,
     std::vector<gfx::HudLine>& lines
@@ -237,7 +238,7 @@ void Hud::BuildDate(
         return;
     }
     core::FillDate(m_date, Text(core::StringId::DateLine), calendar->month + 1, calendar->day + 1);
-    if (calendar->paused) {
+    if (paused) {
         m_date += SEPARATOR;
         m_date += Text(core::StringId::DatePaused);
     }

@@ -42,6 +42,9 @@ namespace test {
 /// The workers a Session runs on unless told otherwise.
 inline constexpr u32 SESSION_WORKERS = 2;
 
+/// The most one-tick bursts Session::Settle() runs: a scene change takes four (leaving, loading, entering, running).
+inline constexpr u32 SETTLE_BURSTS = 10;
+
 /// The build a Session's replays are recorded and played by: clean, so a dirty tree logs nothing in the tests.
 [[nodiscard]] inline core::BuildId CleanBuild() {
     return { .version = "1.2.3", .commit = "0123456789ab", .build = "test-arch cc debug" };
@@ -156,6 +159,15 @@ struct Session {
                 handover.SendInput(*report);
             }
         }
+    }
+
+    /// Runs one-tick bursts until the last snapshot shows the scene running, through any scene change under way, at most
+    /// `most` of them; returns whether the scene runs.
+    bool Settle(u32 most = SETTLE_BURSTS) {
+        for (u32 burst = 0; burst < most && shown.stage != core::SceneStage::Running; ++burst) {
+            Burst(1);
+        }
+        return shown.stage == core::SceneStage::Running;
     }
 
     /// Sends a press of `kind` naming `target`.

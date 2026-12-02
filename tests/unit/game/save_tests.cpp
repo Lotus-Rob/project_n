@@ -21,6 +21,7 @@
 #include "support/manifest.hpp"
 #include "support/same.hpp"
 #include "support/saves.hpp"
+#include "support/session.hpp"
 #include "support/world.hpp"
 
 #include <doctest/doctest.h>
@@ -1138,7 +1139,7 @@ TEST_CASE("an arena save still loads, its NPCs homeless, and one with a home is 
     CHECK(RefusedAs(ArenaSave(homed)) == std::pair{ game::SaveSection::Scratch, game::Refused::OffMap });
 }
 
-TEST_CASE("the clock and the pause are saved and loaded") {
+TEST_CASE("the clock is saved and loaded") {
     constexpr u64 WALKED = 7;
     core::Jobs jobs{ 1 };
     game::Host saved(test::TestManifest(), game::WORLD_SCENE, test::SmallData());
@@ -1146,9 +1147,6 @@ TEST_CASE("the clock and the pause are saved and loaded") {
     for (u64 tick = 2; tick < 2 + WALKED; ++tick) {
         Tick(saved, At(tick), {});
     }
-    const std::array<core::Action, 1> pause{ { { .kind = core::ActionKind::TogglePause } } };
-    Tick(saved, At(2 + WALKED), { .actions = pause, .held = {} });
-    REQUIRE(saved.WorldPaused());
     const std::vector<std::byte> bytes = Saved(saved);
 
     game::Host loaded(test::TestManifest(), game::ARENA_SCENE, test::SmallData());
@@ -1158,16 +1156,69 @@ TEST_CASE("the clock and the pause are saved and loaded") {
     loaded.EnterScene();
     CHECK(loaded.WorldTicks() == game::TICKS_PER_MONTH + WALKED);
     CHECK(loaded.Months() == 1);
-    CHECK(loaded.WorldPaused());
     CHECK(loaded.StateHash() == saved.StateHash());
 
-    // Resumed alike, both clocks run on alike.
-    Tick(saved, At(3 + WALKED), { .actions = pause, .held = {} });
-    Tick(loaded, At(3 + WALKED), { .actions = pause, .held = {} });
-    Tick(saved, At(4 + WALKED), {});
-    Tick(loaded, At(4 + WALKED), {});
-    CHECK(loaded.WorldTicks() == game::TICKS_PER_MONTH + WALKED + 2); // from the resuming tick on
+    // Both clocks run on alike.
+    Tick(saved, At(2 + WALKED), {});
+    Tick(loaded, At(2 + WALKED), {});
+    CHECK(loaded.WorldTicks() == game::TICKS_PER_MONTH + WALKED + 1);
     CHECK(loaded.StateHash() == saved.StateHash());
+}
+
+/// The folder of this suite's case `name`.
+struct Folder : test::TempFolder {
+    explicit Folder(std::string_view name)
+      : TempFolder("save_tests", name) {
+    }
+};
+
+/// Has `game` load its save slot through the logic and run the scene change the load starts; returns whether the load
+/// started a change that ran its course.
+bool LoadSlot(test::Session& game) {
+    const u64 change = game.shown.change;
+    game.Send(core::ActionKind::Load);
+    game.Burst(1);
+    return game.Settle() && game.shown.change == change + 1;
+}
+
+TEST_CASE("a save holds no pause, and a load keeps the game's") {
+    constexpr u64 TICKS = 5;
+    const core::GameData data = test::SmallData();
+    const Folder folder{ "pause" };
+    test::Session game(folder.Path(), test::LoneCultivatorSave(data, data.world->StartCentre()), data);
+    REQUIRE(game.started);
+
+    // Saved paused, loaded running: the game runs on from the save.
+    game.Send(core::ActionKind::TogglePause);
+    game.Burst(1);
+    REQUIRE(game.paused);
+    const u64 savedPaused = game.host.WorldTicks();
+    game.Send(core::ActionKind::Save);
+    game.Burst(1);
+    game.Send(core::ActionKind::TogglePause);
+    game.Burst(TICKS);
+    REQUIRE_FALSE(game.paused);
+    REQUIRE(game.host.WorldTicks() == savedPaused + TICKS);
+    REQUIRE(LoadSlot(game));
+    CHECK_FALSE(game.paused);
+    CHECK(game.host.WorldTicks() == savedPaused);
+    game.Burst(TICKS);
+    CHECK(game.host.WorldTicks() == savedPaused + TICKS);
+
+    // Saved running, loaded paused: the game stays paused, its clock held where the save stood.
+    const u64 savedRunning = game.host.WorldTicks();
+    game.Send(core::ActionKind::Save);
+    game.Burst(1);
+    game.Burst(TICKS);
+    game.Send(core::ActionKind::TogglePause);
+    game.Burst(1);
+    REQUIRE(game.paused);
+    REQUIRE(game.host.WorldTicks() == savedRunning + TICKS);
+    REQUIRE(LoadSlot(game));
+    CHECK(game.paused);
+    CHECK(game.host.WorldTicks() == savedRunning);
+    game.Burst(TICKS);
+    CHECK(game.host.WorldTicks() == savedRunning);
 }
 
 TEST_CASE("a save whose clock doesn't fit its month steps is refused") {
@@ -1201,21 +1252,19 @@ TEST_CASE("a save whose clock doesn't fit its month steps is refused") {
     ); // in the last month
 }
 
-TEST_CASE("a save paused off the world map is refused, and one paused on it is loaded") {
-    const core::State state{ game::DOMAINS, STATE_SEED };
-    CHECK(LoadsWithMap(WorldSaveAt({ .paused = true })));
-    const std::vector<std::byte> arena = ArenaSave(
-        state,
-        {},
-        std::nullopt,
-        std::nullopt,
-        std::nullopt,
-        game::ARENA_SCENE,
-        WORLD_VERSION,
-        ACTIVE_VERSION,
-        { .paused = true }
-    );
-    CHECK(RefusedAs(arena) == std::pair{ game::SaveSection::Scratch, game::Refused::OffMap });
+TEST_CASE("a game paused off the world map saves and loads, still paused") {
+    const Folder folder{ "paused_arena" };
+    test::Session game(folder.Path(), game::ARENA_SCENE, game::BuiltInData());
+    game.Send(core::ActionKind::TogglePause);
+    game.Burst(1);
+    REQUIRE(game.paused);
+    const u64 hash = game.host.StateHash();
+    game.Send(core::ActionKind::Save);
+    game.Burst(1);
+    REQUIRE(LoadSlot(game));
+    CHECK(game.paused);
+    CHECK(game.host.Current().key == game::ARENA_SCENE);
+    CHECK(game.host.StateHash() == hash);
 }
 
 // A save of the arena whose game's world, set aside, is empty but for `setAside`, written against the world a game on
@@ -1240,11 +1289,9 @@ std::vector<std::byte> ArenaSetAside(const test::SetAside& setAside, const core:
     );
 }
 
-TEST_CASE("a game's world set aside paused or keeping a place on the map is refused by a game without the map") {
+TEST_CASE("a game's world set aside keeping a place on the map is refused by a game without the map") {
     const core::GameData withMap = test::SmallData();
     const core::Vec2 east = withMap.world->StartCentre() + core::Vec2{ .x = 256.0F, .y = 0.0F };
-    CHECK(LoadsWithMap(ArenaSetAside({ .paused = true }, &withMap)));
-    CHECK(RefusedAs(ArenaSetAside({ .paused = true })) == std::pair{ game::SaveSection::World, game::Refused::OffMap });
     CHECK(LoadsWithMap(ArenaSetAside({ .place = east }, &withMap)));
     CHECK(RefusedAs(ArenaSetAside({ .place = east })) == std::pair{ game::SaveSection::World, game::Refused::OffMap });
 }

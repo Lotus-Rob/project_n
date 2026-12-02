@@ -4,7 +4,7 @@
 /// @ingroup game
 /// The host every scene runs in (game/scene.hpp, listed in game/scenes.cpp): as the core::Simulation it owns the game's
 /// world (game/world_state.hpp: the state's domains, the world NPCs, their journeys and travel journals (game/travel.hpp),
-/// the calendar: the world clock, the month steps, the world pause, and what the player has explored of the world map
+/// the calendar: the world clock and the month steps, and what the player has explored of the world map
 /// and how far its cultivator sees), made once and kept across scene changes, with
 /// that world as it was made, which saves are written against, and a dev scene's scratch world while one runs; the player's
 /// cultivator, the selection, combat, the game data, saving, loading and hashing, and the publishing every scene shares, and it
@@ -84,8 +84,8 @@ inline constexpr u32 ACTIVE_VERSION = 6;
 /// its base, a dev scene's journeys as their difference from none; 5: the world domain's order beside its difference, and a
 /// dev scene's world as its difference from its entry build; 6: each relationship's last-met month; 7: the explored tiles and
 /// the sight radius; 8: each journey's plan names the profile it moves by; 9: the world domain's layout (WorldLayout()) and
-/// the hash of the world the section is written against (BaseWorldHash()) after the version.
-inline constexpr u32 WORLD_VERSION = 9;
+/// the hash of the world the section is written against (BaseWorldHash()) after the version; 10: the clock holds no pause.
+inline constexpr u32 WORLD_VERSION = 10;
 
 /// The seed a new game's world is made from, and every dev scene's scratch world: a save holds the game's world's own, and
 /// a scratch world's base is made from this one.
@@ -99,7 +99,7 @@ inline constexpr u64 NEW_GAME_SEED = 0x5eed;
 /// holds after ACTIVE_VERSION.
 [[nodiscard]] u64 ActiveLayout();
 
-/// A hash of `world` whole: its seed, world stable-ID counter, calendar, pause, place on the world map, sight radius,
+/// A hash of `world` whole: its seed, world stable-ID counter, calendar, place on the world map, sight radius,
 /// explored tiles, WORLD_VERSION, world domain (in its storage order), relationships and travel; its active domain is left
 /// out. A save holds its base's (the world as it was made), so a game that makes another base from the same identity
 /// refuses it.
@@ -135,7 +135,7 @@ enum class Refused : u8 {
     Combat,               ///< The fight is malformed (Combat::Load()).
     TrailingBytes,        ///< Bytes follow the end of the state.
     Inconsistent,         ///< Its entities' components don't fit together.
-    OffMap,               ///< Its NPCs, clock, pause, place, explored tiles or sight don't fit its map.
+    OffMap,               ///< Its NPCs, clock, place, explored tiles or sight don't fit its map.
     RelationshipsOutside, ///< A relationship names an NPC in neither domain (Relationships::Within()).
     OnPortal,             ///< The place the cultivator comes back to on the world map lies in its portal's step area.
     PlayerMissing,        ///< The player names no entity of the scene with a body.
@@ -184,19 +184,19 @@ public:
     /// map, keeping where the player's cultivator stands as the place it comes back to (none, so the start city, when that
     /// lies in the portal's step area), and does nothing else. Otherwise
     /// selects what its Select actions name (nothing for a dying one), ignores Cast actions outside a combat scene (in one a
-    /// Cast is Combat::Cast(): Qi, cooldown, the ability's effect; a dash moves the player in place of held movement), pauses
-    /// or resumes the world for a TogglePause in a scene showing the world map (ignored elsewhere), and for a WalkTo there
+    /// Cast is Combat::Cast(): Qi, cooldown, the ability's effect; a dash moves the player in place of held movement), and
+    /// for a WalkTo in a scene showing the world map
     /// (ignored elsewhere) lets go of the selection, wherever the point lies, and sets the player's cultivator on a route: the
     /// shortest way on foot (core::FindShortestRouteAround()), round the tile of the scene's portal unless it starts or ends
     /// there or no other way leads there, from the tile under its foot to the tile under the action's point, as a journey of
     /// its own (PlayerRoute()) whose leg sets out from the foot itself on the world clock's tick, timed by distance at the
     /// cultivator's walk speed (core::MakePacedLeg()). A WalkTo off the map, to a tile it can't reach, from a cultivator whose
     /// walk speed is not above 0, or whose walk would end past the ticks a route can be timed in changes nothing; one to the
-    /// tile it stands on ends its route, leaving it where it stands. Then held movement ends its route and, unless the world is
-    /// paused (when the cultivator stands, any route held), walks it where it points (on a scene showing the world map, held
+    /// tile it stands on ends its route, leaving it where it stands. Then held movement ends its route and walks it where it
+    /// points (on a scene showing the world map, held
     /// within the map's area per axis, terrain walked over), and a route places it where core::Where() puts it at the tick the
     /// world clock reaches this tick, ending once the clock reaches the route's end, on its last tile's centre. On a tick with
-    /// held movement or a dash, while the world is not paused, when the player's foot on its way this tick touches the step
+    /// held movement or a dash, when the player's foot on its way this tick touches the step
     /// area of the scene's portal (Scene::Portal(): an ellipse PORTAL_RADIUS across and PORTAL_DEPTH_RATIO as deep, as its seal
     /// is drawn), it asks for the scene the portal leads to (NextWalkableScene(); Requested()), ending every use still open
     /// and, on the world map, keeping the point its foot stood on before this tick as the place it comes back to, or the centre
@@ -204,13 +204,14 @@ public:
     /// nothing more; any other tick, a route's included, never goes through the portal. Before that check, on the world map,
     /// the player's cultivator explores every tile within the sight radius (SightRadius()) of each tile its route reached this
     /// tick and of the tile under its foot (ExploredTiles()). Otherwise the world clock moves a tick in a scene showing the
-    /// world map, unless the world is paused, a month is due (MonthDue()) or the calendar has ended (LAST_MONTH); it moves
+    /// world map, unless a month is due (MonthDue()) or the calendar has ended (LAST_MONTH); it moves
     /// every entity on an Orbit to where it is at `counters.simulation`, advances combat (Combat::Tick(): arrivals, removing
     /// the dead, which clears their selection, and the foxes due back, which the scene respawns: Scene::Respawn()), and walks
     /// the active NPCs, whose decisions draw random numbers keyed on `counters.state`. Then the scene takes its own part of
     /// the tick (Scene::Tick(): in the arena, the crystal's aura); a DebugBurst action appends 4,000 hits round the foxes,
     /// which change nothing. Last, the volleys and afflictions strike (Combat::Strike()), appending their hits. Each use ends
-    /// with a UseEnded event. The events themselves change nothing in the state.
+    /// with a UseEnded event. The events themselves change nothing in the state. The game's pause is the logic's
+    /// (core::Logic): a paused tick never reaches this, only Decide().
     void Tick(const core::TickCounters& counters, const core::TickInput& input, std::vector<core::Event>& events) override;
 
     /// On a paused tick, applies `actions` in order as a tick does, moving nothing: a Select selects what it names
@@ -224,8 +225,7 @@ public:
     /// runs, never the game's world set aside meanwhile. A step asked for before the month is due (M, a debug
     /// key) first moves the world clock on to the next month's first tick, and the player's cultivator on its route to where
     /// the new tick puts it, standing there for the tick (its route ending if the tick is past its end) and exploring round
-    /// every tile of the route it reached on the way and the one under its foot, as a tick does; the world pause holds
-    /// either way. Once the
+    /// every tile of the route it reached on the way and the one under its foot, as a tick does. Once the
     /// calendar has ended (LAST_MONTH) the step runs uncounted, the clock standing still. In a scene showing the world map
     /// the journeys over by the clock's tick end (Travel::Finish()) and the new month's visits set out (Travel::Month(),
     /// keyed on `counters.state`), unless the clock is past half an i64's range, where journeys' ticks would run out; then
@@ -239,12 +239,12 @@ public:
     /// Writes into `archive` a header (the scene and the session's scene-ID counter), then the game's world as its
     /// difference from the world as it was made: the base's identity (the seed, GENERATOR_VERSION and the hash of the data
     /// it was made from, core::GameData::BaseHash()), the world-ID counter, the world clock, the month steps run, the
-    /// world pause, the place on the map, the sight radius and the explored tiles whole, WORLD_VERSION, the layout
+    /// place on the map, the sight radius and the explored tiles whole, WORLD_VERSION, the layout
     /// (WorldLayout()) and the base's own hash (BaseWorldHash(), made at the first save), the world domain's difference
     /// (core::SaveDomainDelta()) and order (core::SaveDomainOrder()), the relationships whole and the travel's difference
     /// (Travel::SaveDelta(): its journeys rebuilt over the map to choose between a plan and a whole journey); then, while a dev
     /// scene runs, its scratch world as its difference from the world the scene's entry build made (its world-ID counter,
-    /// clock, month steps, pause, place, WORLD_VERSION, the layout and that build's hash, its world domain's difference and
+    /// clock, month steps, place, WORLD_VERSION, the layout and that build's hash, its world domain's difference and
     /// order, its relationships, and its travel as its difference from none); then the scene (the player, the selection,
     /// ACTIVE_VERSION, the layout (ActiveLayout()), the active domain in storage order, the player's route and the fight).
     /// It changes nothing, the order of every storage included, so a game that saves runs on as one that never did.
@@ -265,7 +265,7 @@ public:
     /// last met after their world's calendar, an NPC whose home or tile doesn't suit its world (a scratch world's are
     /// homeless), a place kept on the map that isn't a finite point or lies in its portal's step
     /// area, explored tiles that don't fit the map (core::FogBitsFit(): the wrong number of words, or a bit past its last
-    /// tile), a sight radius past core::MAX_SIGHT, a world paused, keeping a place on the map, exploring or seeing any
+    /// tile), a sight radius past core::MAX_SIGHT, a world keeping a place on the map, exploring or seeing any
     /// distance where it can't have shown the map (a dev scene's scratch world, or any in a game without the map), travel
     /// that Travel::LoadDelta() refuses (any at all in a scratch world or a game without the map), or a player's route
     /// that isn't a journey of the player alone with one tile route leg by core::WALKING of a step at least that
@@ -288,7 +288,7 @@ public:
     /// cultivator by it; otherwise it keeps its value, so a loaded save's radius survives an unrelated reload.
     void SetData(const core::GameData& data) override;
 
-    /// A hash of the game's world alone, whole (its seed, world-ID counter, calendar, pause, place on the map, sight
+    /// A hash of the game's world alone, whole (its seed, world-ID counter, calendar, place on the map, sight
     /// radius, explored tiles, world domain, relationships and travel, in the state's current order), whichever scene runs:
     /// unchanged by a dev scene, which runs on its own.
     [[nodiscard]] u64 WorldHash() const;
@@ -322,7 +322,7 @@ public:
     /// creatures taking the game data in use, or else the scene asked for, built with the selection, the fight and the
     /// player's route cleared, the last scene's entities gone and the world NPCs it brought in back in the world. A dev
     /// scene runs on a scratch world made afresh (its own NPCs and calendar), a game scene on the game's world, kept as it
-    /// was (its NPCs, travel, calendar and pause), the world scene placing the cultivator where it last stood there. It
+    /// was (its NPCs, travel and calendar), the world scene placing the cultivator where it last stood there. It
     /// forgets both.
     void EnterScene() override;
 
@@ -331,17 +331,11 @@ public:
         return Live().months;
     }
 
-    /// The world clock: the simulation ticks that ran in scenes showing the world map while the world wasn't paused and no
+    /// The world clock: the simulation ticks that ran in scenes showing the world map while no
     /// month was due, plus those a month step asked for early skipped. The calendar (core::CalendarView) derives from it.
     /// The running world's (a dev scene's own while one runs).
     [[nodiscard]] u64 WorldTicks() const {
         return Live().worldTicks;
-    }
-
-    /// Whether the player has paused the running world (core::ActionKind::TogglePause): only in a scene showing the
-    /// world map. The game's world keeps its pause while other scenes run; a dev scene's world is never paused.
-    [[nodiscard]] bool WorldPaused() const {
-        return Live().paused;
     }
 
     /// The running world's state (a dev scene's scratch world while one runs): the scene's entities in the active domain,
@@ -463,8 +457,8 @@ public:
     /// (core::WIDEST_HALF_VIEW) round where the camera starts: the player's cultivator, which is the one to follow, or else
     /// the centre of the scene's view (SceneTraits::view); the painted ground is drawn whole either way, and the scene's
     /// hooks get the same area. The snapshot names the scene's camera (SceneTraits::camera) and, in a scene showing the
-    /// world map, the calendar (core::CalendarView: the months and the day of the month the world clock has reached, and
-    /// the world pause) and, while the player's cultivator walks a route, the route (core::Snapshot::route: its foot as
+    /// world map, the calendar (core::CalendarView: the months and the day of the month the world clock has reached) and,
+    /// while the player's cultivator walks a route, the route (core::Snapshot::route: its foot as
     /// drawn, then the centres of the route's tiles it hasn't reached by the world clock) and the fog (core::FogView: the
     /// explored tiles with FogVersion(), the tile under the player's foot when there is a player, the sight radius and the
     /// debug sight; off elsewhere). With a walk clip for its sprite (SetAnimations()) the player's cultivator shows the frame
@@ -527,7 +521,6 @@ private:
         const core::TickCounters& counters,
         std::vector<core::Event>& events
     );
-    void ToggleWorldPause(u64 tick);
     void WalkTo(core::Vec2 point, u64 tick);
     void Move(core::Vec2 move, u64 worldTick, u64 tick);
     // Places the player on its route at world tick `worldTick`, exploring round each of its tiles reached after

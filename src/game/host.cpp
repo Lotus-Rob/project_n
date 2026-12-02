@@ -95,19 +95,19 @@ using WorldComponents = core::ComponentList<Npc, Needs, Met, Group>;
 
 constexpr u32 PUBLISH_CHUNK = 4'096; // entities, or journeys, packed per job chunk
 
-/// Writes `world`'s calendar, pause, place on the world map, sight radius and explored tiles (their word count, then the
+/// Writes `world`'s calendar, place on the world map, sight radius and explored tiles (their word count, then the
 /// words) into `archive` (a Writer or a Hasher).
 template<typename Archive>
 void WriteClock(Archive& archive, const WorldState& world) {
-    archive(world.worldTicks, world.months, world.paused, world.mapPlace.has_value());
+    archive(world.worldTicks, world.months, world.mapPlace.has_value());
     if (world.mapPlace) {
         archive(*world.mapPlace);
     }
     archive(world.sightRadius, world.explored);
 }
 
-/// Hashes `world` whole into `hasher`: its seed, its world stable-ID counter, its calendar, its pause, its place on the
-/// world map, its sight radius and its explored tiles, then its world domain, its relationships and its travel. Its active
+/// Hashes `world` whole into `hasher`: its seed, its world stable-ID counter, its calendar, its place on the world map,
+/// its sight radius and its explored tiles, then its world domain, its relationships and its travel. Its active
 /// domain is the running scene's, hashed with the scene.
 void HashWorld(core::Hasher& hasher, const WorldState& world) {
     hasher(world.state.Seed(), world.state.Ids().next);
@@ -119,8 +119,8 @@ void HashWorld(core::Hasher& hasher, const WorldState& world) {
 }
 
 /// Writes a dev scene's scratch world's section of a save into `archive` as its difference from `base`, the world the
-/// scene's entry build made (BuildScratch()), whose seed it shares: the world stable-ID counter, the calendar, the pause,
-/// the place on the world map, the sight radius and the explored tiles, then WORLD_VERSION, the layout (WorldLayout()) and
+/// scene's entry build made (BuildScratch()), whose seed it shares: the world stable-ID counter, the calendar, the place
+/// on the world map, the sight radius and the explored tiles, then WORLD_VERSION, the layout (WorldLayout()) and
 /// `base`'s hash (BaseWorldHash(), made here, as a scratch world is small), the world domain's difference
 /// (core::SaveDomainDelta()) and order (core::SaveDomainOrder()), the relationships whole and the travel as its difference from
 /// none (Travel::SaveDelta()), as no dev scene shows the world map.
@@ -136,7 +136,7 @@ void WriteScratch(core::Writer& archive, const WorldState& world, const WorldSta
 
 /// Writes the game's world's section of a save into `archive` as its difference from `base`, the world as it was made
 /// from data of base hash `baseHash`, which hashes to `baseWorldHash` (BaseWorldHash()): the seed, GENERATOR_VERSION,
-/// `baseHash`, the world stable-ID counter, the calendar, the pause, the place on the world map, the sight radius and the
+/// `baseHash`, the world stable-ID counter, the calendar, the place on the world map, the sight radius and the
 /// explored tiles whole, then WORLD_VERSION, the layout (WorldLayout()) and `baseWorldHash`, the world domain's difference
 /// and order, the relationships whole and the travel's difference, its journeys rebuilt over `map` and `paths` (null
 /// without a map) to tell a plan from a whole one.
@@ -158,11 +158,10 @@ void WriteGameWorld(
     world.travel.SaveDelta(archive, base.travel, map, paths);
 }
 
-/// A world's calendar, pause, place on the world map, sight radius and explored tiles, as a save holds them.
+/// A world's calendar, place on the world map, sight radius and explored tiles, as a save holds them.
 struct Clock {
     u64 worldTicks = 0;
     u64 months = 0;
-    bool paused = false;
     std::optional<core::Vec2> place = std::nullopt;
     u32 sightRadius = 0;
     std::vector<u64> explored;
@@ -172,7 +171,7 @@ struct Clock {
 Clock ReadClock(core::Reader& archive) {
     Clock clock;
     bool placed = false;
-    archive(clock.worldTicks, clock.months, clock.paused, placed);
+    archive(clock.worldTicks, clock.months, placed);
     if (placed) {
         archive(clock.place.emplace());
     }
@@ -180,11 +179,10 @@ Clock ReadClock(core::Reader& archive) {
     return clock;
 }
 
-/// Gives `world` the calendar, pause, place, sight radius and explored tiles of `clock`.
+/// Gives `world` the calendar, place, sight radius and explored tiles of `clock`.
 void SetClock(WorldState& world, Clock clock) {
     world.worldTicks = clock.worldTicks;
     world.months = clock.months;
-    world.paused = clock.paused;
     world.mapPlace = clock.place;
     world.sightRadius = clock.sightRadius;
     world.explored = std::move(clock.explored);
@@ -236,7 +234,6 @@ WorldState CopyOf(const WorldState& made) {
     copy.travel = made.travel;
     copy.worldTicks = made.worldTicks;
     copy.months = made.months;
-    copy.paused = made.paused;
     copy.mapPlace = made.mapPlace;
     copy.explored = made.explored;
     copy.sightRadius = made.sightRadius;
@@ -581,15 +578,14 @@ core::Rect MapArea(const core::WorldMap& map) {
 /// Whether `world`, read from a save, holds together for `map` (null for a world that never shows the world map: a dev
 /// scene's, or the game's in a game without the map): every NPC placed for it (NpcsPlaced()), its clock within its month
 /// steps (ClockFits()), its explored tiles the map's (core::FogBitsFit(): none without one), its sight no farther than
-/// core::MAX_SIGHT, and neither paused, keeping a place on the map nor seeing any distance without one; a place kept is
+/// core::MAX_SIGHT, and neither keeping a place on the map nor seeing any distance without one; a place kept is
 /// a point on the map (core::Contains() of MapArea(): a NaN or infinite one is off it).
 bool WorldFits(const WorldState& world, const core::WorldMap* map) {
     const bool placeFits = !world.mapPlace || (map != nullptr && core::Contains(MapArea(*map), *world.mapPlace));
     const std::size_t tiles = map != nullptr ? static_cast<std::size_t>(map->Columns()) * map->Rows() : 0;
     const bool fogFits = core::FogBitsFit(world.explored, tiles) && world.sightRadius <= core::MAX_SIGHT &&
                          (world.sightRadius == 0 || map != nullptr);
-    return NpcsPlaced(world.state, map) && ClockFits(world.worldTicks, world.months) && (!world.paused || map != nullptr) &&
-           placeFits && fogFits;
+    return NpcsPlaced(world.state, map) && ClockFits(world.worldTicks, world.months) && placeFits && fogFits;
 }
 
 /// Whether the player's route read from a save can be walked: none, or, on `map` (null where the scene shows none) with
@@ -1027,7 +1023,7 @@ Host::Host(std::shared_ptr<const core::Manifest> manifest, core::SceneKey scene,
 /// back to the game's world; a dev scene's scratch world goes whole. Then a dev scene gets a scratch world made afresh
 /// (BuildScratch()), its calendar at the start, kept as it was made for its saves to be written against (the one kept from
 /// an earlier visit, which is the same world, when it was this scene), and a game scene
-/// runs on the game's world, which keeps its calendar, its pause, its travel and its NPCs. The scene IDs carry on from the
+/// runs on the game's world, which keeps its calendar, its travel and its NPCs. The scene IDs carry on from the
 /// last scene's, so none is handed out twice in a session.
 void Host::Build(core::SceneKey scene) {
     const core::StableIdCounter sceneIds = Live().state.SceneIds();
@@ -1092,7 +1088,7 @@ void Host::Tick(const core::TickCounters& counters, const core::TickInput& input
         return;
     }
     TakeActions(input.actions, counters, events);
-    const bool clockRuns = Running().Traits().worldMap && !world.paused && !MonthDue() && world.worldTicks < CALENDAR_END;
+    const bool clockRuns = Running().Traits().worldMap && !MonthDue() && world.worldTicks < CALENDAR_END;
     const bool dashing = Combat::Dash(world.state, m_player, counters.simulation);
     const bool held = input.held.move.x != 0.0F || input.held.move.y != 0.0F;
     if (!dashing) {
@@ -1101,9 +1097,9 @@ void Host::Tick(const core::TickCounters& counters, const core::TickInput& input
     }
     StepPlayerWalk(dashing);
     ExploreRoundFoot();
-    // A route may cross the step area or stop in it (an ended route, a click on the tile it stands on, the pause), so only
-    // the player's own step or dash, while the world runs, goes through.
-    if ((dashing || held) && !world.paused && OnPortal()) {
+    // A route may cross the step area or stop in it (an ended route, a click on the tile it stands on), so only the
+    // player's own step or dash goes through.
+    if ((dashing || held) && OnPortal()) {
         const core::SceneKey next = NextWalkableScene(m_scene);
         PN_LOG_INFO("tick {}: the cultivator steps through the portal to {}", counters.simulation, SceneName(next));
         Leave(next, true, counters.simulation, events);
@@ -1182,23 +1178,10 @@ void Host::TakeActions(
         else if (action.kind == core::ActionKind::Cast) {
             CastAction(action, counters, events);
         }
-        else if (action.kind == core::ActionKind::TogglePause) {
-            ToggleWorldPause(counters.simulation);
-        }
         else if (action.kind == core::ActionKind::WalkTo) {
             WalkTo(action.point, counters.simulation);
         }
     }
-}
-
-void Host::ToggleWorldPause(u64 tick) {
-    if (!Running().Traits().worldMap) {
-        PN_LOG_DEBUG("tick {}: the world pause is ignored: the scene {} shows no world map", tick, Running().Traits().name);
-        return;
-    }
-    bool& paused = Live().paused;
-    paused = !paused;
-    PN_LOG_INFO("tick {}: the world is {}", tick, paused ? "paused" : "resumed");
 }
 
 void Host::WalkTo(core::Vec2 point, u64 tick) {
@@ -1272,11 +1255,6 @@ void Host::Move(core::Vec2 move, u64 worldTick, u64 tick) {
         PN_LOG_DEBUG("tick {}: held movement ends the cultivator's route", tick);
     }
     const u64 fromTick = Live().worldTicks;
-    if (Live().paused) {
-        Walk({}); // the cultivator stands, any route held
-        ShiftDrawnPlayer(fromTick, worldTick);
-        return;
-    }
     if (m_route) {
         FollowRoute(fromTick, worldTick, tick);
         return;
@@ -2041,7 +2019,7 @@ std::string Describe(const HostRefusal& refusal) {
         "holds a malformed fight",
         "is followed by bytes after the state",
         "holds entities whose components don't fit together",
-        "holds NPCs, a clock, a pause, a place, explored tiles or a sight radius that don't fit its map",
+        "holds NPCs, a clock, a place, explored tiles or a sight radius that don't fit its map",
         "holds relationships naming an NPC that isn't there",
         "keeps a place on the world map in its portal's step area",
         "names a player with no body in the scene",
@@ -2156,7 +2134,6 @@ void Host::Publish(core::Snapshot& snapshot, core::Jobs& jobs, const std::option
         snapshot.calendar = core::CalendarView{
             .month = world.worldTicks / TICKS_PER_MONTH,
             .day = static_cast<u32>((world.worldTicks % TICKS_PER_MONTH) / TICKS_PER_DAY),
-            .paused = world.paused,
         };
         PublishRoute(snapshot);
         PublishFog(snapshot, playerTile);

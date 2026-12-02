@@ -74,14 +74,12 @@ struct SavedVolley {
     std::vector<core::VolleyTarget> targets;
 };
 
-/// The world clock, the month steps run, the world pause, the sight radius and the explored tiles, as a save holds them.
+/// The world clock, the month steps run, the sight radius and the explored tiles, as a save holds them.
 struct SavedClock {
     /// The world clock (game::Host::WorldTicks()).
     u64 ticks = 0;
     /// The month steps run (game::Host::Months()).
     u64 months = 0;
-    /// The world pause (game::Host::WorldPaused()).
-    bool paused = false;
     /// The sight radius (game::Host::SightRadius()); none for the world's base's: the game data's in the game's world, 0 in
     /// a scratch world.
     std::optional<u32> sight = std::nullopt;
@@ -90,7 +88,7 @@ struct SavedClock {
     std::optional<std::vector<u64>> explored = std::nullopt;
 };
 
-/// Writes the clock, the world pause, `place` as the place kept on the world map (none if empty), `sight` and `explored`,
+/// Writes the clock, `place` as the place kept on the world map (none if empty), `sight` and `explored`,
 /// as both world sections of a host save hold them.
 inline void WriteClock(
     core::Writer& writer,
@@ -99,7 +97,7 @@ inline void WriteClock(
     u32 sight,
     const std::vector<u64>& explored
 ) {
-    writer(clock.ticks, clock.months, clock.paused, place.has_value());
+    writer(clock.ticks, clock.months, place.has_value());
     if (place) {
         writer(*place);
     }
@@ -187,8 +185,6 @@ inline void WriteGameWorldSection(
 
 /// What the game's world, set aside and otherwise empty, holds in a dev scene's save that ArenaSave() writes.
 struct SetAside {
-    /// The world pause.
-    bool paused = false;
     /// The place kept on the world map, if any.
     std::optional<core::Vec2> place = std::nullopt;
 };
@@ -231,9 +227,8 @@ struct SetAside {
     writer(game::ARENA_FORMAT, static_cast<u8>(std::to_underlying(scene)), state.SceneIds().next);
     if (traits.devScene) {
         const core::State empty{ game::DOMAINS, EMPTY_SAVE_SEED };
-        const SavedClock asideClock{ .paused = setAside.paused };
         WriteGameWorldSection(
-            writer, empty, baseData, game::WORLD_VERSION, asideClock, game::Travel{}, game::Relationships{}, setAside.place
+            writer, empty, baseData, game::WORLD_VERSION, {}, game::Travel{}, game::Relationships{}, setAside.place
         );
         WriteScratchSection(writer, scene, baseData, state, worldVersion, clock, travel, relationships);
     }
