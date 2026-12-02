@@ -32,7 +32,7 @@
 namespace app {
 
 /// The action a press of `control` from `device` at window position `position` sends when it lands in the date line's
-/// `area`: the world's pause toggled, and nothing else (the press is the HUD's, never the world's). None for another
+/// `area`: the game's pause toggled, and nothing else (the press is the HUD's, never the world's). None for another
 /// control, a device that isn't the mouse (only it has a position), a position outside the area (its top and left edges
 /// in, its bottom and right out) or no area (no date line showing).
 [[nodiscard]] std::optional<core::Action> DateLineClick(
@@ -54,8 +54,8 @@ using TextWidth = std::function<f32(std::string_view)>;
 /// With the text's outline and shadow both off, the slots' lines, over the ground, take TextInk as the labels do, as opaque
 /// as HudText is (a cooling one at the layout's `coolingInkOpacity` of that), so they read on the pale ground; the bars' words,
 /// on their bars, keep theirs. On the world map BuildDate() adds the date line at the top right, and DateLineArea() is the
-/// HUD's one clickable area: a click in it pauses the world (DateLineClick()). Every size, gap and time is core::HudLayout's,
-/// the shipped one until SetEffects().
+/// HUD's one clickable area: a click in it pauses or resumes the game (DateLineClick()). Every size, gap and time is
+/// core::HudLayout's, the shipped one until SetEffects().
 class Hud {
 public:
     /// A HUD showing `strings` as `text` says, the renderer's text options: in its language, its sizes its scale times

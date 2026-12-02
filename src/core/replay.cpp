@@ -12,8 +12,8 @@ namespace core {
 namespace {
 
 // 2: actions carry their target, ticks their held input; 3: the game data's hash; 4: casts; 5: walk-tos;
-// 6: the commit and build beside the version
-constexpr u32 REPLAY_FORMAT = 6;
+// 6: the commit and build beside the version; 7: one pause, toggled, in place of pause and resume
+constexpr u32 REPLAY_FORMAT = 7;
 constexpr std::size_t MAX_ACTIONS_PER_TICK = 255; // a tick's count is a byte
 constexpr std::size_t MAX_STRING = 255;           // a header string's length is a byte
 constexpr std::string_view DIRTY = "-dirty";

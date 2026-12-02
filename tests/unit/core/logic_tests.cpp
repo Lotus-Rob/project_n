@@ -29,13 +29,14 @@ constexpr core::SceneKey OTHER_KEY{ 1 };
 // What the logic asked of the simulation, in order.
 enum class Call : u8 {
     Tick,
+    Decide,
     EnterScene,
     Publish,
 };
 
-// Records the ticks it ran and its publishes (with the view each was given), and publishes one instance per tick so far,
-// following with the camera when told to; a CycleScene asks for the scene `asks` names (OTHER_SCENE by default), and a load for
-// the scene it saved, which it enters when told.
+// Records the ticks it ran, the decisions it made on paused ticks and its publishes (with the view each was given), and
+// publishes one instance per tick so far, following with the camera when told to; a CycleScene asks for the scene `asks` names
+// (OTHER_SCENE by default), and a load for the scene it saved, which it enters when told.
 class Recorder final : public core::Simulation {
 public:
     void Tick(const core::TickCounters& counters, const core::TickInput& input, std::vector<core::Event>& events) override {
@@ -45,10 +46,22 @@ public:
         states.push_back(counters.state);
         held.push_back(input.held);
         actions.push_back(input.actions.size());
+        for (const core::Action& action : input.actions) {
+            kinds.push_back(action.kind);
+        }
         casts += static_cast<std::size_t>(std::ranges::count(input.actions, core::ActionKind::Cast, &core::Action::kind));
         if (std::ranges::contains(input.actions, core::ActionKind::CycleScene, &core::Action::kind)) {
             requested = asks;
         }
+    }
+    bool Decide(const core::TickCounters& counters, std::span<const core::Action> input) override {
+        calls.push_back(Call::Decide);
+        decideStates.push_back(counters.state);
+        std::vector<core::ActionKind>& taken = decided.emplace_back();
+        for (const core::Action& action : input) {
+            taken.push_back(action.kind);
+        }
+        return decideChanges;
     }
     void AdvanceCalendar(const core::TickCounters& counters, core::Jobs& /*jobs*/, const std::stop_token& /*stop*/) override {
         steps.push_back(counters.state);
@@ -139,12 +152,16 @@ public:
     }
 
     std::vector<u64> ticks;
-    std::size_t routeAtPublish = 0;    // the route's length as the last publish was handed the snapshot
-    bool fillRoute = false;            // whether a publish writes a route point
-    std::vector<u64> states;           // the state counter at each tick
-    std::vector<u64> steps;            // the state counter at each calendar step
-    std::vector<core::HeldInput> held; // the held input at each tick
-    std::vector<std::size_t> actions;  // how many actions each tick took
+    std::size_t routeAtPublish = 0;                     // the route's length as the last publish was handed the snapshot
+    bool fillRoute = false;                             // whether a publish writes a route point
+    std::vector<u64> states;                            // the state counter at each tick
+    std::vector<u64> steps;                             // the state counter at each calendar step
+    std::vector<core::HeldInput> held;                  // the held input at each tick
+    std::vector<std::size_t> actions;                   // how many actions each tick took
+    std::vector<core::ActionKind> kinds;                // the kind of every action the ticks took, in order
+    std::vector<std::vector<core::ActionKind>> decided; // the kinds each Decide() was given
+    std::vector<u64> decideStates;                      // the state counter at each Decide()
+    bool decideChanges = false;                         // what Decide() returns
     std::vector<Call> calls;
     std::vector<std::optional<core::Rect>> views; // the view each publish was given
     std::size_t casts = 0;                        // how many Cast actions it was given
@@ -284,7 +301,7 @@ TEST_CASE("paused ticks are frozen: wall ticks only, and the snapshot didn't adv
 TEST_CASE("the last of several actions in one tick wins") {
     Rig rig;
     rig.handover.SendInput({ .kind = core::ActionKind::Pause });
-    rig.handover.SendInput({ .kind = core::ActionKind::Resume });
+    rig.handover.SendInput({ .kind = core::ActionKind::TogglePause });
     CHECK(rig.Burst(1).snapshot.advanced);
 }
 
@@ -306,7 +323,7 @@ TEST_CASE("a cast sent while paused does nothing") {
     static_cast<void>(rig.Burst(1));
     rig.handover.SendInput({ .kind = core::ActionKind::Cast, .slot = core::Slot::Spender, .point = POINT });
     static_cast<void>(rig.Burst(1));
-    rig.handover.SendInput({ .kind = core::ActionKind::Resume });
+    rig.handover.SendInput({ .kind = core::ActionKind::TogglePause });
     static_cast<void>(rig.Burst(2));
     CHECK(rig.simulation.casts == 0);
     CHECK(rig.simulation.ticks.size() == 2);
@@ -317,8 +334,128 @@ TEST_CASE("pausing lasts across bursts until resumed") {
     rig.handover.SendInput({ .kind = core::ActionKind::Pause });
     static_cast<void>(rig.Burst(1));
     CHECK_FALSE(rig.Burst(1).snapshot.advanced);
-    rig.handover.SendInput({ .kind = core::ActionKind::Resume });
+    rig.handover.SendInput({ .kind = core::ActionKind::TogglePause });
     CHECK(rig.Burst(1).snapshot.advanced);
+}
+
+// The render clock a snapshot is drawn at when it is due: a frozen one's stands at its own tick.
+f64 RenderTickOf(const core::Snapshot& snapshot) {
+    return core::RenderTick(
+        snapshot.simulationTick, core::Alpha(snapshot.scheduledNs, snapshot.scheduledNs, 0, snapshot.advanced)
+    );
+}
+
+// Pauses `rig`'s game with a TogglePause, holds it paused for 20 ticks and resumes it with a second one.
+void ToggleAndHold(Rig& rig) {
+    constexpr u64 HELD = 20;
+    static_cast<void>(rig.Burst(1));
+    const std::size_t ran = rig.simulation.ticks.size();
+    rig.handover.SendInput({ .kind = core::ActionKind::TogglePause });
+    const core::Snapshot paused = rig.Burst(1).snapshot;
+    CHECK(paused.paused);
+    CHECK_FALSE(paused.advanced);
+    const core::Snapshot held = rig.Burst(HELD).snapshot;
+    CHECK(held.paused);
+    CHECK(held.wallTick == paused.wallTick + HELD);
+    CHECK(held.simulationTick == paused.simulationTick);
+    CHECK(RenderTickOf(held) == RenderTickOf(paused));
+    CHECK(rig.simulation.ticks.size() == ran);
+    rig.handover.SendInput({ .kind = core::ActionKind::TogglePause });
+    const core::Snapshot resumed = rig.Burst(1).snapshot;
+    CHECK_FALSE(resumed.paused);
+    CHECK(resumed.advanced);
+    CHECK(resumed.simulationTick == paused.simulationTick + 1);
+}
+
+TEST_CASE("TogglePause pauses and a second resumes, in any scene") {
+    Rig rig;
+    ToggleAndHold(rig);
+    rig.handover.SendInput({ .kind = core::ActionKind::CycleScene });
+    static_cast<void>(Settle(rig, rig.Burst(1)));
+    REQUIRE(rig.simulation.key == OTHER_KEY);
+    ToggleAndHold(rig);
+}
+
+TEST_CASE("focus regain doesn't resume: only the toggle does") {
+    constexpr u64 UNFOCUSED = 20;
+    Rig rig;
+    rig.handover.SendInput({ .kind = core::ActionKind::Pause });
+    CHECK(rig.Burst(1).snapshot.paused);
+    CHECK(rig.Burst(UNFOCUSED).snapshot.paused); // the focus came back: the app sends nothing
+    rig.handover.SendInput({ .kind = core::ActionKind::Pause });
+    rig.handover.SendInput({ .kind = core::ActionKind::Pause });
+    CHECK(rig.Burst(1).snapshot.paused);
+    rig.handover.SendInput({ .kind = core::ActionKind::TogglePause });
+    const core::Snapshot resumed = rig.Burst(1).snapshot;
+    CHECK_FALSE(resumed.paused);
+    CHECK(resumed.advanced);
+}
+
+TEST_CASE("a paused tick decides Select and WalkTo and drops the rest") {
+    constexpr core::Vec2 POINT{ .x = 1.0F, .y = 2.0F };
+    Rig rig;
+    rig.handover.SendInput({ .kind = core::ActionKind::TogglePause });
+    static_cast<void>(rig.Burst(1));
+    rig.simulation.calls.clear();
+    const std::size_t before = test::LogText("logic_tests").size();
+    rig.handover.SendInput({ .kind = core::ActionKind::Select, .target = core::StableId{ 1 } });
+    rig.handover.SendInput({ .kind = core::ActionKind::Cast, .slot = core::Slot::Spender, .point = POINT });
+    rig.handover.SendInput({ .kind = core::ActionKind::Cast, .slot = core::Slot::Spender, .point = POINT }); // logged once
+    rig.handover.SendInput({ .kind = core::ActionKind::WalkTo, .point = POINT });
+    rig.handover.SendInput({ .kind = core::ActionKind::DebugBurst });
+    rig.handover.SendInput({ .kind = core::ActionKind::CycleScene });
+    rig.handover.SendInput({ .kind = core::ActionKind::AdvanceCalendar });
+    const core::Snapshot decided = rig.Burst(1).snapshot;
+    const std::string logged = test::LogText("logic_tests").substr(before);
+    CAPTURE(logged);
+    CHECK(
+        rig.simulation.decided ==
+        std::vector<std::vector<core::ActionKind>>{ { core::ActionKind::Select, core::ActionKind::WalkTo } }
+    );
+    CHECK_FALSE(std::ranges::contains(rig.simulation.calls, Call::Tick));
+    CHECK(rig.simulation.ticks.empty());
+    CHECK_FALSE(decided.transition);
+    CHECK_FALSE(rig.Burst(1).snapshot.transition); // no month was asked for
+    CHECK(rig.simulation.steps.empty());
+    CHECK(decided.sceneChange.stage == core::SceneStage::Running);
+    CHECK_FALSE(rig.simulation.requested.has_value());
+    for (const std::string_view kind : { "Cast", "DebugBurst", "CycleScene", "AdvanceCalendar" }) {
+        CAPTURE(kind);
+        const std::string line = std::format("dropped while paused: {} at tick", kind);
+        CHECK(logged.find(line) != std::string::npos);
+        CHECK(logged.find(line) == logged.rfind(line));
+    }
+}
+
+TEST_CASE("the state counter moves on a paused tick only for a decision that changed something") {
+    Rig rig;
+    rig.handover.SendInput({ .kind = core::ActionKind::TogglePause });
+    static_cast<void>(rig.Burst(1));
+    const core::TickCounters paused = rig.logic.Counters();
+    rig.handover.SendInput({ .kind = core::ActionKind::Select, .target = core::StableId{ 1 } });
+    static_cast<void>(rig.Burst(1));
+    CHECK(rig.logic.Counters().state == paused.state);
+    CHECK(rig.logic.Counters().simulation == paused.simulation);
+    rig.simulation.decideChanges = true;
+    rig.handover.SendInput({ .kind = core::ActionKind::Select, .target = core::StableId{ 1 } });
+    static_cast<void>(rig.Burst(1));
+    CHECK(rig.logic.Counters().state == paused.state + 1);
+    CHECK(rig.logic.Counters().simulation == paused.simulation);
+    CHECK(rig.simulation.decideStates.back() == paused.state + 1); // the key its random numbers would draw by
+}
+
+TEST_CASE("the simulation never sees a pause") {
+    Rig rig;
+    rig.handover.SendInput({ .kind = core::ActionKind::Pause });
+    rig.handover.SendInput({ .kind = core::ActionKind::TogglePause });
+    rig.handover.SendInput({ .kind = core::ActionKind::Select, .target = core::StableId{ 1 } });
+    REQUIRE(rig.Burst(1).snapshot.advanced);
+    rig.handover.SendInput({ .kind = core::ActionKind::TogglePause });
+    static_cast<void>(rig.Burst(1));
+    rig.handover.SendInput({ .kind = core::ActionKind::TogglePause });
+    rig.handover.SendInput({ .kind = core::ActionKind::Select, .target = core::StableId{ 2 } });
+    REQUIRE(rig.Burst(1).snapshot.advanced);
+    CHECK(rig.simulation.kinds == std::vector{ core::ActionKind::Select, core::ActionKind::Select });
 }
 
 TEST_CASE("the simulation ticks once per advancing tick, in order") {
@@ -733,6 +870,28 @@ TEST_CASE("a Pause sent while the scene loads holds once it is resident") {
     CHECK(snapshot.simulationTick == 0);
 }
 
+TEST_CASE("a toggle sent during a scene change is taken") {
+    WaitingRig rig;
+    rig.handover.SendInput({ .kind = core::ActionKind::TogglePause });
+    static_cast<void>(rig.Burst(1));
+    rig.handover.SendInput({ .kind = core::ActionKind::SceneResident, .scene = OTHER_SCENE });
+    static_cast<void>(rig.Burst(1));
+    const core::Snapshot snapshot = rig.Burst(1).snapshot;
+    CHECK(snapshot.paused);
+    CHECK(snapshot.wallTick == 1);
+    CHECK(snapshot.simulationTick == 0);
+
+    WaitingRig twice;
+    twice.handover.SendInput({ .kind = core::ActionKind::TogglePause });
+    twice.handover.SendInput({ .kind = core::ActionKind::TogglePause });
+    static_cast<void>(twice.Burst(1));
+    twice.handover.SendInput({ .kind = core::ActionKind::SceneResident, .scene = OTHER_SCENE });
+    static_cast<void>(twice.Burst(1));
+    const core::Snapshot unpaused = twice.Burst(1).snapshot;
+    CHECK_FALSE(unpaused.paused);
+    CHECK(unpaused.simulationTick == 1);
+}
+
 TEST_CASE("other actions sent while the scene loads are dropped") {
     WaitingRig rig;
     rig.handover.SendInput({ .kind = core::ActionKind::Select });
@@ -1092,7 +1251,7 @@ u64 Record(const std::filesystem::path& slot, const std::filesystem::path& repla
     static_cast<void>(rig.Burst(TICKS));
     rig.handover.SendInput({ .kind = core::ActionKind::Pause });
     static_cast<void>(rig.Burst(burst));
-    rig.handover.SendInput({ .kind = core::ActionKind::Resume });
+    rig.handover.SendInput({ .kind = core::ActionKind::TogglePause });
     rig.handover.SendInput({ .kind = core::ActionKind::AdvanceCalendar });
     static_cast<void>(rig.Burst(burst));
     static_cast<void>(rig.Burst(burst));
@@ -1226,6 +1385,39 @@ TEST_CASE("a Pause sent while a replay plays holds once the replay ends by itsel
     CHECK_FALSE(result.snapshot.advanced);
 }
 
+TEST_CASE("a live toggle during playback changes nothing, and a focus loss is handed back when playback stops") {
+    constexpr u32 MAX_BURSTS = 1'000;
+    {
+        Recorded recorded{ "replay_live_toggle" }; // it starts unpaused and ends resumed
+        StartPlaying(recorded.rig);
+        recorded.rig.handover.SendInput({ .kind = core::ActionKind::TogglePause });
+        const BurstResult toggled = recorded.rig.Burst(1);
+        CHECK(recorded.rig.replay.Playing());
+        CHECK_FALSE(toggled.snapshot.paused);
+        CHECK(toggled.snapshot.advanced);
+        for (u32 bursts = 0; bursts < MAX_BURSTS && recorded.rig.replay.Playing() && !recorded.rig.replay.AtEnd(); ++bursts) {
+            static_cast<void>(recorded.rig.Burst(1));
+        }
+        REQUIRE(recorded.rig.replay.AtEnd());
+        const BurstResult stopped = recorded.rig.Burst(1);
+        CHECK_FALSE(recorded.rig.replay.Playing());
+        CHECK_FALSE(stopped.snapshot.paused);
+        CHECK(stopped.snapshot.advanced);
+    }
+    Recorded recorded{ "replay_live_pause" };
+    StartPlaying(recorded.rig);
+    recorded.rig.handover.SendInput({ .kind = core::ActionKind::Pause });
+    CHECK_FALSE(recorded.rig.Burst(1).snapshot.paused);
+    for (u32 bursts = 0; bursts < MAX_BURSTS && recorded.rig.replay.Playing() && !recorded.rig.replay.AtEnd(); ++bursts) {
+        static_cast<void>(recorded.rig.Burst(1));
+    }
+    REQUIRE(recorded.rig.replay.AtEnd());
+    const BurstResult stopped = recorded.rig.Burst(1);
+    CHECK_FALSE(recorded.rig.replay.Playing());
+    CHECK(stopped.snapshot.paused);
+    CHECK_FALSE(stopped.snapshot.advanced);
+}
+
 // Records a replay across a scene change into the replay file beside `slot`, the main thread answering each stage `late`
 // bursts after it shows, and ending right after a hash tick; returns the replay file's bytes.
 std::vector<std::byte> RecordAcrossChange(const SaveSlot& slot, u32 late) {
@@ -1279,7 +1471,7 @@ TEST_CASE("a Pause sent while recording during a scene change is recorded, so th
         rig.handover.SendInput({ .kind = core::ActionKind::Pause }); // the window lost its focus while leaving
         static_cast<void>(Settle(rig, asked));
         static_cast<void>(rig.Burst(TICKS));
-        rig.handover.SendInput({ .kind = core::ActionKind::Resume });
+        rig.handover.SendInput({ .kind = core::ActionKind::TogglePause });
         static_cast<void>(rig.Burst(TICKS));
         while (rig.logic.Counters().wall % core::REPLAY_HASH_TICKS != 0) {
             static_cast<void>(rig.Burst(1));

@@ -28,7 +28,7 @@ std::vector<std::byte> Recorded() {
     core::Replay replay{ CleanBuild() };
     replay.StartRecording(Start());
     const std::array<core::Action, 1> pause{ { { .kind = core::ActionKind::Pause } } };
-    const std::array<core::Action, 2> resumeAndSave{ { { .kind = core::ActionKind::Resume },
+    const std::array<core::Action, 2> resumeAndSave{ { { .kind = core::ActionKind::TogglePause },
                                                        { .kind = core::ActionKind::Save } } };
     replay.Record({ .actions = pause });
     replay.Record({});
@@ -56,7 +56,7 @@ TEST_CASE("a replay plays back its start state and each tick's actions in order"
     CHECK(sameStart);
     CHECK(Kinds(replay.Next().actions) == std::vector{ core::ActionKind::Pause });
     CHECK(replay.Next().actions.empty());
-    CHECK(Kinds(replay.Next().actions) == std::vector{ core::ActionKind::Resume, core::ActionKind::Save });
+    CHECK(Kinds(replay.Next().actions) == std::vector{ core::ActionKind::TogglePause, core::ActionKind::Save });
     CHECK(replay.AtEnd());
 }
 

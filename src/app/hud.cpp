@@ -94,7 +94,7 @@ std::optional<core::Action> DateLineClick(
     if (!inside) {
         return std::nullopt;
     }
-    return core::Action{ .kind = core::ActionKind::ToggleWorldPause };
+    return core::Action{ .kind = core::ActionKind::TogglePause };
 }
 
 Hud::Hud(std::shared_ptr<const core::Strings> strings, const gfx::TextOptions& text, const core::UiColours& colours)

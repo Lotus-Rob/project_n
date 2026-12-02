@@ -764,7 +764,7 @@ constexpr core::Vec2 BOTTOM_EDGE{ .x = 1100.0F, .y = 40.0F };
 TEST_CASE("a click in the date line pauses and does nothing else") {
     const std::optional<core::Action> inside = app::DateLineClick(app::Control::Primary, platform::Device::Mouse, MIDDLE, AREA);
     REQUIRE(inside.has_value());
-    CHECK(inside.value_or(core::Action{}).kind == core::ActionKind::ToggleWorldPause);
+    CHECK(inside.value_or(core::Action{}).kind == core::ActionKind::TogglePause);
     CHECK(app::DateLineClick(app::Control::Primary, platform::Device::Mouse, AREA.min, AREA).has_value());
     CHECK(app::DateLineClick(app::Control::Primary, platform::Device::Mouse, LAST_PIXEL, AREA).has_value());
 }

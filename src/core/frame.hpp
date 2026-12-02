@@ -410,6 +410,8 @@ struct Snapshot {
     /// Whether a calendar step runs next: the main thread shows the transition
     /// and caps its frame rate, leaving the cores to the step, until a snapshot without it arrives.
     bool transition = false;
+    /// Whether the game is paused: set by the logic on every publish; never saved, recorded or hashed.
+    bool paused = false;
     /// The scene its state needs (Simulation::Scene()): drawn only once the main thread holds it, and the ticks
     /// wait until it says so.
     SceneId scene{};
@@ -514,8 +516,7 @@ struct Event {
 
 /// What an action asks the simulation to do.
 enum class ActionKind : u8 {
-    Pause,           ///< Freeze the simulation tick.
-    Resume,          ///< Run the simulation tick again.
+    Pause,           ///< Pause the game (the window lost the focus or was minimised); nothing if paused already.
     AdvanceCalendar, ///< Let a month of world time pass: a calendar step behind a transition.
     Save,            ///< Save the game to the save file.
     Load,            ///< Load the game from the save file: a new timeline.
@@ -529,8 +530,8 @@ enum class ActionKind : u8 {
     Cast,            ///< Use the ability in the slot `slot` at the world point `point`: one per press, in a combat scene.
     SceneLeft,       ///< The main thread has played the way out of scene change `change`: never in a replay.
     SceneEntered,    ///< The main thread has played the way into scene change `change`: never in a replay.
-    /// Pause the world's clock, or resume it, in a scene that shows the world map: the simulation ignores it elsewhere.
-    ToggleWorldPause,
+    /// Pause the game, or resume it, in any scene: taken by the logic, never by the simulation.
+    TogglePause,
     /// Walk the player's cultivator to the tile under the world point `point` by the cheapest way on foot, in a scene that
     /// shows the world map: the simulation ignores it elsewhere. Recorded in replays like any press (its `point` is part of
     /// the input); it also lets go of the selection.

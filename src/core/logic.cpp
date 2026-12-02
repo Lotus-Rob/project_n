@@ -18,6 +18,30 @@ constexpr u32 Bit(ActionKind kind) {
     return 1U << std::to_underlying(kind);
 }
 
+/// Whether `action` is one of the logic's own pause actions, which the simulation never sees.
+bool Pausing(const Action& action) {
+    return action.kind == ActionKind::Pause || action.kind == ActionKind::TogglePause;
+}
+
+/// The pause after a Pause or TogglePause `kind` is taken with the game `paused` or not.
+constexpr bool PausedAfter(ActionKind kind, bool paused) {
+    return kind == ActionKind::Pause || !paused;
+}
+
+/// A gameplay or debug press a paused tick drops, as the log names it.
+struct DroppedWhilePaused {
+    ActionKind kind = ActionKind::Cast;
+    std::string_view name;
+};
+
+/// Every press a paused tick drops: gameplay and debug presses, as a pause is a full stop.
+constexpr std::array DROPPED_WHILE_PAUSED{
+    DroppedWhilePaused{ .kind = ActionKind::Cast, .name = "Cast" },
+    DroppedWhilePaused{ .kind = ActionKind::DebugBurst, .name = "DebugBurst" },
+    DroppedWhilePaused{ .kind = ActionKind::CycleScene, .name = "CycleScene" },
+    DroppedWhilePaused{ .kind = ActionKind::AdvanceCalendar, .name = "AdvanceCalendar" },
+};
+
 } // namespace
 
 Simulation::~Simulation() = default;
@@ -48,6 +72,7 @@ bool Logic::RunBurst(const TickBurst& burst, const std::stop_token& stop) {
     snapshot.scheduledNs = burst.scheduledNs;
     snapshot.advanced = m_advanced;
     snapshot.transition = m_calendar == Calendar::Published;
+    snapshot.paused = m_paused;
     snapshot.scene = m_simulation->Scene();
     snapshot.sceneChange = m_change;
     TakeSaveOutcome();
@@ -128,7 +153,12 @@ Logic::TickEnd Logic::RunTick(const std::stop_token& stop) {
         return TickEnd::EndBurst;
     }
     m_advanced = !m_paused && m_calendar == Calendar::None;
-    m_counters.Count(!m_advanced, false);
+    if (m_paused) {
+        m_counters.Count(true, DecidePaused(asked));
+    }
+    else {
+        m_counters.Count(!m_advanced, false);
+    }
     if (m_advanced) {
         const std::size_t before = m_events.size();
         m_simulation->Tick(m_counters, { .actions = m_input, .held = m_held }, m_events);
@@ -148,6 +178,22 @@ Logic::TickEnd Logic::RunTick(const std::stop_token& stop) {
         return TickEnd::EndBurst;
     }
     return m_calendar == Calendar::Requested ? TickEnd::EndBurst : TickEnd::Continue;
+}
+
+/// Hands the paused tick's Select and WalkTo actions to the simulation, logs the presses it drops, and returns whether
+/// the decision changed the state.
+bool Logic::DecidePaused(ActionSet asked) {
+    TickCounters counters = m_counters;
+    counters.Count(true, true);
+    for (const DroppedWhilePaused& dropped : DROPPED_WHILE_PAUSED) {
+        if ((asked & Bit(dropped.kind)) != 0) {
+            PN_LOG_DEBUG("dropped while paused: {} at tick {}", dropped.name, counters.wall);
+        }
+    }
+    std::erase_if(m_input, [](const Action& action) {
+        return action.kind != ActionKind::Select && action.kind != ActionKind::WalkTo;
+    });
+    return !m_input.empty() && m_simulation->Decide(counters, m_input);
 }
 
 void Logic::StartChange(const SceneFacts& next) {
@@ -182,11 +228,9 @@ bool Logic::Wait() {
         if (action.kind == ActionKind::SceneResident) {
             m_resident = action.scene;
         }
-        else if (action.kind == ActionKind::Pause || action.kind == ActionKind::Resume) {
-            m_windowPaused = action.kind == ActionKind::Pause;
-            if (!m_replay->Playing()) {
-                m_paused = m_windowPaused;
-                m_heldPausing = action.kind;
+        else if (Pausing(action)) {
+            if (!TakeWaitingPausing(action.kind)) {
+                ++dropped;
             }
         }
         else if (action.kind == ActionKind::SceneLeft || action.kind == ActionKind::SceneEntered) {
@@ -206,6 +250,22 @@ bool Logic::Wait() {
         PN_LOG_DEBUG("{} actions dropped at tick {}: the scene is changing or loading", dropped, m_counters.wall);
     }
     return !Waiting();
+}
+
+/// Takes a Pause or TogglePause sent while waiting, holding what it did for the next tick to record; returns false for a
+/// toggle dropped as a replay plays, whose pauses rule until it stops.
+bool Logic::TakeWaitingPausing(ActionKind kind) {
+    if (m_replay->Playing()) {
+        m_windowPaused = m_windowPaused || kind == ActionKind::Pause;
+        return kind == ActionKind::Pause;
+    }
+    const bool before = m_paused;
+    m_paused = PausedAfter(kind, m_paused);
+    m_windowPaused = m_paused;
+    if (m_paused != before) { // a second change undoes the first, leaving nothing to record
+        m_heldPausing = m_heldPausing ? std::nullopt : std::optional{ m_paused ? ActionKind::Pause : ActionKind::TogglePause };
+    }
+    return true;
 }
 
 bool Logic::Waiting() const {
@@ -248,17 +308,12 @@ Logic::ActionSet Logic::TakeInput() {
         return action.kind == ActionKind::SceneResident || action.kind == ActionKind::SceneLeft ||
                action.kind == ActionKind::SceneEntered;
     });
-    // A recording takes only running ticks' input: this tick records the pausing taken while the scene changed, which a
-    // replay would otherwise never see. Live input sent since comes after it, so the last still wins.
-    if (const std::optional<ActionKind> pausing = std::exchange(m_heldPausing, std::nullopt)) {
-        m_input.insert(m_input.begin(), Action{ .kind = *pausing });
-    }
+    const std::optional<ActionKind> heldPausing = std::exchange(m_heldPausing, std::nullopt);
     m_held = m_handover->ReadHeld();
-    for (const Action& action : m_input) {
-        if (action.kind == ActionKind::Pause || action.kind == ActionKind::Resume) {
-            m_windowPaused = action.kind == ActionKind::Pause;
-        }
+    if (std::ranges::contains(m_input, ActionKind::Pause, &Action::kind)) {
+        m_windowPaused = true; // the window's, kept also while a replay's input rules
     }
+    bool live = true;
     if (m_replay->Playing()) {
         // Live input is dropped while a replay plays, but for new game data, which stops it, and the request to stop it.
         if (std::ranges::any_of(m_input, [](const Action& action) { return action.kind == ActionKind::ReloadData; })) {
@@ -274,16 +329,25 @@ Logic::ActionSet Logic::TakeInput() {
             const TickInput played = m_replay->Next();
             m_input.assign(played.actions.begin(), played.actions.end());
             m_held = played.held;
+            live = false;
         }
     }
     ActionSet asked = 0;
     for (const Action& action : m_input) {
         asked |= Bit(action.kind);
-        if (action.kind == ActionKind::Pause || action.kind == ActionKind::Resume) {
-            m_paused = action.kind == ActionKind::Pause; // the last one wins
+        if (Pausing(action)) {
+            m_paused = PausedAfter(action.kind, m_paused);
         }
     }
-    if ((asked & Bit(ActionKind::AdvanceCalendar)) != 0) {
+    if (live) {
+        m_windowPaused = m_paused;
+    }
+    // A recording takes only running ticks' input: this tick records the pausing taken while the scene changed, which a
+    // replay would otherwise never see. It was taken then, so only a replay takes it again.
+    if (heldPausing) {
+        m_input.insert(m_input.begin(), Action{ .kind = *heldPausing });
+    }
+    if ((asked & Bit(ActionKind::AdvanceCalendar)) != 0 && !m_paused) {
         m_calendar = Calendar::Requested;
     }
     constexpr ActionSet ENDS_TIMELINE =
@@ -295,6 +359,7 @@ Logic::ActionSet Logic::TakeInput() {
             FinishRecording();
         }
     }
+    std::erase_if(m_input, Pausing);
     return asked;
 }
 
@@ -370,7 +435,7 @@ std::expected<void, LoadRefusal> Logic::Restore(std::span<const std::byte> state
 
 void Logic::TakeRestored(const Restored& restored) {
     m_counters = restored.counters;
-    if (restored.paused && m_replay->Playing()) { // a replay stopped since leaves the window's pausing
+    if (restored.paused && m_replay->Playing()) { // a replay stopped since leaves the live pause
         m_paused = *restored.paused;
     }
     m_calendar = restored.calendar;
@@ -498,7 +563,7 @@ void Logic::ReloadData() {
 void Logic::StopPlaying(std::string_view why) {
     PN_LOG_INFO("replay stopped at tick {} because {}; {} hash checks matched", m_counters.wall, why, m_replay->Matched());
     m_replay->StopPlaying();
-    m_paused = m_windowPaused; // the window's focus changed, perhaps, while the replay's input ruled
+    m_paused = m_windowPaused; // the window's focus may have been lost while the replay's input ruled
 }
 
 } // namespace core

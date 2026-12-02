@@ -185,7 +185,7 @@ public:
     /// lies in the portal's step area), and does nothing else. Otherwise
     /// selects what its Select actions name (nothing for a dying one), ignores Cast actions outside a combat scene (in one a
     /// Cast is Combat::Cast(): Qi, cooldown, the ability's effect; a dash moves the player in place of held movement), pauses
-    /// or resumes the world for a ToggleWorldPause in a scene showing the world map (ignored elsewhere), and for a WalkTo there
+    /// or resumes the world for a TogglePause in a scene showing the world map (ignored elsewhere), and for a WalkTo there
     /// (ignored elsewhere) lets go of the selection, wherever the point lies, and sets the player's cultivator on a route: the
     /// shortest way on foot (core::FindShortestRouteAround()), round the tile of the scene's portal unless it starts or ends
     /// there or no other way leads there, from the tile under its foot to the tile under the action's point, as a journey of
@@ -331,7 +331,7 @@ public:
         return Live().worldTicks;
     }
 
-    /// Whether the player has paused the running world (core::ActionKind::ToggleWorldPause): only in a scene showing the
+    /// Whether the player has paused the running world (core::ActionKind::TogglePause): only in a scene showing the
     /// world map. The game's world keeps its pause while other scenes run; a dev scene's world is never paused.
     [[nodiscard]] bool WorldPaused() const {
         return Live().paused;

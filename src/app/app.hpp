@@ -266,7 +266,13 @@ private:
     void RunLogic(const std::stop_token& stop, GameSetup setup);
     // Lets go of held movement, stick positions and pan when the focus goes, once, even when it came back within the poll.
     void NoteFocus(const platform::WindowState& state);
+    // Sends the logic a Pause when the window turns unfocused or minimised; an unattended run's regain undoes it.
+    void NoteWindowPause(const platform::WindowState& state);
     void HandleInput(const platform::WindowState& state);
+    // Whether nobody watches this run (`--camera-path`, `--quit-after`).
+    [[nodiscard]] bool Unattended() const {
+        return m_options.cameraPath || m_options.quitAfterNs != 0;
+    }
     void NoteDevice(const platform::InputEvent& input);
     // A quit press: the second within QUIT_CONFIRM_NS quits, the first arms the guard.
     void AskToQuit(const platform::InputEvent& input);
@@ -361,8 +367,9 @@ private:
     bool m_quit = false;
     bool m_showcase = true; // whether the arena's showcase seals are drawn (F8)
     bool m_debugSight =
-        false; // whether every tile counts as in sight, unexplored land staying under cloud (F3, `--debug-sight`)
-    bool m_paused = false;
+        false;             // whether every tile counts as in sight, unexplored land staying under cloud (F3, `--debug-sight`)
+    bool m_paused = false; // whether the window pauses the game (unfocused or minimised)
+    bool m_pausedByFocus = false; // an unattended run's pause that the focus loss made, which the regain undoes
     core::FailedFrames m_failedFrames;
     std::atomic<bool> m_logicFailed = false;
     std::mutex m_logicErrorMutex;

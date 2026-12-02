@@ -1146,7 +1146,7 @@ TEST_CASE("the clock and the pause are saved and loaded") {
     for (u64 tick = 2; tick < 2 + WALKED; ++tick) {
         Tick(saved, At(tick), {});
     }
-    const std::array<core::Action, 1> pause{ { { .kind = core::ActionKind::ToggleWorldPause } } };
+    const std::array<core::Action, 1> pause{ { { .kind = core::ActionKind::TogglePause } } };
     Tick(saved, At(2 + WALKED), { .actions = pause, .held = {} });
     REQUIRE(saved.WorldPaused());
     const std::vector<std::byte> bytes = Saved(saved);

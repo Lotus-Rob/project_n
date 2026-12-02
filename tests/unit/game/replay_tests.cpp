@@ -95,6 +95,7 @@ struct Session {
         core::Snapshot* published = handover.TakeState();
         volleys = published->volleys.size();
         transition = published->transition;
+        paused = published->paused;
         seals = test::RaisedSeals(*published).size();
         const core::SceneChange& change = published->sceneChange;
         waited = change.change == shown.change && change.stage == shown.stage ? waited + 1 : 0;
@@ -143,6 +144,7 @@ struct Session {
     std::size_t volleys = 0;   // in flight in the last snapshot published
     std::size_t seals = 0;     // raised in play in the last snapshot published
     bool transition = false;   // whether the last snapshot published showed a calendar step's transition
+    bool paused = false;       // whether the last snapshot published showed the game paused
 };
 
 // A folder of its own, removed when the test ends.
@@ -196,7 +198,8 @@ TEST_CASE("an arena with NPCs plays its replay back with every hash matching") {
         recording.Burst(1); // before the pause: a frozen tick's actions do nothing
         recording.Send(core::ActionKind::Pause);
         recording.Burst(PAUSED);
-        recording.Send(core::ActionKind::Resume);
+        REQUIRE(recording.paused);
+        recording.Send(core::ActionKind::TogglePause);
         recording.Send(core::ActionKind::AdvanceCalendar);
         recording.Burst(BURST); // ends at the request
         recording.Burst(BURST); // the month step
@@ -330,9 +333,9 @@ TEST_CASE("a recorded fight replays with every hash matching") {
 }
 
 TEST_CASE("a replay on the world scene plays back with the same hashes") {
-    // On the shipped map with its cities' 50,000 NPCs: the cultivator walks east from the start city, the world is paused, a
-    // month passes (M while paused), the world resumes and the cultivator walks on, across more than one hash window; a fresh
-    // game on the same map plays it back with every hash matching.
+    // On the shipped map with its cities' 50,000 NPCs: the cultivator walks east from the start city, the game is paused, a
+    // month passes (M pressed with the resume, so the world doesn't move before the step) and the cultivator walks on,
+    // across more than one hash window; a fresh game on the same map plays it back with every hash matching.
     constexpr u64 WALK = 40;
     constexpr u64 BURST = 7;
     constexpr u32 MAX_BURSTS = 100;
@@ -352,14 +355,15 @@ TEST_CASE("a replay on the world scene plays back with the same hashes") {
         const core::Vec2 start = FootOf(recording.host, recording.host.Player());
         recording.Hold(RIGHT);
         recording.Burst(WALK);
-        recording.Send(core::ActionKind::ToggleWorldPause);
-        recording.Burst(1);
-        REQUIRE(recording.host.WorldPaused());
+        recording.Send(core::ActionKind::TogglePause);
+        recording.Burst(BURST);
+        REQUIRE(recording.paused);
+        recording.Send(core::ActionKind::TogglePause);
         recording.Send(core::ActionKind::AdvanceCalendar);
         recording.Burst(BURST); // ends at the request
+        REQUIRE_FALSE(recording.paused);
         recording.Burst(BURST); // the month step
         REQUIRE(recording.host.WorldTicks() == game::TICKS_PER_MONTH);
-        recording.Send(core::ActionKind::ToggleWorldPause);
         recording.Burst(WALK);
         recording.Hold({});
         // To a hash tick past the first window, so the recording's last state is checked.
@@ -572,10 +576,10 @@ TEST_CASE("a replay with walk-tos on the world map plays back with the same hash
 }
 
 TEST_CASE("a replay recorded across a month's jump on a route plays back exploring the same tiles") {
-    // A walk-to east to a tile past the start city's sight, then a month step (M while paused) that carries the cultivator
-    // to the route's end in one jump: only the route's own exploring uncovers the tiles it passed, so (2, 2), within
-    // sight of the route's tiles between its ends but of neither end, is explored; a fresh game plays it back with every
-    // hash matching and the same tiles explored.
+    // A walk-to east to a tile past the start city's sight, then a pause, and a month step (M pressed with the resume, so
+    // the walk doesn't move before the step) that carries the cultivator to the route's end in one jump: only the route's
+    // own exploring uncovers the tiles it passed, so (2, 2), within sight of the route's tiles between its ends but of
+    // neither end, is explored; a fresh game plays it back with every hash matching and the same tiles explored.
     constexpr u64 BURST = 7;
     constexpr u32 MAX_BURSTS = 100;
     constexpr core::Vec2 EAST{ .x = 4.0F, .y = 0.0F }; // in tiles from the start city's
@@ -607,8 +611,10 @@ TEST_CASE("a replay recorded across a month's jump on a route plays back explori
         recording.WalkTo(target);
         recording.Burst(1);
         REQUIRE(recording.host.PlayerRoute().has_value());
-        recording.Send(core::ActionKind::ToggleWorldPause);
+        recording.Send(core::ActionKind::TogglePause);
         recording.Burst(1);
+        REQUIRE(recording.paused);
+        recording.Send(core::ActionKind::TogglePause);
         recording.Send(core::ActionKind::AdvanceCalendar);
         recording.Burst(BURST); // ends at the request
         recording.Burst(BURST); // the month step
