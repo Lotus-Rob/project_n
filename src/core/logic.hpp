@@ -197,7 +197,8 @@ public:
     /// the view is never recorded, hashed or saved. A burst whose ticks were all paused publishes only when a tick's
     /// Decide() changed the state, the view report differs from the one the last publish had (area, change, debug sight,
     /// animations), the notice changed, the scene change moved on, the data reloaded, or the pause itself changed;
-    /// otherwise the handover keeps its last snapshot, and the return value is as ever.
+    /// otherwise the handover keeps its last snapshot, and the return value is as ever. A burst while a scene change
+    /// waits, or that ran a tick that ended it early, always publishes.
     /// Returns whether the burst ended on a stall the caller expected (a step, a save, a load, a
     /// replay starting or finishing, the wait for a scene ending), so its clock restarts rather than catching up
     /// (TickClock::Restart). `stop` cuts a step short.
@@ -278,6 +279,7 @@ private:
     bool m_windowPaused = false; // the live pause: what live input last made it, also while a replay plays
     bool m_advanced = false;     // whether the simulation ran in the last tick
     bool m_idleTick = false;     // whether the last tick was paused and decided nothing
+    bool m_dataReloaded = false; // whether the data changed since the last publish
     // What the last publish was made from, which a paused burst compares before publishing again: never hashed or saved.
     struct Published {
         std::optional<ViewReport> view; // the view it was given

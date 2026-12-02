@@ -350,11 +350,9 @@ void ToggleAndHold(Rig& rig) {
     const core::Snapshot paused = rig.Burst(1).snapshot;
     CHECK(paused.paused);
     CHECK_FALSE(paused.advanced);
-    const core::Snapshot held = rig.Burst(HELD).snapshot;
-    CHECK(held.paused);
+    static_cast<void>(rig.Burst(HELD)); // idle: publishes nothing
     CHECK(rig.logic.Counters().wall == paused.wallTick + HELD);
-    CHECK(held.simulationTick == paused.simulationTick);
-    CHECK_FALSE(held.advanced);
+    CHECK(rig.logic.Counters().simulation == paused.simulationTick);
     CHECK(rig.simulation.ticks.size() == ran);
     rig.handover.SendInput({ .kind = core::ActionKind::TogglePause });
     const core::Snapshot resumed = rig.Burst(1).snapshot;
@@ -369,8 +367,8 @@ TEST_CASE("an idle paused burst doesn't publish") {
     rig.handover.SendView({ .area = AREA, .change = 1 });
     rig.handover.SendInput({ .kind = core::ActionKind::Pause });
     const u64 sequence = rig.Burst(1).snapshot.sequence;
-    static_cast<void>(rig.Burst(1)); // the view was already heard by the paused publish
     const std::size_t publishes = rig.simulation.publishes;
+    const u64 wall = rig.logic.Counters().wall;
     for (u32 burst = 0; burst < 3; ++burst) {
         rig.handover.SendView({ .area = AREA, .change = 1 }); // the same contents again
         const BurstResult result = rig.Burst(5);
@@ -378,7 +376,7 @@ TEST_CASE("an idle paused burst doesn't publish") {
         CHECK_FALSE(result.stalled);
     }
     CHECK(rig.simulation.publishes == publishes);
-    CHECK(rig.logic.Counters().wall > sequence);
+    CHECK(rig.logic.Counters().wall == wall + 15);
 }
 
 TEST_CASE("TogglePause pauses and a second resumes, in any scene") {
@@ -1072,6 +1070,9 @@ TEST_CASE("a paused burst publishes after a decision, a new view, a notice or th
         rig.handover.SendInput({ .kind = core::ActionKind::TogglePause });
         CHECK(raisedByOne(1));
         CHECK_FALSE(rig.last.paused);
+        rig.handover.SendInput({ .kind = core::ActionKind::Pause }); // the view is the one heard before
+        CHECK(raisedByOne(1));
+        CHECK(rig.last.paused);
     }
 }
 
@@ -1776,6 +1777,16 @@ TEST_CASE("ReloadData gives the simulation the data on a frozen tick that ends t
     CHECK_FALSE(result.stalled);
     CHECK(result.snapshot.wallTick == 1);
     CHECK(result.snapshot.simulationTick == 0);
+}
+
+TEST_CASE("a paused burst publishes after the data reloaded") {
+    Rig rig;
+    rig.handover.SendInput({ .kind = core::ActionKind::Pause });
+    static_cast<void>(rig.Burst(1));
+    const u64 sequence = rig.Burst(1).snapshot.sequence;
+    rig.handover.SendInput({ .kind = core::ActionKind::ReloadData, .data = NewData() });
+    CHECK(rig.Burst(1).snapshot.sequence == sequence + 1);
+    CHECK(rig.Burst(1).snapshot.sequence == sequence + 1); // and then it is old news
 }
 
 TEST_CASE("ReloadData sent while the scene loads reaches the simulation once the scene is resident") {
