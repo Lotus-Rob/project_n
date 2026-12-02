@@ -84,7 +84,7 @@ enum class StringId : u16 {     // NOLINT(performance-enum-size): data strings n
     FlyingSwords,        ///< The flying swords' name.
     PortalLabel,         ///< The label over a portal.
     DateLine,            ///< The HUD's date on the world map: `{month}` and `{day}` are filled in (FillDate()).
-    DatePaused,          ///< The mark after the date while the world is paused.
+    Paused,              ///< The pause mark: after the date on the world map, alone in other scenes.
     NoticeSaved,         ///< The notice after a save was written.
     NoticeSaveFailed,    ///< The notice after a save failed: `{reason}` is filled in (FillReason()).
     NoticeLoadFailed,    ///< The notice after a load was refused: `{reason}` is filled in.
@@ -165,7 +165,7 @@ inline constexpr std::array<std::string_view, STRINGS> STRING_NAMES{ { "cultivat
                                                                        "flying_swords",
                                                                        "portal_label",
                                                                        "date_line",
-                                                                       "date_paused",
+                                                                       "paused",
                                                                        "notice_saved",
                                                                        "notice_save_failed",
                                                                        "notice_load_failed",

@@ -184,7 +184,7 @@ portal_label:
 date_line:
   en: "Month {month}, day {day}"
   zh: "{month}月{day}日"
-date_paused:
+paused:
   en: Paused
   zh: 暂停
 

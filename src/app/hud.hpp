@@ -31,11 +31,11 @@
 
 namespace app {
 
-/// The action a press of `control` from `device` at window position `position` sends when it lands in the date line's
-/// `area`: the game's pause toggled, and nothing else (the press is the HUD's, never the world's). None for another
+/// The action a press of `control` from `device` at window position `position` sends when it lands in the pause mark's or the
+/// date line's `area`: the game's pause toggled, and nothing else (the press is the HUD's, never the world's). None for another
 /// control, a device that isn't the mouse (only it has a position), a position outside the area (its top and left edges
-/// in, its bottom and right out) or no area (no date line showing).
-[[nodiscard]] std::optional<core::Action> DateLineClick(
+/// in, its bottom and right out) or no area (neither showing).
+[[nodiscard]] std::optional<core::Action> PauseClick(
     Control control,
     platform::Device device,
     core::Vec2 position,
@@ -53,8 +53,9 @@ using TextWidth = std::function<f32(std::string_view)>;
 /// the Qi bar's text reads "Not enough Qi" in HudWarning. Every colour comes from the table, the text from the strings.
 /// With the text's outline and shadow both off, the slots' lines, over the ground, take TextInk as the labels do, as opaque
 /// as HudText is (a cooling one at the layout's `coolingInkOpacity` of that), so they read on the pale ground; the bars' words,
-/// on their bars, keep theirs. On the world map BuildDate() adds the date line at the top right, and DateLineArea() is the
-/// HUD's one clickable area: a click in it pauses or resumes the game (DateLineClick()). Every size, gap and time is
+/// on their bars, keep theirs. On the world map BuildDate() adds the date line at the top right, and DateLineArea() is a
+/// clickable area: a click in it pauses or resumes the game (PauseClick()). In any other scene BuildPauseMark() shows
+/// "Paused" in its place while paused, and PauseMarkArea() takes the click. Every size, gap and time is
 /// core::HudLayout's, the shipped one until SetEffects().
 class Hud {
 public:
@@ -96,7 +97,7 @@ public:
     );
 
     /// Appends to `lines` the date line for `calendar` on a target `width` pixels wide, and keeps its area (DateLineArea()):
-    /// the month and day counted from 1 as StringId::DateLine says, and while the game is `paused` StringId::DatePaused
+    /// the month and day counted from 1 as StringId::DateLine says, and while the game is `paused` StringId::Paused
     /// after it, in the slots' text colour. The line ends at the box's right edge, `dateInset` in from the top right; the
     /// box is `lineHeight` tall times the text scale, and as wide as `textWidth` says the line is, but never narrower than
     /// `dateWidth` times the text scale, so all the text a player sees takes the click. With no calendar (not the world
@@ -136,11 +137,29 @@ public:
     /// its full time again from the next BuildNotice(). The text lives in the HUD, valid until the next BuildQuitPrompt().
     void BuildQuitPrompt(core::StringId control, u32 width, const TextWidth& textWidth, std::vector<gfx::HudLine>& lines);
 
-    /// The date line's box from the last BuildDate(), in target pixels: what a click pauses by (DateLineClick()). None
+    /// Appends to `lines` the pause mark, StringId::Paused, when `paused`, laid out and inked as the date line is and in
+    /// its place (right-aligned, `dateInset` in from the top right), and keeps its area (PauseMarkArea()). App passes
+    /// `paused` only in a scene without a calendar, where the date line's row is free. Not paused, it appends nothing and
+    /// the area is none. The text lives in the HUD.
+    void BuildPauseMark(bool paused, u32 width, const TextWidth& textWidth, std::vector<gfx::HudLine>& lines);
+
+    /// The pause mark's box from the last BuildPauseMark(), in target pixels: what a click resumes by (PauseClick()).
+    /// None while no mark shows.
+    [[nodiscard]] std::optional<core::Rect> PauseMarkArea() const;
+
+    /// The date line's box from the last BuildDate(), in target pixels: what a click pauses by (PauseClick()). None
     /// while no date line shows.
     [[nodiscard]] std::optional<core::Rect> DateLineArea() const;
 
 private:
+    // Appends the date line's or the pause mark's `text` at the top right and returns its box.
+    core::Rect AppendTopRight(
+        const std::string& text,
+        u32 width,
+        const TextWidth& textWidth,
+        std::vector<gfx::HudLine>& lines
+    ) const;
+
     // The text of `string` in the HUD's language.
     [[nodiscard]] const std::string& Text(core::StringId string) const;
 
@@ -153,6 +172,7 @@ private:
     // Each line's text, the bars' first: kept from frame to frame, so a frame allocates nothing once they have grown.
     std::array<std::string, 2 + core::SLOTS> m_texts{};
     std::optional<core::Rect> m_dateArea = std::nullopt;
+    std::optional<core::Rect> m_markArea = std::nullopt;
     std::string m_date; // the date line's text, kept likewise
     std::string m_seconds;
     // One row of the notice's text: its bytes of its NoticeLayout's text and where it starts, centred.

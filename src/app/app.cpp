@@ -53,7 +53,7 @@ constexpr std::array ACTION_CONTROLS{
     ActionControl{ .control = Control::AdvanceCalendar,
                    .kind = core::ActionKind::AdvanceCalendar,
                    .asked = "a month asked to pass" },
-    ActionControl{ .control = Control::PauseWorld,
+    ActionControl{ .control = Control::Pause,
                    .kind = core::ActionKind::TogglePause,
                    .asked = "the pause asked for by a key or button" },
     ActionControl{ .control = Control::Save, .kind = core::ActionKind::Save, .asked = "a save asked for" },
@@ -682,10 +682,14 @@ void App::HandleInput(const platform::WindowState& state) {
             continue;
         }
         else if (
-            const std::optional<core::Action> pause =
-                DateLineClick(control->control, input.device, control->position, m_hud.DateLineArea())
+            const std::optional<core::Action> pause = PauseClick(
+                control->control,
+                input.device,
+                control->position,
+                m_hud.PauseMarkArea() ? m_hud.PauseMarkArea() : m_hud.DateLineArea()
+            )
         ) {
-            PN_LOG_INFO("the pause asked for by the date line");
+            PN_LOG_INFO("the pause asked for by a click on the date line or the pause mark");
             m_windowPause.Toggled();
             m_handover.SendInput(*pause);
         }
@@ -1037,6 +1041,12 @@ std::expected<void, Failure> App::Present(const platform::WindowState& state) {
             m_hud.BuildDate(
                 drawn.calendar,
                 drawn.paused,
+                static_cast<u32>(std::max(state.width, 0)),
+                [this](std::string_view text) { return m_renderer.HudLineWidth(text); },
+                m_hudLines
+            );
+            m_hud.BuildPauseMark(
+                drawn.paused && !drawn.calendar,
                 static_cast<u32>(std::max(state.width, 0)),
                 [this](std::string_view text) { return m_renderer.HudLineWidth(text); },
                 m_hudLines

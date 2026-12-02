@@ -60,7 +60,7 @@ TEST_CASE("the first binding on the device in use is the one a control is found 
     CHECK(bindings.InputFor(app::Control::Movement, platform::Device::Keyboard) == InputCode::KeySpace);
     CHECK(bindings.InputFor(app::Control::Confirm, platform::Device::Keyboard) == InputCode::KeyEnter);
     CHECK(bindings.InputFor(app::Control::Confirm, platform::Device::Gamepad) == InputCode::PadSouth);
-    CHECK(bindings.InputFor(app::Control::PauseWorld, platform::Device::Gamepad) == InputCode::PadBack);
+    CHECK(bindings.InputFor(app::Control::Pause, platform::Device::Gamepad) == InputCode::PadBack);
     CHECK_FALSE(bindings.InputFor(app::Control::Primary, platform::Device::Gamepad).has_value());
 }
 
