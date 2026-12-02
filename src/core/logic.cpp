@@ -52,8 +52,10 @@ bool Logic::RunBurst(const TickBurst& burst, const std::stop_token& stop) {
     if (burst.ticks > 0 && Waiting()) {
         end = Wait() ? TickEnd::Stall : TickEnd::EndBurst;
     }
+    bool idle = true; // whether every tick was paused and decided nothing
     for (u64 tick = 0; tick < burst.ticks && end == TickEnd::Continue; ++tick) {
         end = RunTick(stop);
+        idle = idle && end == TickEnd::Continue && m_idleTick;
         if (end == TickEnd::Continue && Waiting()) {
             end = TickEnd::EndBurst; // the next burst waits for the new scene
         }
@@ -63,6 +65,20 @@ bool Logic::RunBurst(const TickBurst& burst, const std::stop_token& stop) {
     if (m_calendar == Calendar::Requested) {
         m_calendar = Calendar::Published;
     }
+    TakeSaveOutcome();
+    const std::optional<ViewReport> view = m_handover->ReadView();
+    if (idle && !Waiting() && m_paused && m_lastPublished && m_lastPublished->paused && m_lastPublished->view == view &&
+        m_lastPublished->noticeSerial == m_notice.serial && m_lastPublished->stage == m_change.stage &&
+        m_lastPublished->change == m_change.change) {
+        return end == TickEnd::Stall; // nothing the main thread would draw differs: it keeps the snapshot it holds
+    }
+    m_lastPublished = Published{
+        .view = view,
+        .noticeSerial = m_notice.serial,
+        .stage = m_change.stage,
+        .change = m_change.change,
+        .paused = m_paused,
+    };
     // Field by field: assigning a whole Snapshot would free the instance and batch buffers' capacity.
     Snapshot& snapshot = m_handover->Writing();
     snapshot.wallTick = m_counters.wall;
@@ -75,7 +91,6 @@ bool Logic::RunBurst(const TickBurst& burst, const std::stop_token& stop) {
     snapshot.paused = m_paused;
     snapshot.scene = m_simulation->Scene();
     snapshot.sceneChange = m_change;
-    TakeSaveOutcome();
     snapshot.notice = m_notice;
     if (m_change.stage == SceneStage::Running) {
         snapshot.sceneChange.from = m_simulation->Current();
@@ -101,7 +116,6 @@ bool Logic::RunBurst(const TickBurst& burst, const std::stop_token& stop) {
     snapshot.selected.reset();
     // A view of the old scene, taken before the swap, would cull the new one round where the old camera was.
     std::optional<Rect> culled = std::nullopt;
-    const std::optional<ViewReport> view = m_handover->ReadView();
     if (view && view->change == ShownChange(snapshot.sceneChange)) {
         culled = view->area;
     }
@@ -116,6 +130,7 @@ bool Logic::RunBurst(const TickBurst& burst, const std::stop_token& stop) {
 Logic::TickEnd Logic::RunTick(const std::stop_token& stop) {
     PN_PROFILE_ZONE();
     m_advanced = false;
+    m_idleTick = false;
     if (m_calendar == Calendar::Published) {
         m_counters.Count(true, true);
         m_simulation->AdvanceCalendar(m_counters, *m_jobs, stop);
@@ -154,7 +169,9 @@ Logic::TickEnd Logic::RunTick(const std::stop_token& stop) {
     }
     m_advanced = !m_paused && m_calendar == Calendar::None;
     if (m_paused) {
-        m_counters.Count(true, DecidePaused(asked));
+        const bool changed = DecidePaused(asked);
+        m_counters.Count(true, changed);
+        m_idleTick = !changed;
     }
     else {
         m_counters.Count(!m_advanced, false);

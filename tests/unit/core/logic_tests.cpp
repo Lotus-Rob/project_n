@@ -216,10 +216,12 @@ struct Unstarted {
     BurstResult Burst(u64 ticks) {
         const bool stalled = logic.RunBurst({ .ticks = ticks, .scheduledNs = SCHEDULED_NS });
         core::Snapshot* published = handover.TakeState();
-        REQUIRE(published != nullptr);
-        BurstResult result{ .stalled = stalled, .snapshot = *published };
+        if (published == nullptr) {
+            return { .stalled = stalled, .snapshot = last }; // a paused burst that changed nothing publishes nothing
+        }
+        last = *published;
         handover.ReturnState(published);
-        return result;
+        return { .stalled = stalled, .snapshot = last };
     }
 
     // Answers `snapshot` as App does with a scene it loads at once: reports its scene resident when it is new, and the
@@ -242,6 +244,7 @@ struct Unstarted {
     core::Replay replay;
     core::Logic logic{ handover, simulation, jobs, saves, replays, replay, PublishedClock };
     core::SceneReports reports{};
+    core::Snapshot last{};                                // the snapshot Burst() took last
     std::optional<core::SceneId> reported = std::nullopt; // the scene Answer() reported resident last
 };
 
@@ -349,7 +352,7 @@ void ToggleAndHold(Rig& rig) {
     CHECK_FALSE(paused.advanced);
     const core::Snapshot held = rig.Burst(HELD).snapshot;
     CHECK(held.paused);
-    CHECK(held.wallTick == paused.wallTick + HELD);
+    CHECK(rig.logic.Counters().wall == paused.wallTick + HELD);
     CHECK(held.simulationTick == paused.simulationTick);
     CHECK_FALSE(held.advanced);
     CHECK(rig.simulation.ticks.size() == ran);
@@ -358,6 +361,24 @@ void ToggleAndHold(Rig& rig) {
     CHECK_FALSE(resumed.paused);
     CHECK(resumed.advanced);
     CHECK(resumed.simulationTick == paused.simulationTick + 1);
+}
+
+TEST_CASE("an idle paused burst doesn't publish") {
+    constexpr core::Rect AREA{ .min = { .x = 0.0F, .y = 0.0F }, .max = { .x = 100.0F, .y = 100.0F } };
+    Rig rig;
+    rig.handover.SendView({ .area = AREA, .change = 1 });
+    rig.handover.SendInput({ .kind = core::ActionKind::Pause });
+    const u64 sequence = rig.Burst(1).snapshot.sequence;
+    static_cast<void>(rig.Burst(1)); // the view was already heard by the paused publish
+    const std::size_t publishes = rig.simulation.publishes;
+    for (u32 burst = 0; burst < 3; ++burst) {
+        rig.handover.SendView({ .area = AREA, .change = 1 }); // the same contents again
+        const BurstResult result = rig.Burst(5);
+        CHECK(result.snapshot.sequence == sequence);
+        CHECK_FALSE(result.stalled);
+    }
+    CHECK(rig.simulation.publishes == publishes);
+    CHECK(rig.logic.Counters().wall > sequence);
 }
 
 TEST_CASE("TogglePause pauses and a second resumes, in any scene") {
@@ -858,9 +879,10 @@ TEST_CASE("a Pause sent while the scene loads holds once it is resident") {
     static_cast<void>(rig.Burst(1));
     rig.handover.SendInput({ .kind = core::ActionKind::SceneResident, .scene = OTHER_SCENE });
     static_cast<void>(rig.Burst(1));
-    const core::Snapshot snapshot = rig.Burst(1).snapshot;
-    CHECK(snapshot.wallTick == 1);
-    CHECK(snapshot.simulationTick == 0);
+    const core::Snapshot snapshot = rig.Burst(1).snapshot; // idle: the one it holds
+    CHECK(snapshot.paused);
+    CHECK(rig.logic.Counters().wall == 1);
+    CHECK(rig.logic.Counters().simulation == 0);
 }
 
 TEST_CASE("a toggle sent during a scene change is taken") {
@@ -871,8 +893,8 @@ TEST_CASE("a toggle sent during a scene change is taken") {
     static_cast<void>(rig.Burst(1));
     const core::Snapshot snapshot = rig.Burst(1).snapshot;
     CHECK(snapshot.paused);
-    CHECK(snapshot.wallTick == 1);
-    CHECK(snapshot.simulationTick == 0);
+    CHECK(rig.logic.Counters().wall == 1);
+    CHECK(rig.logic.Counters().simulation == 0);
 
     WaitingRig twice;
     twice.handover.SendInput({ .kind = core::ActionKind::TogglePause });
@@ -1012,6 +1034,55 @@ TEST_CASE("a refused load read from the backup names the backup") {
     CHECK(logged.contains(
         std::format("save not loaded: {}: the recorder rejects loads", core::PathText(core::BackupOf(slot.File())))
     ));
+}
+
+TEST_CASE("a paused burst publishes after a decision, a new view, a notice or the pause changing") {
+    constexpr core::Rect AREA{ .min = { .x = 0.0F, .y = 0.0F }, .max = { .x = 100.0F, .y = 100.0F } };
+    constexpr core::Rect OTHER_AREA{ .min = { .x = 10.0F, .y = 0.0F }, .max = { .x = 110.0F, .y = 100.0F } };
+    const SaveSlot slot{ "paused_publish" };
+    Rig rig(slot.File());
+    rig.handover.SendView({ .area = AREA, .change = 1 });
+    rig.handover.SendInput({ .kind = core::ActionKind::Pause });
+    static_cast<void>(rig.Burst(1));
+    u64 sequence = rig.Burst(1).snapshot.sequence;
+    const auto raisedByOne = [&](u64 ticks) {
+        const u64 now = rig.Burst(ticks).snapshot.sequence;
+        const bool raised = now == sequence + 1;
+        sequence = now;
+        return raised;
+    };
+    SUBCASE("a decision that changed the state") {
+        rig.simulation.decideChanges = true;
+        rig.handover.SendInput({ .kind = core::ActionKind::Select, .target = core::StableId{ 1 } });
+        CHECK(raisedByOne(1));
+    }
+    SUBCASE("a new view") {
+        rig.handover.SendView({ .area = OTHER_AREA, .change = 1 });
+        CHECK(raisedByOne(1));
+    }
+    SUBCASE("a notice") {
+        rig.handover.SendInput({ .kind = core::ActionKind::Save });
+        CHECK(raisedByOne(1));
+        REQUIRE(rig.jobs.WaitForBackground());
+        CHECK(raisedByOne(2));
+        CHECK(rig.last.notice.kind == core::NoticeKind::Saved);
+        CHECK(rig.Burst(2).snapshot.sequence == sequence); // and then it is old news
+    }
+    SUBCASE("the pause") {
+        rig.handover.SendInput({ .kind = core::ActionKind::TogglePause });
+        CHECK(raisedByOne(1));
+        CHECK_FALSE(rig.last.paused);
+    }
+}
+
+TEST_CASE("a running burst publishes every time") {
+    Rig rig;
+    u64 sequence = rig.Burst(1).snapshot.sequence;
+    for (u32 burst = 0; burst < 3; ++burst) {
+        const u64 now = rig.Burst(burst).snapshot.sequence; // an empty burst too
+        CHECK(now == sequence + 1);
+        sequence = now;
+    }
 }
 
 TEST_CASE("a finished save puts a Saved notice in the next snapshot") {

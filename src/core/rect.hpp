@@ -14,6 +14,9 @@ struct Rect {
     Vec2 min{};
     /// The bottom-right corner.
     Vec2 max{};
+
+    /// Whether both corners are equal.
+    [[nodiscard]] friend constexpr bool operator==(const Rect&, const Rect&) = default;
 };
 
 /// Whether `point` lies within `area`, its edges included; a point with a NaN coordinate never does.
