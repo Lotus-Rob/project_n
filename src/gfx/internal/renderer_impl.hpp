@@ -238,7 +238,7 @@ struct Renderer::Impl {
     /// The text meshes' key for `shown`.
     [[nodiscard]] TextKey TextKeyOf(const Shown& shown) const;
     /// Lays out the HUD's lines and the texts into meshVertices and meshRuns, and the health bars' opacities into
-    /// barsShown, from nothing for a capture; nothing unless the glyph pages were made (`pagesMade`). Sets textSettled.
+    /// barsShown, from nothing for a capture; nothing unless the glyph pages were made (`pagesMade`). Sets textLaid.
     void LayTexts(const Shown& shown, core::Jobs& jobs, bool pagesMade);
     /// Places the overlay's sprites and the trails into volleyDrawing at the render time: the HUD's bars, then the bursts,
     /// health bars (as barsShown says) and swords; none while the scene's sprites aren't in.
@@ -410,7 +410,7 @@ struct Renderer::Impl {
     u64 glowVersion = 0;
     HeldUpload<u64> glowUploaded{};
     bool reduceFlashing = false;
-    bool textSettled = false; // the last LayTexts()' labels and captions stood still, so it repeats while its key holds
+    TextHold textLaid{}; // how the last LayTexts() left its labels and captions (its keyHeld and standalone unused)
     /// Counts each change to a setting the frame's uploads are built from (SetTextOptions(), SetUiColours(), SetEffects(),
     /// SetSeals(), SetNames(), SetWorld(), SetReduceFlashing()), so a change lays them out again.
     u64 lookVersion = 0;

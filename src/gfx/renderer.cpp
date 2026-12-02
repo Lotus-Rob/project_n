@@ -264,10 +264,11 @@ std::expected<void, core::Error> Renderer::Impl::Upload(SDL_GPUCommandBuffer* co
     const bool held = Holds(snapshot.scene);
     const bool newInstances = !uploaded.Holds(snapshot.sequence) && held;
     std::expected<void, core::Error> glyphs = MakeGlyphPages();
-    // A frame repeats the last one's texts only once their labels and captions stand still, as they move by the frame
-    // clock, which no key holds; a capture lays out its own from nothing each time, so one repeats another.
     const TextKey textKey = TextKeyOf(shown);
-    const bool newTexts = !glyphs || !textUploaded.Holds(textKey) || !(textKey.standalone || textSettled);
+    TextHold hold = textLaid;
+    hold.keyHeld = glyphs.has_value() && textUploaded.Holds(textKey);
+    hold.standalone = textKey.standalone;
+    const bool newTexts = !RepeatsTexts(hold);
     if (newTexts) {
         LayTexts(shown, jobs, glyphs.has_value());
     }
@@ -444,7 +445,7 @@ void Renderer::Impl::LayTexts(const Shown& shown, core::Jobs& jobs, bool pagesMa
     meshVertices.clear();
     meshRuns.clear();
     barsShown.clear();
-    textSettled = false;
+    textLaid = { .labelsWaiting = true }; // without glyph pages nothing is laid out, so nothing repeats
     // The HUD first in both buffers, so an overflow drops the world's texts and effects, never it.
     openRun = 0;
     if (pagesMade) {
@@ -454,8 +455,9 @@ void Renderer::Impl::LayTexts(const Shown& shown, core::Jobs& jobs, bool pagesMa
     openRun = hudRuns;
     if (pagesMade) {
         PlaceTexts(shown, jobs);
-        // A label waiting its turn is laid out on a later frame, so the texts aren't done until none waits.
-        textSettled = labels.Settled() && captionFades.Settled() && waitingLabels.empty();
+        textLaid = { .labelsSettled = labels.Settled(),
+                     .captionsSettled = captionFades.Settled(),
+                     .labelsWaiting = !waitingLabels.empty() };
     }
 }
 

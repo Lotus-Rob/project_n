@@ -73,6 +73,70 @@ TEST_CASE("a buffer held for fewer quads isn't held for more") {
     CHECK_FALSE(indices.Holds(128));
 }
 
+TEST_CASE("a frame repeats the texts it holds only when they were laid out from its inputs and stand still") {
+    struct Case {
+        const char* why;
+        gfx::TextHold hold;
+        bool repeats;
+    };
+    // Each sample after the first changes one thing about texts at rest in a frame of the game.
+    const std::array cases{
+        Case{ .why = "at rest",
+              .hold = { .keyHeld = true,
+                        .standalone = false,
+                        .labelsSettled = true,
+                        .captionsSettled = true,
+                        .labelsWaiting = false },
+              .repeats = true },
+        Case{ .why = "laid out from other inputs",
+              .hold = { .keyHeld = false,
+                        .standalone = false,
+                        .labelsSettled = true,
+                        .captionsSettled = true,
+                        .labelsWaiting = false },
+              .repeats = false },
+        Case{ .why = "a label still on its way",
+              .hold = { .keyHeld = true,
+                        .standalone = false,
+                        .labelsSettled = false,
+                        .captionsSettled = true,
+                        .labelsWaiting = false },
+              .repeats = false },
+        Case{ .why = "a caption still fading in",
+              .hold = { .keyHeld = true,
+                        .standalone = false,
+                        .labelsSettled = true,
+                        .captionsSettled = false,
+                        .labelsWaiting = false },
+              .repeats = false },
+        Case{ .why = "a label waiting its turn",
+              .hold = { .keyHeld = true,
+                        .standalone = false,
+                        .labelsSettled = true,
+                        .captionsSettled = true,
+                        .labelsWaiting = true },
+              .repeats = false },
+        Case{ .why = "a capture, whatever moves",
+              .hold = { .keyHeld = true,
+                        .standalone = true,
+                        .labelsSettled = false,
+                        .captionsSettled = false,
+                        .labelsWaiting = true },
+              .repeats = true },
+        Case{ .why = "a capture from other inputs",
+              .hold = { .keyHeld = false,
+                        .standalone = true,
+                        .labelsSettled = true,
+                        .captionsSettled = true,
+                        .labelsWaiting = false },
+              .repeats = false },
+    };
+    for (const Case& sample : cases) {
+        INFO(sample.why);
+        CHECK(gfx::RepeatsTexts(sample.hold) == sample.repeats);
+    }
+}
+
 TEST_CASE("a capture whose upload failed is cancelled and fails with the upload's error") {
     bool cancelled = false;
     bool drawn = false;
