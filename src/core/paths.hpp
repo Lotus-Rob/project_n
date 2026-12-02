@@ -90,6 +90,11 @@ private:
     std::optional<u32> avoid = std::nullopt
 );
 
+/// FindShortestRoute() round `avoid`, or over it when no other way leads to `target`: the route avoiding it when there is
+/// one, else the route FindShortestRoute() takes without avoiding anything. The search over it runs only when the avoided
+/// tile turned the first back, so a target out of reach either way costs one search.
+[[nodiscard]] std::vector<u32> FindShortestRouteAround(const WorldMap& map, u32 from, u32 target, u32 avoid);
+
 /// The distance maps to the map's cities, each built on first use and kept. Not thread-safe: Warm before any parallel
 /// reads.
 class Paths {
