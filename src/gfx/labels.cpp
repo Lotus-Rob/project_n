@@ -57,7 +57,12 @@ std::span<const PlacedLabel> LabelPass::Place(
     Centre(labels);
     m_placed.clear();
     FadeGone(step);
+    m_resting = true;
     Fade(labels, step, scale, first);
+    m_settled = m_resting && m_gone.empty();
+    for (std::size_t index = 0; m_settled && index < labels.size(); ++index) {
+        m_settled = !m_seenOf[index]->fresh && KeptOf(*m_seenOf[index]) == m_kept[index];
+    }
     // Once faded out, a gone label has nothing left to draw, so the pass holds only what is on the screen.
     std::erase_if(m_seen, [this](const auto& entry) { return entry.second.frame != m_frame && entry.second.opacity <= 0.0F; });
     return m_placed;
@@ -68,6 +73,15 @@ std::span<const PlacedLabel> LabelPass::Place(
 std::optional<core::Vec2> LabelPass::Anchor(core::StableId entity) const {
     const auto seen = m_seen.find(entity);
     return seen == m_seen.end() || seen->second.frame != m_frame ? std::nullopt : seen->second.anchor;
+}
+
+LabelPass::Kept LabelPass::KeptOf(const Seen& seen) {
+    return { .stack = seen.stack,
+             .over = seen.over,
+             .drawnOver = seen.drawnOver,
+             .shown = seen.opacity > 0.0F,
+             .count = seen.count,
+             .previous = seen.previous };
 }
 
 void LabelPass::Begin(std::span<const LabelInput> labels, u32 width, u32 height) {
@@ -81,6 +95,8 @@ void LabelPass::Begin(std::span<const LabelInput> labels, u32 width, u32 height)
         entry->second.last = labels[index];
         m_seenOf[index] = &entry->second;
     }
+    m_kept.resize(labels.size());
+    std::ranges::transform(m_seenOf, m_kept.begin(), [](const Seen* seen) { return KeptOf(*seen); });
     // Only boxes on the screen go in: one past its edge is in the edge cells.
     const auto cells = [](u32 pixels) {
         return std::max(static_cast<std::size_t>(std::ceil(static_cast<f32>(pixels) / LABEL_GRID_PIXELS)), std::size_t{ 1 });
@@ -302,6 +318,8 @@ void LabelPass::Fade(std::span<const LabelInput> labels, f32 step, f32 scale, bo
         const f32 target = head && label.complete && Readable(label.pixels, scale) ? 1.0F : 0.0F;
         seen.opacity = seen.fresh && first ? target : Toward(seen.opacity, target, step);
         seen.drawn = drawnAt;
+        // A later clock would move one still on its way, whatever this Place() left unchanged.
+        m_resting = m_resting && seen.opacity >= target && seen.opacity <= target && seen.change >= 1.0F && seen.glide <= 0.0F;
         if (head || seen.opacity > 0.0F) {
             m_placed.push_back(
                 { .input = index,
@@ -582,6 +600,7 @@ u32 WidestCount(u32 count) {
 
 void CaptionFades::Begin(f64 clock) {
     ++m_frame;
+    m_settled = true;
     m_step = static_cast<f32>(std::max(clock - m_clock.value_or(clock), 0.0)) / LABEL_FADE_SECONDS;
     m_clock = clock;
 }
@@ -599,6 +618,7 @@ f32 CaptionFades::Opacity(core::StringId string, bool complete) {
         fade.opacity = Toward(fade.opacity, 1.0F, m_step);
     }
     fade.frame = m_frame;
+    m_settled = m_settled && fade.opacity >= 1.0F;
     return fade.opacity;
 }
 

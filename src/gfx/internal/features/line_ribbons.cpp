@@ -66,7 +66,7 @@ std::expected<LineRibbonRenderer, core::Error> LineRibbonRenderer::Create(
     return renderer;
 }
 
-std::expected<void, core::Error> LineRibbonRenderer::Upload(SDL_GPUCopyPass* copy, u64 version, f32 rimStart) {
+std::expected<void, core::Error> LineRibbonRenderer::Upload(CopyPass& copy, u64 version, f32 rimStart) {
     PN_PROFILE_ZONE();
     if (std::expected<void, core::Error> filled = m_indices.Upload(copy); !filled) {
         return std::unexpected{ std::move(filled.error()) };

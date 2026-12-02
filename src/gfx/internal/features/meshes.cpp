@@ -76,7 +76,7 @@ Gpu<SDL_GPUBuffer> CreateMeshBuffer(SDL_GPUDevice* device, SDL_GPUBufferUsageFla
 
 bool CopyToBuffer(
     SDL_GPUDevice* device,
-    SDL_GPUCopyPass* copy,
+    CopyPass& copy,
     SDL_GPUTransferBuffer* transfer,
     SDL_GPUBuffer* buffer,
     std::span<const std::byte> bytes,
@@ -93,7 +93,8 @@ bool CopyToBuffer(
     SDL_GPUBufferRegion destination{};
     destination.buffer = buffer;
     destination.size = static_cast<u32>(bytes.size());
-    SDL_UploadToGPUBuffer(copy, &source, &destination, cycle);
+    SDL_UploadToGPUBuffer(copy.pass, &source, &destination, cycle);
+    ++copy.copies;
     return true;
 }
 
@@ -137,7 +138,7 @@ std::expected<MeshRenderer, core::Error> MeshRenderer::Create(SDL_GPUDevice* dev
     return renderer;
 }
 
-std::expected<std::size_t, core::Error> MeshRenderer::Upload(SDL_GPUCopyPass* copy, std::span<const MeshVertex> vertices) {
+std::expected<std::size_t, core::Error> MeshRenderer::Upload(CopyPass& copy, std::span<const MeshVertex> vertices) {
     PN_PROFILE_ZONE();
     if (std::expected<void, core::Error> filled = m_indices.Upload(copy); !filled) {
         m_quads = 0; // nothing draws from indices no submitted frame filled

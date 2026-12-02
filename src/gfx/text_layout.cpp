@@ -602,6 +602,10 @@ std::span<const GlyphUpload> TextLayout::Pending() const {
     return m_impl->pending;
 }
 
+u64 TextLayout::Landings() const {
+    return m_impl->landings;
+}
+
 void TextLayout::Uploaded(std::size_t count) {
     PN_ASSERT(count <= m_impl->pending.size(), "more glyph fields uploaded than were pending");
     m_impl->pending.erase(m_impl->pending.begin(), m_impl->pending.begin() + static_cast<std::ptrdiff_t>(count));

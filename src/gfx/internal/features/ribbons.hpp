@@ -62,7 +62,7 @@ public:
     /// Copies `vertices` (whole quads, QUAD_VERTICES each) into the vertex buffer in `copy`, cycling it, and the quad
     /// indices too until a submitted frame holds them. Returns how many quads didn't fit (past MAX_RIBBON_QUADS) and aren't
     /// drawn. Fails when a transfer buffer can't be mapped; then nothing is drawn until an upload succeeds.
-    [[nodiscard]] std::expected<std::size_t, core::Error> Upload(SDL_GPUCopyPass* copy, std::span<const RibbonVertex> vertices);
+    [[nodiscard]] std::expected<std::size_t, core::Error> Upload(CopyPass& copy, std::span<const RibbonVertex> vertices);
 
     /// The command buffer holding the last Upload() was `submitted`, or failed to be, or was cancelled.
     void Submitted(bool submitted) {

@@ -1353,6 +1353,248 @@ TEST_CASE("the HUD at zoom 1, one slot cooling down") {
     CompareWithReference(drawn, "hud_zoom_one");
 }
 
+// A frame repeated unchanged, as a paused game draws it, copies nothing to the GPU; one whose inputs changed copies what
+// they build, and draws as a renderer drawing it first would.
+
+/// A frame to draw: a snapshot as a view shows it, with the main thread's texts, the HUD and the target cursor's tile.
+struct Shot {
+    std::string_view why;
+    const core::Snapshot* snapshot = nullptr;
+    gfx::View view{};
+    std::span<const core::TextItem> extra{};
+    gfx::HudDraw hud{};
+    std::optional<core::Vec2> cursor = std::nullopt;
+    u32 width = WIDTH;
+    u32 height = HEIGHT;
+};
+
+gfx::Image Drawn(gfx::Renderer& renderer, const Shot& shot, core::Jobs& jobs) {
+    renderer.SetTargetTile(shot.cursor);
+    return Captured(renderer, *shot.snapshot, shot.view, jobs, shot.width, shot.height, shot.extra, shot.hud);
+}
+
+/// Each of `shots` after the first, drawn by one renderer straight after the shot before it, matches the same shot drawn
+/// by a renderer that drew nothing before: no upload the renderer kept from the shot before shows. Each shot must look
+/// different from the one before, or nothing is checked.
+void CheckEachDrawnAsFirst(platform::Window& window, core::SceneId scene, core::Jobs& jobs, std::span<const Shot> shots) {
+    // One renderer holds the window at a time: each first drawing's is gone before the next is made.
+    std::vector<gfx::Image> first;
+    for (const Shot& shot : shots.subspan(1)) {
+        gfx::Renderer fresh = RendererFor(window, scene, jobs);
+        first.push_back(Drawn(fresh, shot, jobs));
+    }
+    gfx::Renderer kept = RendererFor(window, scene, jobs);
+    gfx::Image before = Drawn(kept, shots.front(), jobs);
+    for (std::size_t index = 1; index < shots.size(); ++index) {
+        const Shot& shot = shots[index];
+        INFO(shot.why);
+        const gfx::Image after = Drawn(kept, shot, jobs);
+        CHECK(kept.LastUploads() > 0);
+        REQUIRE(gfx::DifferingPixels(before, first.at(index - 1), 0) > 0);
+        CHECK(gfx::DifferingPixels(after, first.at(index - 1), 0) == 0);
+        before = after;
+    }
+}
+
+/// The world the cultivator set out on to the tile FOG_UNCOVER_TILES east of the capital, FOG_UNCOVER_TICKS in, published
+/// culled to `camera`'s view between the two on a FULL_HD_WIDTH by FULL_HD_HEIGHT picture as the game sends it, and its fog
+/// snapped to it: the map, its clouds, the route and the travellers' labels.
+struct WorldMidRoute {
+    std::shared_ptr<const core::WorldMap> map = test::ShippedWorld();
+    core::Vec2 target = map->StartCentre() + core::Vec2{ .x = FOG_UNCOVER_TILES * map->TileSize(), .y = 0.0F };
+    gfx::Camera camera{ .centre = map->StartCentre() + ((target - map->StartCentre()) * static_cast<f32>(HALFWAY)),
+                        .zoom = LABELS_ZOOM };
+    core::Snapshot snapshot;
+    app::FogFade fog;
+
+    explicit WorldMidRoute(core::Jobs& jobs) {
+        const std::shared_ptr<const core::Manifest> manifest = test::TestManifest();
+        game::Host host(manifest, game::WORLD_SCENE, test::ShippedData());
+        host.SetAnimations(test::ShippedAnimations(*manifest));
+        std::vector<core::Event> events; // the hits the ticks start, which no picture shows
+        const std::array<core::Action, 1> walk{ { { .kind = core::ActionKind::WalkTo, .point = target } } };
+        for (u64 tick = 1; tick <= FOG_UNCOVER_TICKS; ++tick) {
+            const core::TickInput input = tick == 1 ? core::TickInput{ .actions = walk, .held = {} } : core::TickInput{};
+            host.Tick({ .wall = tick, .simulation = tick, .state = tick }, input, events);
+        }
+        REQUIRE(host.PlayerRoute().has_value());
+        snapshot = Published(
+            host,
+            jobs,
+            FOG_UNCOVER_TICKS,
+            app::CullArea(camera, static_cast<i32>(FULL_HD_WIDTH), static_cast<i32>(FULL_HD_HEIGHT))
+        );
+        REQUIRE(snapshot.worldMap);
+        REQUIRE_FALSE(snapshot.route.empty());
+        fog.Update(snapshot, *map, 0.0F, test::ShippedWorldLook(*manifest, *map).fog.fadeSeconds);
+    }
+};
+
+/// The arena SINCE_SWORDS ticks after the flying swords' cast, close up among the foxes, with a damage number, a HUD line
+/// and a HUD bar: a raised seal, swords and their trails, labels, texts from the main thread and the HUD.
+struct ArenaMidVolley {
+    static constexpr u64 SINCE_SWORDS = 30; // a ring stands and its first swords leave: trails, the seal and labels all show
+    core::Snapshot snapshot;
+    gfx::View view{ .camera = { .centre = AMONG_THE_FOXES, .zoom = gfx::MAX_ZOOM }, .showcase = false };
+    std::array<core::TextItem, 1> number{
+        { { .kind = core::TextKind::Number, .value = 42, .previous = AMONG_THE_FOXES, .current = AMONG_THE_FOXES } }
+    };
+    std::array<gfx::HudLine, 1> lines{
+        { { .text = "Qi", .topLeft = { .x = 20.0F, .y = 20.0F }, .colour = core::TEXT_WHITE } }
+    };
+    std::array<gfx::HudBar, 1> bars{ { { .topLeft = { .x = 20.0F, .y = 60.0F },
+                                         .size = { .x = 200.0F, .y = 12.0F },
+                                         .fraction = 0.25F,
+                                         .fill = core::TEXT_WHITE,
+                                         .background = 0xFF000000U } } };
+
+    explicit ArenaMidVolley(core::Jobs& jobs)
+      : snapshot{ CastAndWait(core::Slot::Special1, SINCE_SWORDS, jobs) } {
+        REQUIRE_FALSE(snapshot.seals.empty());
+        REQUIRE_FALSE(snapshot.texts.empty());
+    }
+
+    [[nodiscard]] Shot ShotOf() const {
+        return { .why = "the arena mid-volley",
+                 .snapshot = &snapshot,
+                 .view = view,
+                 .extra = number,
+                 .hud = { .lines = lines, .bars = bars } };
+    }
+};
+
+TEST_CASE("a paused, unchanged frame uploads nothing") {
+    core::math::SetFloatingPointEnvironment();
+    core::Jobs jobs{ ReferenceWorkers() };
+    platform::Window window = OpenWindow();
+    {
+        const WorldMidRoute world(jobs);
+        gfx::Renderer renderer = RendererFor(window, world.snapshot.scene, jobs);
+        const Shot shot{ .why = "the world mid-route",
+                         .snapshot = &world.snapshot,
+                         .view = { .camera = world.camera, .showcase = false, .fog = world.fog.Frame() },
+                         .cursor = world.map->TileCentre(world.map->TileAt(world.target)),
+                         .width = FULL_HD_WIDTH,
+                         .height = FULL_HD_HEIGHT };
+        const gfx::Image first = Drawn(renderer, shot, jobs);
+        CHECK(renderer.LastUploads() > 0);
+        const gfx::Image again = Drawn(renderer, shot, jobs);
+        CHECK(renderer.LastUploads() == 0);
+        CHECK(gfx::DifferingPixels(first, again, 0) == 0);
+    }
+    const ArenaMidVolley arena(jobs);
+    gfx::Renderer renderer = RendererFor(window, arena.snapshot.scene, jobs);
+    const gfx::Image first = Drawn(renderer, arena.ShotOf(), jobs);
+    CHECK(renderer.LastUploads() > 0);
+    const gfx::Image again = Drawn(renderer, arena.ShotOf(), jobs);
+    CHECK(renderer.LastUploads() == 0);
+    CHECK(gfx::DifferingPixels(first, again, 0) == 0);
+}
+
+TEST_CASE("a new snapshot uploads again") {
+    core::math::SetFloatingPointEnvironment();
+    core::Jobs jobs{ ReferenceWorkers() };
+    platform::Window window = OpenWindow();
+    const ArenaMidVolley arena(jobs);
+    gfx::Renderer renderer = RendererFor(window, arena.snapshot.scene, jobs);
+    static_cast<void>(Drawn(renderer, arena.ShotOf(), jobs));
+    static_cast<void>(Drawn(renderer, arena.ShotOf(), jobs));
+    REQUIRE(renderer.LastUploads() == 0);
+    core::Snapshot next = arena.snapshot;
+    ++next.sequence;
+    Shot shot = arena.ShotOf();
+    shot.snapshot = &next;
+    static_cast<void>(Drawn(renderer, shot, jobs));
+    CHECK(renderer.LastUploads() > 0);
+}
+
+TEST_CASE("a world frame whose fog or cursor alone changed draws as a fresh renderer draws it") {
+    core::math::SetFloatingPointEnvironment();
+    core::Jobs jobs{ ReferenceWorkers() };
+    const WorldMidRoute world(jobs);
+    // The fog lifted from the whole map: the snapshot and the camera stay, so only the fog frame tells the clouds it went.
+    const gfx::FogFrame fogged = world.fog.Frame();
+    std::vector<u8> explored(fogged.values.begin(), fogged.values.end());
+    for (std::size_t tile = 0; tile < explored.size(); tile += 2) {
+        explored[tile + gfx::FOG_EXPLORED] = std::numeric_limits<u8>::max();
+    }
+    gfx::FogFrame lifted = fogged;
+    lifted.values = explored;
+    lifted.revision = fogged.revision + 1;
+    const core::Vec2 cursor = world.map->TileCentre(world.map->TileAt(world.target));
+    const Shot start{ .why = "the world mid-route",
+                      .snapshot = &world.snapshot,
+                      .view = { .camera = world.camera, .showcase = false, .fog = fogged },
+                      .cursor = cursor,
+                      .width = FULL_HD_WIDTH,
+                      .height = FULL_HD_HEIGHT };
+    Shot clear = start;
+    clear.why = "the fog lifted";
+    clear.view.fog = lifted;
+    Shot moved = clear;
+    moved.why = "the cursor a tile north";
+    moved.cursor = cursor - core::Vec2{ .x = 0.0F, .y = world.map->TileSize() };
+    const std::array<Shot, 3> shots{ { start, clear, moved } };
+    platform::Window window = OpenWindow();
+    CheckEachDrawnAsFirst(window, world.snapshot.scene, jobs, shots);
+}
+
+TEST_CASE("an arena frame whose render clock, own texts or HUD alone changed draws as a fresh renderer draws it") {
+    core::math::SetFloatingPointEnvironment();
+    core::Jobs jobs{ ReferenceWorkers() };
+    const ArenaMidVolley arena(jobs);
+    const Shot start = arena.ShotOf();
+    Shot clock = start;
+    clock.why = "the render clock half a tick back";
+    clock.view.alpha = HALFWAY;
+    const std::array<core::TextItem, 1> otherNumber{ { [&] {
+        core::TextItem item = arena.number.front();
+        item.value = 7;
+        return item;
+    }() } };
+    Shot texts = clock;
+    texts.why = "another damage number";
+    texts.extra = otherNumber;
+    const std::array<gfx::HudLine, 1> otherLines{ { [&] {
+        gfx::HudLine line = arena.lines.front();
+        line.text = "Health";
+        return line;
+    }() } };
+    Shot lines = texts;
+    lines.why = "another HUD line";
+    lines.hud.lines = otherLines;
+    const std::array<gfx::HudBar, 1> otherBars{ { [&] {
+        gfx::HudBar bar = arena.bars.front();
+        bar.fraction = 0.75F;
+        return bar;
+    }() } };
+    Shot bars = lines;
+    bars.why = "a HUD bar filled further";
+    bars.hud.bars = otherBars;
+    const std::array<Shot, 5> shots{ { start, clock, texts, lines, bars } };
+    platform::Window window = OpenWindow();
+    CheckEachDrawnAsFirst(window, arena.snapshot.scene, jobs, shots);
+}
+
+TEST_CASE("a capture cancelled after its uploads, then the frame drawn before it, draws that frame as before") {
+    core::math::SetFloatingPointEnvironment();
+    core::Jobs jobs{ ReferenceWorkers() };
+    const ArenaMidVolley arena(jobs);
+    platform::Window window = OpenWindow();
+    gfx::Renderer renderer = RendererFor(window, arena.snapshot.scene, jobs);
+    const Shot shot = arena.ShotOf();
+    const gfx::Image drawn = Drawn(renderer, shot, jobs);
+    // Every upload of another frame recorded, then dropped: what the renderer holds of the first may be gone with it.
+    gfx::View other = shot.view;
+    other.alpha = HALFWAY;
+    other.camera.centre = other.camera.centre + core::Vec2{ .x = 40.0F, .y = 0.0F };
+    renderer.CancelNextCapture();
+    CHECK_FALSE(renderer.Capture(arena.snapshot, other, jobs, shot.width, shot.height, shot.extra, shot.hud).has_value());
+    const gfx::Image again = Drawn(renderer, shot, jobs);
+    CHECK(renderer.LastUploads() > 0);
+    CHECK(gfx::DifferingPixels(drawn, again, 0) == 0);
+}
+
 TEST_CASE("the hovered entity's pale outline and the selected one's gold, close up") {
     CheckAgainstReference({ .name = "outlines", .scene = game::ARENA_SCENE, .zoom = gfx::MAX_ZOOM, .outlines = true });
 }
@@ -1633,8 +1875,10 @@ LabelScene PlayerLabel(core::Jobs& jobs, Ground ground) {
         scene.with.batches.push_back({ .first = 0, .count = 1, .pipeline = core::Pipeline::Normal });
         scene.with.ids.emplace_back();
     }
-    scene.with.sequence = u64{ std::to_underlying(ground) } + 1U; // each ground's instances are uploaded
+    // Each snapshot has its own sequence, as each publish does, so the renderer uploads what tells them apart.
+    scene.with.sequence = (u64{ std::to_underlying(ground) } * 2U) + 1U;
     scene.without = scene.with;
+    scene.without.sequence = scene.with.sequence + 1U;
     scene.without.texts.erase(scene.without.texts.begin() + (label - scene.with.texts.begin()));
     std::expected<gfx::TextLayout, core::Error> layout = gfx::TextLayout::Open(Assets() / "fonts");
     const std::string layoutWhy = layout.error_or(core::Error{}).message;

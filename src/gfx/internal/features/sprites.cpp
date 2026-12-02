@@ -102,7 +102,7 @@ Gpu<SDL_GPUTransferBuffer> CreateTransfer(SDL_GPUDevice* device, u32 bytes) {
 /// frames in flight keep what they read. False when the transfer buffer can't be mapped.
 bool CopyFog(
     SDL_GPUDevice* device,
-    SDL_GPUCopyPass* copy,
+    CopyPass& copy,
     SDL_GPUTransferBuffer* transfer,
     SDL_GPUTexture* texture,
     std::span<const u8> bytes,
@@ -124,7 +124,8 @@ bool CopyFog(
     region.w = columns;
     region.h = rows;
     region.d = 1;
-    SDL_UploadToGPUTexture(copy, &source, &region, true);
+    SDL_UploadToGPUTexture(copy.pass, &source, &region, true);
+    ++copy.copies;
     return true;
 }
 
@@ -222,9 +223,9 @@ std::expected<GlowTableBuffer, core::Error> GlowTableBuffer::Create(
         return std::unexpected{ core::Error{ std::format("the glow table wasn't created: {}", SDL_GetError()) } };
     }
     // Filled before any frame binds it, so no draw reads it empty.
-    SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(commands);
+    CopyPass copy{ .pass = SDL_BeginGPUCopyPass(commands) };
     const std::expected<void, core::Error> uploaded = buffer.Upload(copy, table);
-    SDL_EndGPUCopyPass(copy);
+    SDL_EndGPUCopyPass(copy.pass);
     if (!uploaded) {
         SDL_CancelGPUCommandBuffer(commands);
         return std::unexpected{ uploaded.error() };
@@ -236,7 +237,7 @@ std::expected<GlowTableBuffer, core::Error> GlowTableBuffer::Create(
 }
 
 std::expected<void, core::Error> GlowTableBuffer::Upload(
-    SDL_GPUCopyPass* copy,
+    CopyPass& copy,
     const std::array<GlowRecord, core::GLOW_ROLES>& table
 ) {
     PN_PROFILE_ZONE();
@@ -252,7 +253,8 @@ std::expected<void, core::Error> GlowTableBuffer::Upload(
     SDL_GPUBufferRegion destination{};
     destination.buffer = m_buffer.get();
     destination.size = static_cast<u32>(bytes.size());
-    SDL_UploadToGPUBuffer(copy, &source, &destination, true);
+    SDL_UploadToGPUBuffer(copy.pass, &source, &destination, true);
+    ++copy.copies;
     return {};
 }
 
@@ -279,10 +281,10 @@ std::expected<FogTexture, core::Error> FogTexture::Create(SDL_GPUDevice* device)
         return std::unexpected{ core::Error{ std::format("the fog texture wasn't created: {}", SDL_GetError()) } };
     }
     // Filled before any frame binds it, so no draw reads it undefined.
-    SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(commands);
+    CopyPass copy{ .pass = SDL_BeginGPUCopyPass(commands) };
     constexpr std::array<u8, FOG_TEXEL_BYTES> CLEAR{ { FOG_FULL, FOG_FULL } };
     const bool copied = CopyFog(device, copy, transfer.get(), fog.m_clear.get(), CLEAR, 1, 1);
-    SDL_EndGPUCopyPass(copy);
+    SDL_EndGPUCopyPass(copy.pass);
     if (!copied) {
         SDL_CancelGPUCommandBuffer(commands);
         return std::unexpected{ core::Error{ std::format("the fog texture wasn't uploaded: {}", SDL_GetError()) } };
@@ -293,7 +295,7 @@ std::expected<FogTexture, core::Error> FogTexture::Create(SDL_GPUDevice* device)
     return fog;
 }
 
-std::expected<void, core::Error> FogTexture::Update(SDL_GPUCopyPass* copy, const FogFrame& fog, const core::FogLook& look) {
+std::expected<void, core::Error> FogTexture::Update(CopyPass& copy, const FogFrame& fog, const core::FogLook& look) {
     PN_PROFILE_ZONE();
     m_uniforms = FogUniformsOf(fog, look);
     if (m_uniforms.on == 0) {
@@ -376,10 +378,7 @@ std::expected<SpriteRenderer, core::Error> SpriteRenderer::Create(
     return renderer;
 }
 
-std::expected<std::size_t, core::Error> SpriteRenderer::Upload(
-    SDL_GPUCopyPass* copy,
-    std::span<const core::Instance> instances
-) {
+std::expected<std::size_t, core::Error> SpriteRenderer::Upload(CopyPass& copy, std::span<const core::Instance> instances) {
     PN_PROFILE_ZONE();
     const std::span<const core::Instance> fitting = instances.first(std::min<std::size_t>(instances.size(), m_capacity));
     m_count = static_cast<u32>(fitting.size());
@@ -400,7 +399,8 @@ std::expected<std::size_t, core::Error> SpriteRenderer::Upload(
     SDL_GPUBufferRegion destination{};
     destination.buffer = m_instances.get();
     destination.size = static_cast<u32>(bytes.size());
-    SDL_UploadToGPUBuffer(copy, &source, &destination, true);
+    SDL_UploadToGPUBuffer(copy.pass, &source, &destination, true);
+    ++copy.copies;
     return instances.size() - fitting.size();
 }
 

@@ -153,6 +153,13 @@ public:
     /// it wasn't given, fading out or not.
     [[nodiscard]] std::optional<core::Vec2> Anchor(core::StableId entity) const;
 
+    /// Whether the last Place() left every label as it found it, so another Place() of the same labels on the same screen
+    /// gives the same frame whatever the clock: no label new or gone, none fading, cross-fading or gliding, none changing
+    /// its stack or what it is drawn over. False before the first Place().
+    [[nodiscard]] bool Settled() const {
+        return m_settled;
+    }
+
 private:
     // What the pass remembers of an entity's label between frames.
     struct Seen {
@@ -173,6 +180,18 @@ private:
         core::Vec2 drawn{};                              // where it was drawn last, where it fades out once its item has gone
         LabelInput last{};                               // as last given
     };
+    // What of a label's state the next Place() reads, beyond its opacity, count and place being at rest: equal before and
+    // after, this Place() changed nothing the next one would see.
+    struct Kept {
+        core::StableId stack{};
+        core::StableId over{};
+        bool drawnOver = false;
+        bool shown = false; // opacity above 0
+        u32 count = 0;
+        u32 previous = 0;
+        [[nodiscard]] bool operator==(const Kept& other) const = default;
+    };
+    [[nodiscard]] static Kept KeptOf(const Seen& seen);
     // A box on the screen, in pixels.
     struct Box {
         f32 left = 0.0F;
@@ -270,6 +289,9 @@ private:
     std::vector<std::size_t> m_rooms; // the members whose room a joining label still has to check
     std::vector<PlacedLabel> m_placed;
     std::vector<Seen*> m_gone; // the labels whose items have gone, still fading out
+    std::vector<Kept> m_kept;  // per label: its state before this Place()
+    bool m_resting = true;     // no label of this Place() is still on its way to its opacity, count or place
+    bool m_settled = false;    // Settled()
     std::size_t m_columns = 0;
     std::size_t m_rows = 0;
     std::optional<f64> m_clock = std::nullopt;
@@ -323,6 +345,11 @@ public:
     /// glyphs were there from the first.
     [[nodiscard]] f32 Opacity(core::StringId string, bool complete);
 
+    /// Whether every caption the frame since Begin() asked for shows whole, so none is held back or fading in.
+    [[nodiscard]] bool Settled() const {
+        return m_settled;
+    }
+
 private:
     struct Fade {
         f32 opacity = 1.0F;
@@ -332,6 +359,7 @@ private:
     std::optional<f64> m_clock = std::nullopt;
     f32 m_step = 0.0F;
     u64 m_frame = 0;
+    bool m_settled = true; // Settled()
 };
 
 /// How much of a caption shows when drawn at `pixels` (TextPixels()) with text scaled by `scale`: all of it from

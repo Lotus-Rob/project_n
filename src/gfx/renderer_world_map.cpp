@@ -23,7 +23,7 @@ core::Rect Renderer::Impl::ViewRect(const Shown& shown) {
              .max = ClipToWorld(transform, { .x = 1.0F, .y = -1.0F }) };
 }
 
-std::expected<std::size_t, core::Error> Renderer::Impl::UploadTerrain(SDL_GPUCopyPass* copy, const Shown& shown) {
+std::expected<std::size_t, core::Error> Renderer::Impl::UploadTerrain(internal::CopyPass& copy, const Shown& shown) {
     PN_PROFILE_ZONE();
     terrainShown = false;
     if (!shown.snapshot->worldMap || worldMap == nullptr || !Holds(shown.snapshot->scene)) {
@@ -47,7 +47,7 @@ std::expected<std::size_t, core::Error> Renderer::Impl::UploadTerrain(SDL_GPUCop
     return dropped;
 }
 
-std::expected<void, core::Error> Renderer::Impl::UploadGround(SDL_GPUCopyPass* copy, const Shown& shown) {
+std::expected<void, core::Error> Renderer::Impl::UploadGround(internal::CopyPass& copy, const Shown& shown) {
     PN_PROFILE_ZONE();
     groundQuad.reset();
     if (!shown.snapshot->worldMap || worldMap == nullptr || !Holds(shown.snapshot->scene)) {
@@ -109,57 +109,87 @@ std::expected<void, core::Error> Renderer::Impl::CreateGround(SDL_GPUDevice* gpu
     return {};
 }
 
-std::expected<std::size_t, core::Error> Renderer::Impl::UploadRoute(SDL_GPUCopyPass* copy, const Shown& shown) {
+internal::Dropped Renderer::Impl::UploadRoute(internal::CopyPass& copy, const Shown& shown) {
     PN_PROFILE_ZONE();
     routeShown = false;
     targetShown = false;
     if (!shown.snapshot->worldMap || worldMap == nullptr || !Holds(shown.snapshot->scene)) {
-        return std::size_t{ 0 };
+        return {};
+    }
+    const CursorKey cursorKey{ .centre = targetTile.transform([](core::Vec2 centre) {
+                                  return std::array<u32, 2>{ { std::bit_cast<u32>(centre.x), std::bit_cast<u32>(centre.y) } };
+                              }),
+                               .world = worldVersion };
+    if (!cursorUploaded.Holds(cursorKey)) {
+        targetDrawing.instances.clear();
+        targetDrawing.batches.clear();
+        DrawTargetTile(targetTile, worldLook.route, *manifest, targetDrawing);
+        if (!targetDrawing.instances.empty()) {
+            // One instance in a buffer of one: it can't overflow, only fail.
+            if (std::expected<std::size_t, core::Error> placed = cursor.Upload(copy, targetDrawing.instances); !placed) {
+                cursorUploaded.Forget();
+                return std::unexpected{ std::move(placed.error()) };
+            }
+        }
+        cursorUploaded.Recorded(cursorKey);
+    }
+    targetShown = !targetDrawing.instances.empty();
+    const RouteKey routeKey{ .sequence = shown.snapshot->sequence, .world = worldVersion };
+    if (routeUploaded.Holds(routeKey)) {
+        routeShown = !routeDrawing.instances.empty();
+        return {};
     }
     routeDrawing.instances.clear();
     routeDrawing.batches.clear();
     DrawRoute(shown.snapshot->route, worldLook.route, *manifest, routeDrawing);
-    targetDrawing.instances.clear();
-    targetDrawing.batches.clear();
-    DrawTargetTile(targetTile, worldLook.route, *manifest, targetDrawing);
-    if (!targetDrawing.instances.empty()) {
-        // One instance in a buffer of one: it can't overflow, only fail.
-        const std::expected<std::size_t, core::Error> placed = cursor.Upload(copy, targetDrawing.instances);
-        targetShown = placed.has_value();
-        if (!placed) {
-            return placed;
-        }
-    }
     if (routeDrawing.instances.empty()) {
-        return std::size_t{ 0 };
+        routeUploaded.Recorded(routeKey);
+        return std::optional{ std::size_t{ 0 } };
     }
-    const std::expected<std::size_t, core::Error> dropped = route.Upload(copy, routeDrawing.instances);
-    routeShown = dropped.has_value();
-    return dropped;
+    std::expected<std::size_t, core::Error> dropped = route.Upload(copy, routeDrawing.instances);
+    if (!dropped) {
+        routeUploaded.Forget();
+        return std::unexpected{ std::move(dropped.error()) };
+    }
+    routeUploaded.Recorded(routeKey);
+    routeShown = true;
+    return std::optional{ *dropped };
 }
 
-std::expected<std::size_t, core::Error> Renderer::Impl::UploadClouds(SDL_GPUCopyPass* copy, const Shown& shown) {
+internal::Dropped Renderer::Impl::UploadClouds(internal::CopyPass& copy, const Shown& shown) {
     PN_PROFILE_ZONE();
     cloudsShown = false;
-    if (!shown.snapshot->worldMap || worldMap == nullptr || !Holds(shown.snapshot->scene) || shown.view->fog.columns == 0) {
-        return std::size_t{ 0 };
+    const FogFrame& fogFrame = shown.view->fog;
+    if (!shown.snapshot->worldMap || worldMap == nullptr || !Holds(shown.snapshot->scene) || fogFrame.columns == 0) {
+        return {};
     }
-    const core::Rect view = ViewRect(shown);
-    DrawClouds(
-        shown.view->fog,
-        worldLook.fog,
-        *manifest,
-        view,
-        shown.view->camera.zoom,
-        CloudSeconds(shown.snapshot->simulationTick, *shown.view),
-        cloudDrawing
-    );
+    // The clouds move with the render clock and the camera, and the eased fog pulls them in over newly explored land.
+    const f64 seconds = CloudSeconds(shown.snapshot->simulationTick, *shown.view);
+    const CloudKey key{ .fog = fogFrame.revision,
+                        .fogColumns = fogFrame.columns,
+                        .fogRows = fogFrame.rows,
+                        .seconds = std::bit_cast<u64>(seconds),
+                        .camera = CameraBits(shown.view->camera),
+                        .width = shown.width,
+                        .height = shown.height,
+                        .world = worldVersion };
+    if (cloudsUploaded.Holds(key)) {
+        cloudsShown = !cloudDrawing.instances.empty();
+        return {};
+    }
+    DrawClouds(fogFrame, worldLook.fog, *manifest, ViewRect(shown), shown.view->camera.zoom, seconds, cloudDrawing);
     if (cloudDrawing.instances.empty()) {
-        return std::size_t{ 0 };
+        cloudsUploaded.Recorded(key);
+        return std::optional{ std::size_t{ 0 } };
     }
-    const std::expected<std::size_t, core::Error> dropped = clouds.Upload(copy, cloudDrawing.instances);
-    cloudsShown = dropped.has_value();
-    return dropped.transform([&](std::size_t left) { return left + cloudDrawing.dropped; });
+    std::expected<std::size_t, core::Error> dropped = clouds.Upload(copy, cloudDrawing.instances);
+    if (!dropped) {
+        cloudsUploaded.Forget();
+        return std::unexpected{ std::move(dropped.error()) };
+    }
+    cloudsUploaded.Recorded(key);
+    cloudsShown = true;
+    return std::optional{ *dropped + cloudDrawing.dropped };
 }
 
 } // namespace gfx

@@ -39,12 +39,14 @@ public:
     }
 
     /// The command buffer of the last Recorded() copy was `submitted`, or failed to be: a failed or cancelled one
-    /// forgets the record, never what was held. A target the GPU cycles on a copy may hold neither after a failed or
-    /// cancelled one, so a key must never return to one held before another was recorded (versions and publish numbers
-    /// only grow).
+    /// forgets the record, and what was held too when a copy was recorded, as a target the GPU cycles on a copy may hold
+    /// neither after it. One without a recorded copy keeps what was held.
     void Submitted(bool submitted) {
         if (submitted && m_recorded) {
             m_held = std::move(m_recorded);
+        }
+        else if (m_recorded) {
+            m_held.reset();
         }
         m_recorded.reset();
     }

@@ -123,6 +123,10 @@ enum class Laying : u8 {
     InBudget,   ///< TextLayout::TryLay(), within the frame's budget: a label's turn
 };
 
+/// How many of an upload's instances or quads didn't fit; none when nothing was laid out or copied, as what the GPU holds
+/// was built from the same.
+using Dropped = std::expected<std::optional<std::size_t>, core::Error>;
+
 } // namespace gfx::internal
 
 namespace gfx {
@@ -145,31 +149,119 @@ struct Renderer::Impl {
         const View* view = nullptr;
         u32 width = 0;
         u32 height = 0;
+        bool standalone = false; // a capture: its labels and captions start at their targets, with no frame before it
+    };
+
+    /// The bits of `camera`'s centre and zoom: equal for the same camera, and never for another.
+    [[nodiscard]] static std::array<u32, 3> CameraBits(const Camera& camera) {
+        return {
+            { std::bit_cast<u32>(camera.centre.x), std::bit_cast<u32>(camera.centre.y), std::bit_cast<u32>(camera.zoom) }
+        };
+    }
+
+    /// What the text meshes are built from (PlaceHudLines(), PlaceTexts()), but for the frame clock: the snapshot, the
+    /// render clock, the camera on its target, the hovered instance, the fog, the HUD's lines, the main thread's texts, the
+    /// settings, the glyphs landed and whether it is a capture. Floats are kept as their bits.
+    struct TextKey {
+        u64 sequence = 0;
+        u64 alpha = 0;
+        std::array<u32, 3> camera{};
+        u32 width = 0;
+        u32 height = 0;
+        std::optional<std::size_t> outlined = std::nullopt;
+        u64 fog = 0;
+        u32 fogColumns = 0;
+        u32 fogRows = 0;
+        u64 hudLines = 0; // a hash
+        u64 extra = 0;    // a hash
+        u64 look = 0;
+        u64 landings = 0;
+        bool standalone = false;
+        [[nodiscard]] bool operator==(const TextKey& other) const = default;
+    };
+    /// What the overlay's sprites and the ribbons (VolleyDrawing) are built from: the snapshot, the render clock, the
+    /// settings, the HUD's bars, the health bars the labels show and whether the scene's sprites are in.
+    struct EffectKey {
+        u64 sequence = 0;
+        u64 alpha = 0;
+        u64 look = 0;
+        u64 hudBars = 0;   // a hash
+        u64 barsShown = 0; // a hash
+        bool held = false;
+        [[nodiscard]] bool operator==(const EffectKey& other) const = default;
+    };
+    /// What the seals (SealDrawing) are built from: the snapshot, the render clock, the settings, whether the showcase
+    /// shows and whether the scene's sprites are in.
+    struct SealKey {
+        u64 sequence = 0;
+        u64 alpha = 0;
+        u64 look = 0;
+        bool showcase = false;
+        bool held = false;
+        [[nodiscard]] bool operator==(const SealKey& other) const = default;
+    };
+    /// What the route is built from: the snapshot and the map and look.
+    struct RouteKey {
+        u64 sequence = 0;
+        u64 world = 0;
+        [[nodiscard]] bool operator==(const RouteKey& other) const = default;
+    };
+    /// What the cursor's tile is built from: its centre's bits, if it shows, and the map and look.
+    struct CursorKey {
+        std::optional<std::array<u32, 2>> centre = std::nullopt;
+        u64 world = 0;
+        [[nodiscard]] bool operator==(const CursorKey& other) const = default;
+    };
+    /// What the clouds are built from: the fog frame, the render clock's seconds, the camera on its target, and the map
+    /// and look.
+    struct CloudKey {
+        u64 fog = 0;
+        u32 fogColumns = 0;
+        u32 fogRows = 0;
+        u64 seconds = 0;
+        std::array<u32, 3> camera{};
+        u32 width = 0;
+        u32 height = 0;
+        u64 world = 0;
+        [[nodiscard]] bool operator==(const CloudKey& other) const = default;
     };
 
     /// Once a swapchain texture is acquired, the frame is submitted even on an error: SDL requires it.
     std::expected<void, core::Error> Frame(const internal::Frame& acquired, const Shown& shown, core::Jobs& jobs);
-    /// Uploads the snapshot's instances when they're new, and every frame the overlay's sprites and the trails (the
-    /// HUD's bars first, then the bursts, health bars and swords at the render time), the texts' quads (the HUD's lines
-    /// first, drawn last) and the glyph fields they need; then ends the glyph cache's frame. A recorded copy counts as
-    /// uploaded only once its commands are submitted (Submitted()): a dropped buffer must upload again.
+    /// Uploads what the frame draws that the GPU doesn't hold yet: the snapshot's instances when they're new; the overlay's
+    /// sprites and the trails (the HUD's bars first, then the bursts, health bars and swords at the render time), the seals,
+    /// the texts' quads (the HUD's lines first, drawn last), the route, the cursor's tile and the clouds, each laid out and
+    /// copied only when its key (TextKey, EffectKey, SealKey, RouteKey, CursorKey, CloudKey) differs from the one held;
+    /// and the glyph fields landed. Then ends the glyph cache's frame, and counts the copies (lastUploads). A recorded copy
+    /// counts as uploaded only once its commands are submitted (Submitted()): a dropped buffer must upload again.
     std::expected<void, core::Error> Upload(SDL_GPUCommandBuffer* commands, const Shown& shown, core::Jobs& jobs);
+    /// The text meshes' key for `shown`.
+    [[nodiscard]] TextKey TextKeyOf(const Shown& shown) const;
+    /// Lays out the HUD's lines and the texts into meshVertices and meshRuns, and the health bars' opacities into
+    /// barsShown, from nothing for a capture; nothing unless the glyph pages were made (`pagesMade`). Sets textSettled.
+    void LayTexts(const Shown& shown, core::Jobs& jobs, bool pagesMade);
+    /// Places the overlay's sprites and the trails into volleyDrawing at the render time: the HUD's bars, then the bursts,
+    /// health bars (as barsShown says) and swords; none while the scene's sprites aren't in.
+    void LayEffects(const Shown& shown, core::Jobs& jobs);
+    /// Copies the laid-out texts' quads as `key`'s, none unless the glyph pages and fields were made and copied
+    /// (`glyphsCopied`); how many quads didn't fit.
+    internal::Dropped UploadTexts(internal::CopyPass& copy, const TextKey& key, bool glyphsCopied);
     /// Lays out and copies the world map's sprites (DrawTerrain()) for the world `shown` shows at its zoom, when it shows the
     /// map and they differ from what the buffer holds; returns how many instances didn't fit.
-    std::expected<std::size_t, core::Error> UploadTerrain(SDL_GPUCopyPass* copy, const Shown& shown);
+    std::expected<std::size_t, core::Error> UploadTerrain(internal::CopyPass& copy, const Shown& shown);
     /// Builds and copies the world map's ground field, rivers and roads when the map or the look changed, and works out the
     /// part of the view the ground covers and its uniforms, when `shown` shows the map; nothing of either draws otherwise.
-    std::expected<void, core::Error> UploadGround(SDL_GPUCopyPass* copy, const Shown& shown);
+    std::expected<void, core::Error> UploadGround(internal::CopyPass& copy, const Shown& shown);
     /// Creates the world map's ground, river and road pipelines on `gpu`, or says why it couldn't.
     std::expected<void, core::Error> CreateGround(SDL_GPUDevice* gpu);
     /// The world the camera shows, as a rectangle, for the window's size.
     static core::Rect ViewRect(const Shown& shown);
-    /// Lays out the route and the cursor tile for the frame and copies each into its buffer, none when neither shows; the
-    /// route's overflow, if any.
-    std::expected<std::size_t, core::Error> UploadRoute(SDL_GPUCopyPass* copy, const Shown& shown);
-    /// Lays out the fog's clouds for the view and the frame clock and copies them, none without fog on the world map; the
-    /// buffer's overflow, if any.
-    std::expected<std::size_t, core::Error> UploadClouds(SDL_GPUCopyPass* copy, const Shown& shown);
+    /// Lays out the route and the cursor tile for the frame and copies each into its buffer when its key changed, none when
+    /// neither shows; the route's overflow, if it was laid out.
+    internal::Dropped UploadRoute(internal::CopyPass& copy, const Shown& shown);
+    /// Lays out the fog's clouds for the view and the render clock and copies them when their key changed, none without
+    /// fog on the world map; the buffer's overflow, if they were laid out.
+    internal::Dropped UploadClouds(internal::CopyPass& copy, const Shown& shown);
     /// Lays out the snapshot's seals at the render time into sealDrawing, its showcase seals only when `showcase`, and logs
     /// once each seal key the table lacks among those drawn.
     void LaySeals(const core::Snapshot& snapshot, f64 renderTick, bool showcase);
@@ -235,7 +327,7 @@ struct Renderer::Impl {
     [[nodiscard]] f32 HudWidth(const Layout& layout) const {
         return layout.width * (HUD_PIXELS * textOptions.scale / SDF_BASE_PIXELS);
     }
-    std::expected<void, core::Error> UploadGlyphs(SDL_GPUCopyPass* copy);
+    std::expected<void, core::Error> UploadGlyphs(internal::CopyPass& copy);
     /// The command buffer holding the last Upload() was submitted, or failed to be, or was cancelled.
     void Submitted(bool submitted);
     void Report(const std::expected<void, core::Error>& drawn, bool judged);
@@ -318,6 +410,17 @@ struct Renderer::Impl {
     u64 glowVersion = 0;
     HeldUpload<u64> glowUploaded{};
     bool reduceFlashing = false;
+    bool textSettled = false; // the last LayTexts()' labels and captions stood still, so it repeats while its key holds
+    /// Counts each change to a setting the frame's uploads are built from (SetTextOptions(), SetUiColours(), SetEffects(),
+    /// SetSeals(), SetNames(), SetWorld(), SetReduceFlashing()), so a change lays them out again.
+    u64 lookVersion = 0;
+    HeldUpload<TextKey> textUploaded{};
+    HeldUpload<EffectKey> overlayUploaded{};
+    HeldUpload<EffectKey> ribbonsUploaded{};
+    HeldUpload<SealKey> sealsUploaded{};
+    HeldUpload<RouteKey> routeUploaded{};
+    HeldUpload<CursorKey> cursorUploaded{};
+    HeldUpload<CloudKey> cloudsUploaded{};
     std::size_t glyphsRecorded = 0; // of the cache's pending fields, in the command buffer not yet submitted
     std::string number;             // a number's text, made again for each
     NameTexts nameTexts;            // the NPC names this frame's labels show, each composed once
@@ -326,6 +429,7 @@ struct Renderer::Impl {
     std::string stacked;                                          // a label stack's text, likewise
     u32 stackCount = 0;        // the widest count of the last frame that had labels (WidestCount())
     u32 earlierStackCount = 0; // the widest count before stackCount changed to what it is
+    u32 lastUploads = 0;       // Renderer::LastUploads()
     LabelPass labels;
     CaptionFades captionFades;
     std::vector<const core::TextItem*> labelItems; // the frame's labels and place names, in the snapshot's order
@@ -354,9 +458,9 @@ struct Renderer::Impl {
     std::optional<TerrainKey> terrainLaid = std::nullopt; // what terrainDrawing was laid out for
     HeldUpload<TerrainKey> terrainUploaded{};
     u64 worldVersion = 0;
-    TerrainDrawing routeDrawing;  // this frame's route, laid out again each frame; held when routeShown
-    TerrainDrawing targetDrawing; // this frame's cursor tile, laid out again each frame; held when targetShown
-    CloudDrawing cloudDrawing;    // this frame's clouds, laid out again each frame; held when cloudsShown
+    TerrainDrawing routeDrawing;  // the route as last laid out, which its buffer holds when routeShown
+    TerrainDrawing targetDrawing; // the cursor tile as last laid out, which its buffer holds when targetShown
+    CloudDrawing cloudDrawing;    // the clouds as last laid out, which their buffer holds when cloudsShown
     bool targetShown = false;     // whether this frame draws the cursor's tile
     bool cloudsShown = false;     // whether this frame draws the clouds
     std::optional<core::Vec2> targetTile = std::nullopt; // SetTargetTile(): the cursor tile's centre, if it shows
@@ -369,8 +473,8 @@ struct Renderer::Impl {
     GroundUniforms cloudShadeUniforms{}; // what this frame's shade under the clouds is painted by
     // The map and look version and whether paper alone was asked for when the three uniforms were last made.
     std::optional<std::pair<u64, bool>> groundUniformsFor = std::nullopt;
-    VolleyDrawing volleyDrawing; // this frame's health bars and swords, placed at the render time, and the HUD's bars
-    SealDrawing sealDrawing;     // this frame's seals, laid out at the render time
+    VolleyDrawing volleyDrawing;             // the health bars and swords as last placed at the render time, and the HUD's bars
+    SealDrawing sealDrawing;                 // the seals as last laid out at the render time
     std::vector<core::SealKey> sealsMissing; // the seal keys the table lacked, each logged once
     std::size_t hudRuns = 0;                 // meshRuns' first runs, which draw the HUD's lines
     std::size_t openRun = 0;                 // the first of meshRuns a quad may join: none of the HUD's takes the world's texts

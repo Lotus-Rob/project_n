@@ -164,6 +164,10 @@ public:
     /// The first `count` of Pending() are on their pages now.
     void Uploaded(std::size_t count);
 
+    /// How many times the worker's fields have landed (at EndFrame() or Flush()): a layout missing a glyph is made again
+    /// by the first Lay() after this changes, never before.
+    [[nodiscard]] u64 Landings() const;
+
 private:
     struct Impl;
     explicit TextLayout(std::unique_ptr<Impl> impl);
