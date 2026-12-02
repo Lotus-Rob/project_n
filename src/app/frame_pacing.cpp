@@ -78,6 +78,25 @@ std::expected<Caps, core::Error> CapsOf(std::span<const char* const> args) {
     return caps;
 }
 
+void DrawLatch::Drawn(const DrawnFrame& frame) {
+    m_lastDrawNs = frame.nowNs;
+    m_cameraMoved = frame.cameraMoved;
+    m_promptShown = frame.promptShown;
+    if (frame.presented) {
+        m_input = false;
+        m_redraw = false;
+        m_shownSequence = frame.sequence;
+    }
+}
+
+void DrawLatch::Fill(PacingInputs& inputs, std::optional<u64> drawnSequence, bool cameraWantsToMove) const {
+    inputs.inputArrived = m_input;
+    inputs.redraw = m_redraw;
+    inputs.cameraMoving = m_cameraMoved || cameraWantsToMove;
+    inputs.newSnapshot = drawnSequence.has_value() && drawnSequence != m_shownSequence;
+    inputs.lastDrawNs = m_lastDrawNs;
+}
+
 std::optional<u32> PausedDraws::Note(bool paused, bool drawn, u64 nowNs) {
     if (!paused) {
         m_startNs.reset();

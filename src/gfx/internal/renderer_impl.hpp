@@ -439,6 +439,7 @@ struct Renderer::Impl {
     u32 stackCount = 0;        // the widest count of the last frame that had labels (WidestCount())
     u32 earlierStackCount = 0; // the widest count before stackCount changed to what it is
     u32 lastUploads = 0;       // Renderer::LastUploads()
+    bool presented = false;    // Renderer::Presented()
     LabelPass labels;
     CaptionFades captionFades;
     std::vector<const core::TextItem*> labelItems; // the frame's labels and place names, in the snapshot's order

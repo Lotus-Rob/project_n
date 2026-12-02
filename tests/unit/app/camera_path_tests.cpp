@@ -109,4 +109,13 @@ TEST_CASE("the measured month step falls in the widest view over the busiest roa
     CHECK(app::CameraPath()[segment.value_or(0)].name == "widest view");
 }
 
+TEST_CASE("the snapshot drawn turning paused is told once per pause") {
+    app::PauseEdge edge;
+    CHECK_FALSE(edge.Turned(false));
+    CHECK(edge.Turned(true));
+    CHECK_FALSE(edge.Turned(true)); // still paused
+    CHECK_FALSE(edge.Turned(false));
+    CHECK(edge.Turned(true)); // paused again
+}
+
 } // namespace

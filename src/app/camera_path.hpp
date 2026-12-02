@@ -14,6 +14,7 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <utility>
 
 namespace app {
 
@@ -99,5 +100,19 @@ private:
 /// after the first CAMERA_PATH_STAND_SECONDS of every CAMERA_PATH_STEP_SECONDS, nowhere before that or elsewhere. The
 /// logic sees it as it sees the player's Move.
 [[nodiscard]] core::Vec2 CameraPathMove(f32 seconds);
+
+/// Tells when the snapshot drawn turns paused, once per pause: what `--camera-path` warns of, as a paused game's frames
+/// measure nothing running.
+class PauseEdge {
+public:
+    /// Whether the game shows `paused` now and didn't at the last call (nor before the first).
+    [[nodiscard]] bool Turned(bool paused) {
+        const bool was = std::exchange(m_paused, paused);
+        return paused && !was;
+    }
+
+private:
+    bool m_paused = false;
+};
 
 } // namespace app

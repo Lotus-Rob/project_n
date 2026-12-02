@@ -814,4 +814,68 @@ TEST_CASE("a scene change during the camera path's pan pans on from the new scen
     CheckAt(control, WALKED + (RIGHT * HALF_PAN));
 }
 
+TEST_CASE("the camera wants to move with no new event while a pan is held, notches or a snap back wait, or the edge pans") {
+    const auto armed = [](CameraKind kind) {
+        app::CameraControl control{ 1.0F };
+        app::CameraInput frame = Frame(kind);
+        frame.followed = PLAYER;
+        control.Update(frame); // the cursor seen clear of the edge band
+        return control;
+    };
+    struct Case {
+        const char* why;
+        CameraKind kind = CameraKind::Roam;
+        core::Vec2 move{};
+        core::Vec2 pan{};
+        core::Vec2 cursor{};
+        bool wants = false;
+    };
+    const std::array cases{
+        Case{ .why = "at rest", .kind = CameraKind::Roam, .cursor = WINDOW_CENTRE, .wants = false },
+        Case{ .why = "a pan held", .kind = CameraKind::Roam, .pan = RIGHT, .cursor = WINDOW_CENTRE, .wants = true },
+        Case{ .why = "Move held in a still scene",
+              .kind = CameraKind::Pan,
+              .move = DOWN,
+              .cursor = WINDOW_CENTRE,
+              .wants = true },
+        Case{ .why = "Move held in a roaming one: the walk, not the camera",
+              .kind = CameraKind::Roam,
+              .move = DOWN,
+              .cursor = WINDOW_CENTRE,
+              .wants = false },
+        Case{ .why = "a pan held in a following scene",
+              .kind = CameraKind::Follow,
+              .pan = RIGHT,
+              .cursor = WINDOW_CENTRE,
+              .wants = false },
+        Case{ .why = "the cursor resting in the edge band", .kind = CameraKind::Roam, .cursor = LEFT_EDGE, .wants = true },
+    };
+    for (const Case& sample : cases) {
+        INFO(sample.why);
+        const app::CameraControl control = armed(sample.kind);
+        app::CameraInput next = Frame(sample.kind);
+        next.followed = PLAYER;
+        next.move = sample.move;
+        next.pan = sample.pan;
+        next.cursor = sample.cursor;
+        CHECK(control.WantsToMove(next) == sample.wants);
+    }
+    app::CameraInput rest = Frame(CameraKind::Roam);
+    rest.followed = PLAYER;
+    app::CameraControl notches = armed(CameraKind::Roam);
+    notches.Zoom(3.0F);
+    CHECK(notches.WantsToMove(rest));
+    app::CameraControl snap = armed(CameraKind::Roam);
+    snap.SnapBack();
+    CHECK(snap.WantsToMove(rest));
+    app::CameraControl unarmed{ 1.0F };
+    app::CameraInput arriving = rest;
+    arriving.cursor = LEFT_EDGE; // came in across the edge: edge pan waits
+    unarmed.Update(arriving);
+    CHECK_FALSE(unarmed.WantsToMove(arriving));
+    app::CameraInput path = rest;
+    path.path = 1.0F;
+    CHECK(armed(CameraKind::Roam).WantsToMove(path));
+}
+
 } // namespace

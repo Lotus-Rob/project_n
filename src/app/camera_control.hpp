@@ -132,6 +132,11 @@ public:
         return m_free;
     }
 
+    /// Whether the next Update() with `input` moves the camera with no new event to say so: the scripted path runs, wheel
+    /// notches or a snap back wait, or (outside a Follow scene, not still) a pan is held, Move is held in a Pan scene or the
+    /// cursor rests in the edge band with edge pan armed. What a following camera follows moves only with a new snapshot.
+    [[nodiscard]] bool WantsToMove(const CameraInput& input) const;
+
     /// Zooms by `notches` of the wheel (gfx::ZoomedBy()) from the next Update(), at most ZOOM_NOTCHES_PER_SECOND of the
     /// frames' time and one notch a frame: the rest wait for the frames after, so the view never outgrows CULL_MARGIN
     /// before a publish culls to it. Notches past a zoom limit are dropped.

@@ -402,13 +402,18 @@ std::expected<void, Failure> App::Loop() {
     for (;;) {
         PN_PROFILE_ZONE();
         const platform::WindowState& state = m_window.Poll(m_waitNs, m_inputs);
-        m_inputSinceDraw = m_inputSinceDraw || state.events > 0;
-        m_redrawSinceDraw = m_redrawSinceDraw || state.redraw;
+        if (state.events > 0) {
+            m_latch.Input();
+        }
+        if (state.redraw) {
+            m_latch.Redraw();
+        }
         FollowPath(platform::NowNs());
         const std::optional<u32> cursorTile = m_cursor.Tile();
         HandleInput(state);
-        // A held direction steps the target cursor with no event of its own.
-        m_inputSinceDraw = m_inputSinceDraw || m_cursor.Tile() != cursorTile;
+        if (m_cursor.Tile() != cursorTile) {
+            m_latch.Input(); // a held direction steps the target cursor with no event of its own
+        }
         const bool quitAfter = m_options.quitAfterNs != 0 && platform::NowNs() - m_startNs >= m_options.quitAfterNs;
         const LoopEnd end = EndOf(m_logicFailed, state.quitRequested || m_quit, quitAfter);
         if (end == LoopEnd::Failed) {
@@ -508,7 +513,7 @@ void App::FollowPath(u64 nowNs) {
     }
     const core::Snapshot* drawn = m_display.Drawn();
     const bool drawnPaused = drawn != nullptr && drawn->paused;
-    const bool wasPaused = std::exchange(m_drawnPaused, drawnPaused);
+    const bool turnedPaused = m_pathPause.Turned(drawnPaused);
     if (!m_pathStartNs && drawn != nullptr && drawn->sceneChange.stage == core::SceneStage::Running) {
         m_pathStartNs = nowNs + CAMERA_PATH_DELAY_NS;
     }
@@ -524,7 +529,7 @@ void App::FollowPath(u64 nowNs) {
         return;
     }
     m_pathSeconds = seconds;
-    if (drawnPaused && !wasPaused) {
+    if (turnedPaused) {
         // However it paused (a key, a click, the window): a paused game's frames measure nothing running.
         PN_LOG_WARNING("the game shows paused during the camera path: from here it measures no running game");
     }
@@ -574,7 +579,7 @@ void App::WatchData(u64 nowNs) {
     }
     // A reloaded look changes the picture without an event or a snapshot, and the animations reach the logic with the
     // next drawn frame's view.
-    m_redrawSinceDraw = true;
+    m_latch.Redraw();
     // On this thread: the files are small. A worker parses them once they aren't.
     const std::expected<core::Effects, core::Error> effects = data::LoadEffects(m_options.dataFolder);
     if (!effects) {
@@ -687,8 +692,11 @@ void App::HandleInput(const platform::WindowState& state) {
     }
     const std::span actionControls{ ACTION_CONTROLS }; // a span's iterator is a class everywhere, unlike std::array's
     for (const platform::InputEvent& input : m_inputs) {
-        NoteDevice(input);
+        const bool prompts = NoteDevice(input);
         const std::optional<ControlEvent> control = m_bindings.Handle(input);
+        if (prompts || m_bindings.Acted()) {
+            m_latch.Input(); // a stick's noise inside its dead zone changes nothing drawn
+        }
         if (!control || SteerCamera(*control) || !control->pressed) {
             continue;
         }
@@ -783,14 +791,16 @@ void App::AskToQuit(const platform::InputEvent& input) {
     }
 }
 
-void App::NoteDevice(const platform::InputEvent& input) {
+bool App::NoteDevice(const platform::InputEvent& input) {
     if (input.code == platform::InputCode::PadRemoved) {
         m_quitGuard.DropGamepad(); // its prompt would name a button of hardware that is gone
     }
-    if (m_device.Take(input)) {
-        PN_LOG_INFO("prompts for {}", DeviceName(m_device.Used(), m_device.Family()));
-        NameSlotControls();
+    if (!m_device.Take(input)) {
+        return false;
     }
+    PN_LOG_INFO("prompts for {}", DeviceName(m_device.Used(), m_device.Family()));
+    NameSlotControls();
+    return true;
 }
 
 void App::NameSlotControls() {
@@ -933,37 +943,53 @@ std::optional<std::size_t> App::Hovered(const platform::WindowState& state, cons
     return PickInstance(drawn, alpha, WindowToWorld(m_camera.Camera(), *cursor, state.width, state.height), m_fog.Frame());
 }
 
-void App::MoveCamera(const platform::WindowState& state, const core::Snapshot& drawn, f64 alpha) {
+CameraInput App::CameraInputOf(
+    const platform::WindowState& state,
+    const core::Snapshot& drawn,
+    std::optional<core::Vec2> dragFrom
+) const {
+    const std::optional<core::Vec2> pointer = m_window.Cursor();
+    // A gamepad has no cursor: a mouse left resting at the window's edge doesn't pan while one is in use.
+    const std::optional<core::Vec2> cursor = dragFrom || m_device.Used() != platform::Device::Gamepad ? pointer : std::nullopt;
+    return {
+        .kind = drawn.camera,
+        .change = core::ShownChange(drawn.sceneChange),
+        .move = m_held.move,
+        .pan = m_bindings.Pan(),
+        .cursor = cursor,
+        .dragFrom = dragFrom,
+        .focused = state.focused,
+        .edgePan = m_options.settings.edgePan,
+        .width = state.width,
+        .height = state.height,
+        .still = HoldsCamera(&drawn),
+        .path = m_pathSeconds,
+    };
+}
+
+bool App::CameraWantsToMove(const platform::WindowState& state) const {
+    PN_PROFILE_ZONE();
+    const core::Snapshot* drawn = m_display.Drawn();
+    return drawn != nullptr && m_camera.WantsToMove(CameraInputOf(state, *drawn, std::nullopt));
+}
+
+bool App::SceneLoading() const {
+    const core::Snapshot* drawn = m_display.Drawn();
+    return m_loading.has_value() || (drawn != nullptr && drawn->scene != m_reported);
+}
+
+bool App::MoveCamera(const platform::WindowState& state, const core::Snapshot& drawn, f64 alpha) {
     PN_PROFILE_ZONE();
     const u64 nowNs = platform::NowNs();
     const f32 seconds =
         static_cast<f32>(nowNs - std::min(nowNs, std::exchange(m_cameraNs, nowNs))) / static_cast<f32>(core::NS_PER_SECOND);
-    const std::optional<core::Vec2> pointer = m_window.Cursor();
-    const std::optional<core::Vec2> dragFrom = m_drag.Take(pointer, state.focused, state.width, state.height);
-    // A gamepad has no cursor: a mouse left resting at the window's edge doesn't pan while one is in use.
-    const std::optional<core::Vec2> cursor = dragFrom || m_device.Used() != platform::Device::Gamepad ? pointer : std::nullopt;
+    const std::optional<core::Vec2> dragFrom = m_drag.Take(m_window.Cursor(), state.focused, state.width, state.height);
+    CameraInput input = CameraInputOf(state, drawn, dragFrom);
+    input.followed = drawn.follow.transform([alpha](const core::Follow& follow) { return FollowedCentre(follow, alpha); });
+    input.seconds = seconds;
     const bool wasFree = m_camera.Free();
     const gfx::Camera before = m_camera.Camera();
-    m_camera.Update(
-        {
-            .kind = drawn.camera,
-            .change = core::ShownChange(drawn.sceneChange),
-            .followed = drawn.follow.transform([alpha](const core::Follow& follow) { return FollowedCentre(follow, alpha); }),
-            .move = m_held.move,
-            .pan = m_bindings.Pan(),
-            .cursor = cursor,
-            .dragFrom = dragFrom,
-            .focused = state.focused,
-            .edgePan = m_options.settings.edgePan,
-            .width = state.width,
-            .height = state.height,
-            .seconds = seconds,
-            .still = HoldsCamera(&drawn),
-            .path = m_pathSeconds,
-        }
-    );
-    m_cameraMoved = m_camera.Camera().centre != before.centre ||
-                    std::bit_cast<u32>(m_camera.Camera().zoom) != std::bit_cast<u32>(before.zoom);
+    m_camera.Update(input);
     if (const u64 change = core::ShownChange(drawn.sceneChange); change != m_cameraChange) {
         m_cameraChange = change;
         const bool follows = drawn.follow && drawn.camera != core::CameraKind::Pan;
@@ -972,6 +998,7 @@ void App::MoveCamera(const platform::WindowState& state, const core::Snapshot& d
     else if (m_camera.Free() != wasFree) {
         PN_LOG_DEBUG("the camera {}", m_camera.Free() ? "was panned free of the player" : "snapped back to the player");
     }
+    return m_camera.Camera() != before;
 }
 
 std::expected<void, Failure> App::LoadScene(core::SceneId wanted) {
@@ -1005,20 +1032,20 @@ PacingInputs App::Pacing(const platform::WindowState& state, u64 nowNs) const {
     PN_PROFILE_ZONE();
     const core::Snapshot* drawn = m_display.Drawn();
     // A notice or the quit prompt ends on wall time with no event: the frame after it must drop it.
-    const bool hudOver = m_hud.NoticeOver(nowNs) || QuitPromptControl(m_quitGuard, nowNs).has_value() != m_promptShown;
-    return {
-        .paused = drawn != nullptr && drawn->paused,
-        .focused = state.focused,
-        .visible = state.visible,
-        .inputArrived = m_inputSinceDraw,
-        .cameraMoving = m_cameraMoved || m_pathSeconds.has_value(),
-        .newSnapshot = drawn != nullptr && drawn->sequence != m_drawnSequence,
-        .fading = !m_renderer.TextsSettled() || hudOver,
-        .redraw = m_redrawSinceDraw,
-        .loading = m_loading.has_value() || (drawn != nullptr && drawn->scene != m_reported),
-        .nowNs = nowNs,
-        .lastDrawNs = m_lastDrawNs,
-    };
+    const bool hudOver = m_hud.NoticeOver(nowNs) || QuitPromptControl(m_quitGuard, nowNs).has_value() != m_latch.PromptShown();
+    PacingInputs inputs{ .paused = drawn != nullptr && drawn->paused,
+                         .focused = state.focused,
+                         .visible = state.visible,
+                         .fading = !m_renderer.TextsSettled() || hudOver,
+                         .loading = SceneLoading(),
+                         .nowNs = nowNs };
+    // A running game draws every frame whatever the camera does: only a paused one asks it.
+    m_latch.Fill(
+        inputs,
+        drawn != nullptr ? std::optional<u64>{ drawn->sequence } : std::nullopt,
+        inputs.paused && CameraWantsToMove(state)
+    );
+    return inputs;
 }
 
 std::expected<void, Failure> App::Present(const platform::WindowState& state) {
@@ -1061,11 +1088,7 @@ std::expected<void, Failure> App::Present(const platform::WindowState& state) {
         },
         [this, &state, &drew, nowNs](const core::Snapshot& drawn, f64 alpha) {
             drew = true;
-            m_lastDrawNs = nowNs;
-            m_drawnSequence = drawn.sequence;
-            m_inputSinceDraw = false;
-            m_redrawSinceDraw = false;
-            MoveCamera(state, drawn, alpha);
+            const bool cameraMoved = MoveCamera(state, drawn, alpha);
             // Only drawn frames send one: undrawn (hidden, or paused at rest), the logic keeps the last view, and the next
             // drawn frame sends a fresh one.
             m_handover.SendView(
@@ -1102,7 +1125,6 @@ std::expected<void, Failure> App::Present(const platform::WindowState& state) {
             const u32 targetWidth = static_cast<u32>(std::max(state.width, 0));
             const auto lineWidth = [this](std::string_view text) { return m_renderer.HudLineWidth(text); };
             const std::optional<core::StringId> control = QuitPromptControl(m_quitGuard, wallNs);
-            m_promptShown = control.has_value();
             if (control) {
                 m_hud.BuildQuitPrompt(*control, targetWidth, lineWidth, m_hudLines);
             }
@@ -1123,6 +1145,15 @@ std::expected<void, Failure> App::Present(const platform::WindowState& state) {
             view.showcase = m_showcase;
             view.fog = m_fog.Frame();
             m_renderer.Draw(drawn, view, m_jobs, m_numberTexts, { .lines = m_hudLines, .bars = m_hudBars });
+            // This frame's prepare finished any load it ended: the frame shows the loaded scene.
+            m_latch.Loading(SceneLoading());
+            m_latch.Drawn(
+                { .nowNs = nowNs,
+                  .sequence = drawn.sequence,
+                  .cameraMoved = cameraMoved,
+                  .promptShown = control.has_value(),
+                  .presented = m_renderer.Presented() }
+            );
             MeasureLatency(drawn, alpha);
             PN_PROFILE_FRAME();
         }
@@ -1133,7 +1164,8 @@ std::expected<void, Failure> App::Present(const platform::WindowState& state) {
     }
     // The frame stops only when the scene can't be loaded, which sets the failure.
     PN_ASSERT(presented, "a frame stopped without a failure");
-    if (!drew && !m_cameraMoved) {
+    m_latch.Loading(SceneLoading()); // a load ended in a pass that drew nothing asks for the next frame
+    if (!drew && m_latch.CameraRests(drew, CameraWantsToMove(state))) {
         m_cameraNs = platform::NowNs(); // a camera at rest between frames pans nothing for that time once moved again
     }
     if (const std::optional<u32> count = m_pausedDraws.Note(drawn != nullptr && drawn->paused, drew, nowNs)) {

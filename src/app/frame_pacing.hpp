@@ -79,6 +79,71 @@ struct PacingInputs {
 /// ...") for a missing value or one that isn't such a rate.
 [[nodiscard]] std::expected<Caps, core::Error> CapsOf(std::span<const char* const> args);
 
+/// What the last frame drawn did, as DrawLatch notes it.
+struct DrawnFrame {
+    /// Wall time when it was drawn (platform::NowNs()).
+    u64 nowNs = 0;
+    /// The snapshot it drew (core::Snapshot::sequence).
+    u64 sequence = 0;
+    /// It moved the camera.
+    bool cameraMoved = false;
+    /// It showed the quit prompt.
+    bool promptShown = false;
+    /// It reached the screen (gfx::Renderer::Presented()): a failed acquire or a missing swapchain texture show nothing.
+    bool presented = false;
+};
+
+/// What changed the picture since the last frame that reached the screen. The loop notes each reason as it comes; a reason
+/// stays over passes that draw nothing and over a drawn frame that never reached the screen, and only a frame that did
+/// clears it, so a paused game always ends up showing what changed.
+class DrawLatch {
+public:
+    /// The player's input, a pointer move or a window event arrived.
+    void Input() {
+        m_input = true;
+    }
+
+    /// The window (a resize, an expose, a restore) or a reloaded look asks for a frame.
+    void Redraw() {
+        m_redraw = true;
+    }
+
+    /// Notes whether a scene is loading now: a load that ended since the last call asks for a frame, as the loaded scene
+    /// may come with no new snapshot.
+    void Loading(bool loading) {
+        m_redraw = m_redraw || (m_loading && !loading);
+        m_loading = loading;
+    }
+
+    /// Notes a frame drawn as `frame` says: every frame drawn spaces the next by the cap and says whether the camera moved;
+    /// one that reached the screen also clears the input and redraw reasons and shows its snapshot.
+    void Drawn(const DrawnFrame& frame);
+
+    /// Sets `inputs`' inputArrived, redraw, cameraMoving (the last frame moved the camera, or `cameraWantsToMove`),
+    /// newSnapshot (`drawnSequence`, the snapshot adopted, none before the first, isn't the one last shown) and lastDrawNs.
+    void Fill(PacingInputs& inputs, std::optional<u64> drawnSequence, bool cameraWantsToMove) const;
+
+    /// Whether a pass that `drew` nothing finds the camera at rest: the last frame didn't move it and nothing
+    /// (`wantsToMove`) is about to. The time until the next frame is then no panning time.
+    [[nodiscard]] bool CameraRests(bool drew, bool wantsToMove) const {
+        return !drew && !m_cameraMoved && !wantsToMove;
+    }
+
+    /// Whether the last frame drawn showed the quit prompt.
+    [[nodiscard]] bool PromptShown() const {
+        return m_promptShown;
+    }
+
+private:
+    u64 m_lastDrawNs = 0;
+    std::optional<u64> m_shownSequence = std::nullopt; // the snapshot the last frame that reached the screen drew
+    bool m_input = false;
+    bool m_redraw = false;
+    bool m_loading = false;
+    bool m_cameraMoved = false;
+    bool m_promptShown = false;
+};
+
 /// Counts the frames a paused game draws each second, for the debug log: at rest, a paused game draws none.
 class PausedDraws {
 public:

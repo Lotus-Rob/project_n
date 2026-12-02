@@ -147,6 +147,20 @@ void CameraControl::LoseFocus() {
     m_edgeArmed = false;
 }
 
+bool CameraControl::WantsToMove(const CameraInput& input) const {
+    PN_PROFILE_ZONE();
+    if (input.path || m_notches > 0.0F || m_notches < 0.0F) {
+        return true;
+    }
+    if (input.kind == core::CameraKind::Follow || input.still) {
+        return false;
+    }
+    const core::Vec2 held = input.kind == core::CameraKind::Pan ? input.move + input.pan : input.pan;
+    const bool cursorIn = input.focused && input.cursor && Inside(*input.cursor, input.width, input.height);
+    const bool edgePans = input.edgePan && m_edgeArmed && cursorIn && !input.dragFrom && LengthSquared(EdgeOf(input)) > 0.0F;
+    return m_snapBack || LengthSquared(held) > 0.0F || edgePans;
+}
+
 void CameraControl::Update(const CameraInput& input) {
     PN_PROFILE_ZONE();
     if (input.change != m_change) {
