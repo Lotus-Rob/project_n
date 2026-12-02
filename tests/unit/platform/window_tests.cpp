@@ -153,7 +153,11 @@ TEST_CASE("a resize or expose asks for a redraw") {
     std::vector<platform::InputEvent> inputs;
     static_cast<void>(window->Poll(0, inputs)); // what opening the window queued
     CHECK_FALSE(window->Poll(0, inputs).redraw);
-    for (const SDL_EventType type : { SDL_EVENT_WINDOW_RESIZED, SDL_EVENT_WINDOW_EXPOSED }) {
+    for (const SDL_EventType type : { SDL_EVENT_WINDOW_RESIZED,
+                                      SDL_EVENT_WINDOW_EXPOSED,
+                                      SDL_EVENT_WINDOW_SHOWN,
+                                      SDL_EVENT_WINDOW_RESTORED,
+                                      SDL_EVENT_WINDOW_DISPLAY_CHANGED }) {
         CAPTURE(type);
         Push(type);
         CHECK(window->Poll(0, inputs).redraw);
@@ -161,7 +165,7 @@ TEST_CASE("a resize or expose asks for a redraw") {
     }
 }
 
-TEST_CASE("a poll counts the events it took, and a waiting poll returns at the first") {
+TEST_CASE("a poll counts the window's and the pointer's events it took, and a waiting poll returns at the first") {
     std::expected<platform::Window, core::Error> window = OpenWindow();
     std::vector<platform::InputEvent> inputs;
     static_cast<void>(window->Poll(0, inputs));
@@ -169,6 +173,20 @@ TEST_CASE("a poll counts the events it took, and a waiting poll returns at the f
     Push(SDL_EVENT_WINDOW_FOCUS_LOST);
     Push(SDL_EVENT_WINDOW_FOCUS_GAINED);
     CHECK(window->Poll(0, inputs).events == 2);
+    // A stick's motion is an input (or nothing) and its joystick twin never counts: a resting stick's noise is no event.
+    SDL_Event axis{};
+    axis.type = SDL_EVENT_GAMEPAD_AXIS_MOTION;
+    axis.gaxis.axis = SDL_GAMEPAD_AXIS_LEFTX;
+    axis.gaxis.value = 300;
+    REQUIRE(SDL_PushEvent(&axis));
+    axis.type = SDL_EVENT_JOYSTICK_AXIS_MOTION;
+    axis.jaxis.axis = 0;
+    axis.jaxis.value = 300;
+    REQUIRE(SDL_PushEvent(&axis));
+    CHECK(window->Poll(0, inputs).events == 0);
+    CHECK(inputs.size() == 1);
+    Push(SDL_EVENT_MOUSE_MOTION); // the pointer's moves hover and drag
+    CHECK(window->Poll(0, inputs).events == 1);
     Push(SDL_EVENT_WINDOW_FOCUS_LOST);
     constexpr u64 LONG_WAIT_NS = 60 * core::NS_PER_SECOND;
     const auto start = std::chrono::steady_clock::now();

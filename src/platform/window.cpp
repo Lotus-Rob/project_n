@@ -194,6 +194,13 @@ std::optional<InputEvent> InputOf(const SDL_Event& event) {
     return std::nullopt;
 }
 
+/// Whether an event of `type` may change what the window shows without being a player's input: the pointer's moves
+/// (hover, drag) and the window's and the displays' own events.
+bool ChangesPicture(u32 type) {
+    return type == SDL_EVENT_MOUSE_MOTION || (type >= SDL_EVENT_WINDOW_FIRST && type <= SDL_EVENT_WINDOW_LAST) ||
+           (type >= SDL_EVENT_DISPLAY_FIRST && type <= SDL_EVENT_DISPLAY_LAST);
+}
+
 /// The mode of the display `window` is on, or why it couldn't be read.
 std::expected<DisplayMode, core::Error> DisplayOf(SDL_Window* window) {
     const SDL_DisplayID display = SDL_GetDisplayForWindow(window);
@@ -336,7 +343,9 @@ const WindowState& Window::Poll(u64 waitNs, std::vector<InputEvent>& inputs) {
     const u64 waitMs = std::min<u64>((waitNs + SDL_NS_PER_MS - 1) / SDL_NS_PER_MS, std::numeric_limits<i32>::max());
     bool pending = waitMs == 0 ? SDL_PollEvent(&event) : SDL_WaitEventTimeout(&event, static_cast<i32>(waitMs));
     for (; pending; pending = SDL_PollEvent(&event)) {
-        ++state.events;
+        if (ChangesPicture(event.type)) {
+            ++state.events;
+        }
         if (const std::optional<InputEvent> input = InputOf(event)) {
             inputs.push_back(*input);
             continue;
