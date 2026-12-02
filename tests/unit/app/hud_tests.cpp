@@ -517,6 +517,14 @@ TEST_CASE("a paused frame measures the pause mark once, and again when the width
     CHECK(lines.size() == 2);
     hud.BuildPauseMark(PAUSED, WIDTH + 1, counting, lines);
     CHECK(measured == 2);
+    hud.SetTextOptions({ .language = core::Language::English, .scale = 2.0F });
+    hud.BuildPauseMark(PAUSED, WIDTH + 1, counting, lines);
+    CHECK(measured == 3);
+    hud.BuildPauseMark(PAUSED, WIDTH + 1, counting, lines);
+    CHECK(measured == 3);
+    hud.SetTextOptions({ .language = core::Language::Chinese, .scale = 2.0F });
+    hud.BuildPauseMark(PAUSED, WIDTH + 1, counting, lines);
+    CHECK(measured == 4);
 }
 
 TEST_CASE("the date line marks a paused game") {
