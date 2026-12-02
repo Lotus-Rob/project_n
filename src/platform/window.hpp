@@ -56,6 +56,11 @@ struct WindowState {
     bool focusLost = false;
     /// The window is minimised (unlike `visible`, not merely covered by another window).
     bool minimised = false;
+    /// The last Poll saw the window resized, exposed, shown or restored, or put on another display or mode: what it
+    /// showed may be gone, so the next frame draws it again.
+    bool redraw = false;
+    /// How many events the last Poll took, of every kind (the pointer's moves too).
+    u32 events = 0;
     /// The window's width in window coordinates, the ones InputEvent::position uses.
     i32 width = 0;
     /// Its height, likewise.
@@ -242,12 +247,13 @@ public:
     ~Window();
 
     /// Handles the events that arrived since the last call, replacing `inputs` with the player's
-    /// input among them, in order. While the window can't be seen, waits up to `hiddenWaitNs` for
-    /// the first one instead of returning at once, so a hidden game doesn't spin. Returns the
-    /// window's state from every event so far, not only this call's (`quitRequested` stays set);
-    /// the reference stays valid while this Window exists, and the next Poll() updates it in place.
-    /// Gamepads open as they are connected and close as they go.
-    const WindowState& Poll(u64 hiddenWaitNs, std::vector<InputEvent>& inputs);
+    /// input among them, in order. Waits up to `waitNs` (rounded up to a millisecond) for the first one when none is
+    /// there yet, returning at once for 0: the caller waits while nothing is drawn (a hidden window, a paused game at
+    /// rest), so the loop doesn't spin. Returns the window's state from every event so far, not only this call's
+    /// (`quitRequested` stays set; `focusLost`, `redraw` and `events` are this call's); the reference stays valid while
+    /// this Window exists, and the next Poll() updates it in place. Gamepads open as they are connected and close as
+    /// they go.
+    const WindowState& Poll(u64 waitNs, std::vector<InputEvent>& inputs);
 
     /// Where the mouse cursor is over the window, in the coordinates of WindowState's size and of
     /// InputEvent::position; empty while the cursor is elsewhere.

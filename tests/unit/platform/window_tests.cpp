@@ -1,4 +1,5 @@
 #include "core/cxx23.hpp" // IWYU pragma: keep
+#include "core/tick_clock.hpp"
 #include "platform/window.hpp"
 
 #include <SDL3/SDL.h>
@@ -145,6 +146,34 @@ TEST_CASE("the window is minimised from a minimise until a restore") {
     CHECK(window->Poll(0, inputs).minimised);
     Push(SDL_EVENT_WINDOW_RESTORED);
     CHECK_FALSE(window->Poll(0, inputs).minimised);
+}
+
+TEST_CASE("a resize or expose asks for a redraw") {
+    std::expected<platform::Window, core::Error> window = OpenWindow();
+    std::vector<platform::InputEvent> inputs;
+    static_cast<void>(window->Poll(0, inputs)); // what opening the window queued
+    CHECK_FALSE(window->Poll(0, inputs).redraw);
+    for (const SDL_EventType type : { SDL_EVENT_WINDOW_RESIZED, SDL_EVENT_WINDOW_EXPOSED }) {
+        CAPTURE(type);
+        Push(type);
+        CHECK(window->Poll(0, inputs).redraw);
+        CHECK_FALSE(window->Poll(0, inputs).redraw); // each poll says only what it saw
+    }
+}
+
+TEST_CASE("a poll counts the events it took, and a waiting poll returns at the first") {
+    std::expected<platform::Window, core::Error> window = OpenWindow();
+    std::vector<platform::InputEvent> inputs;
+    static_cast<void>(window->Poll(0, inputs));
+    CHECK(window->Poll(0, inputs).events == 0);
+    Push(SDL_EVENT_WINDOW_FOCUS_LOST);
+    Push(SDL_EVENT_WINDOW_FOCUS_GAINED);
+    CHECK(window->Poll(0, inputs).events == 2);
+    Push(SDL_EVENT_WINDOW_FOCUS_LOST);
+    constexpr u64 LONG_WAIT_NS = 60 * core::NS_PER_SECOND;
+    const auto start = std::chrono::steady_clock::now();
+    CHECK(window->Poll(LONG_WAIT_NS, inputs).events == 1);
+    CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds{ 10 });
 }
 
 void PushKey(SDL_Scancode key, bool down, bool repeat) {

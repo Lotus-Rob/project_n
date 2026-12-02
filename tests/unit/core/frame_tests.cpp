@@ -16,7 +16,7 @@ constexpr u64 SECOND_NS = FIRST_NS + core::TICK_NS;    // the next tick's
 struct Frame {
     u64 beforeNs = 0;
     u64 afterNs = 0;
-    bool visible = true;
+    bool draws = true;
     bool prepared = true;
     u64 publishedInAcquire = 0;
 };
@@ -60,7 +60,7 @@ struct Screen {
             handover,
             delay,
             pending,
-            frame.visible,
+            frame.draws,
             [&] {
                 ++outcome.acquires;
                 outcome.chosenBeforeAcquire = outcome.chosenBeforeAcquire && display.Drawn() != nullptr;
@@ -155,7 +155,7 @@ TEST_CASE("the first snapshot is acquired for after it is chosen") {
     CHECK(outcome.drawnTick == 1);
 }
 
-TEST_CASE("a hidden frame acquires nothing and still adopts and plays") {
+TEST_CASE("a frame that doesn't draw acquires nothing and still adopts and plays") {
     Screen screen;
     screen.Publish(1, FIRST_NS);
     static_cast<void>(screen.Present({ .beforeNs = FIRST_NS + DELAY_NS }));
@@ -163,7 +163,7 @@ TEST_CASE("a hidden frame acquires nothing and still adopts and plays") {
     static_cast<void>(screen.Present({ .beforeNs = SECOND_NS + ONE_MS })); // the second held, not yet due
     screen.pending = { { .tick = 1 }, { .tick = 2 } };
 
-    const Outcome outcome = screen.Present({ .beforeNs = SECOND_NS + DELAY_NS + (core::TICK_NS / 2), .visible = false });
+    const Outcome outcome = screen.Present({ .beforeNs = SECOND_NS + DELAY_NS + (core::TICK_NS / 2), .draws = false });
     CHECK(outcome.presented);
     CHECK(outcome.acquires == 0);
     CHECK_FALSE(outcome.drawnTick);
@@ -173,11 +173,11 @@ TEST_CASE("a hidden frame acquires nothing and still adopts and plays") {
     CHECK(screen.pending.size() == 1);
 }
 
-TEST_CASE("a hidden window's frames still move the delay") {
+TEST_CASE("frames that don't draw still move the delay") {
     Screen screen;
     screen.Publish(1, FIRST_NS, 12 * ONE_MS); // 2 ms later than the delay: it rises toward 13 ms
-    static_cast<void>(screen.Present({ .beforeNs = FIRST_NS + (12 * ONE_MS), .visible = false }));
-    const Outcome outcome = screen.Present({ .beforeNs = FIRST_NS + (22 * ONE_MS), .visible = false });
+    static_cast<void>(screen.Present({ .beforeNs = FIRST_NS + (12 * ONE_MS), .draws = false }));
+    const Outcome outcome = screen.Present({ .beforeNs = FIRST_NS + (22 * ONE_MS), .draws = false });
     CHECK(outcome.acquires == 0);
     CHECK(screen.delay.Current() == 11 * ONE_MS); // a tenth of the 10 ms since the last frame
 }

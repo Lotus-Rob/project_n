@@ -615,6 +615,24 @@ TEST_CASE("a notice shows for its seconds of wall time, then goes") {
     CHECK(NoticeAt(hud, SAVED, AFTER_END).empty());
 }
 
+TEST_CASE("a notice drawn is over once its seconds of wall time pass, and none is over while the prompt covers it") {
+    constexpr u64 START = 50 * SECOND_NS;
+    constexpr u64 BEFORE_END = START + (39 * SECOND_NS / 10);
+    constexpr u64 AFTER_END = START + (41 * SECOND_NS / 10);
+    app::Hud hud = English();
+    CHECK_FALSE(hud.NoticeOver(AFTER_END)); // none drawn yet
+    REQUIRE(NoticeAt(hud, SAVED, START).size() == 1);
+    CHECK_FALSE(hud.NoticeOver(BEFORE_END));
+    CHECK(hud.NoticeOver(AFTER_END));
+    REQUIRE(NoticeAt(hud, SAVED, AFTER_END).empty());
+    CHECK_FALSE(hud.NoticeOver(AFTER_END + SECOND_NS)); // the frame that dropped it drew none
+    app::Hud covered = English();
+    REQUIRE(NoticeAt(covered, SAVED, START).size() == 1);
+    std::vector<gfx::HudLine> prompt;
+    covered.BuildQuitPrompt(core::StringId::KeyEscape, WIDTH, Narrow, prompt);
+    CHECK_FALSE(covered.NoticeOver(AFTER_END)); // it gets its full time again once the prompt is gone
+}
+
 TEST_CASE("the quit prompt names its control on the notice's row") {
     constexpr f32 GLYPH_WIDTH = 10.0F;
     const auto perCharacter = [](std::string_view text) { return static_cast<f32>(text.size()) * GLYPH_WIDTH; };

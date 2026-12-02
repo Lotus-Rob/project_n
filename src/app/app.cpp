@@ -401,9 +401,14 @@ void App::StopLogic() {
 std::expected<void, Failure> App::Loop() {
     for (;;) {
         PN_PROFILE_ZONE();
-        const platform::WindowState& state = m_window.Poll(core::TICK_NS, m_inputs);
+        const platform::WindowState& state = m_window.Poll(m_waitNs, m_inputs);
+        m_inputSinceDraw = m_inputSinceDraw || state.events > 0;
+        m_redrawSinceDraw = m_redrawSinceDraw || state.redraw;
         FollowPath(platform::NowNs());
+        const std::optional<u32> cursorTile = m_cursor.Tile();
         HandleInput(state);
+        // A held direction steps the target cursor with no event of its own.
+        m_inputSinceDraw = m_inputSinceDraw || m_cursor.Tile() != cursorTile;
         const bool quitAfter = m_options.quitAfterNs != 0 && platform::NowNs() - m_startNs >= m_options.quitAfterNs;
         const LoopEnd end = EndOf(m_logicFailed, state.quitRequested || m_quit, quitAfter);
         if (end == LoopEnd::Failed) {
@@ -430,6 +435,7 @@ std::expected<void, Failure> App::Loop() {
         if (core::PausesAfter(m_renderer.FailedFrames())) {
             std::this_thread::sleep_for(FAILED_FRAME_PAUSE);
         }
+        m_waitNs = WaitFor(Pacing(state, platform::NowNs()), m_options.caps);
     }
     PN_LOG_INFO("shutting down; {} snapshots that moved were published after they were due", m_display.LateAdoptions());
     PN_LOG_INFO(
@@ -500,8 +506,10 @@ void App::FollowPath(u64 nowNs) {
     if (!m_options.cameraPath) {
         return;
     }
-    if (const core::Snapshot* drawn = m_display.Drawn();
-        !m_pathStartNs && drawn != nullptr && drawn->sceneChange.stage == core::SceneStage::Running) {
+    const core::Snapshot* drawn = m_display.Drawn();
+    const bool drawnPaused = drawn != nullptr && drawn->paused;
+    const bool wasPaused = std::exchange(m_drawnPaused, drawnPaused);
+    if (!m_pathStartNs && drawn != nullptr && drawn->sceneChange.stage == core::SceneStage::Running) {
         m_pathStartNs = nowNs + CAMERA_PATH_DELAY_NS;
     }
     if (!m_pathStartNs || nowNs < *m_pathStartNs) {
@@ -516,6 +524,10 @@ void App::FollowPath(u64 nowNs) {
         return;
     }
     m_pathSeconds = seconds;
+    if (drawnPaused && !wasPaused) {
+        // However it paused (a key, a click, the window): a paused game's frames measure nothing running.
+        PN_LOG_WARNING("the game shows paused during the camera path: from here it measures no running game");
+    }
     if (m_monthStep.Due(seconds)) {
         PN_LOG_INFO("{}", MONTH_STEP_MESSAGE);
         PN_PROFILE_MESSAGE(MONTH_STEP_MESSAGE);
@@ -527,9 +539,11 @@ void App::FollowPath(u64 nowNs) {
         const std::string started = std::format("camera path: {}", CameraPath()[*segment].name);
         PN_LOG_INFO("{}", started);
         PN_PROFILE_MESSAGE(started);
-        if (m_paused) {
+        if (m_paused || drawnPaused) {
             PN_LOG_WARNING(
-                "{} with the game paused (the window is unfocused or minimised): it measures no running game", started
+                "{} with the game paused ({}): it measures no running game",
+                started,
+                m_paused ? "the window is unfocused or minimised" : "the snapshot drawn is paused"
             );
         }
     }
@@ -558,6 +572,9 @@ void App::WatchData(u64 nowNs) {
     if (!m_dataWatch.Changed()) {
         return;
     }
+    // A reloaded look changes the picture without an event or a snapshot, and the animations reach the logic with the
+    // next drawn frame's view.
+    m_redrawSinceDraw = true;
     // On this thread: the files are small. A worker parses them once they aren't.
     const std::expected<core::Effects, core::Error> effects = data::LoadEffects(m_options.dataFolder);
     if (!effects) {
@@ -926,6 +943,7 @@ void App::MoveCamera(const platform::WindowState& state, const core::Snapshot& d
     // A gamepad has no cursor: a mouse left resting at the window's edge doesn't pan while one is in use.
     const std::optional<core::Vec2> cursor = dragFrom || m_device.Used() != platform::Device::Gamepad ? pointer : std::nullopt;
     const bool wasFree = m_camera.Free();
+    const gfx::Camera before = m_camera.Camera();
     m_camera.Update(
         {
             .kind = drawn.camera,
@@ -944,6 +962,8 @@ void App::MoveCamera(const platform::WindowState& state, const core::Snapshot& d
             .path = m_pathSeconds,
         }
     );
+    m_cameraMoved = m_camera.Camera().centre != before.centre ||
+                    std::bit_cast<u32>(m_camera.Camera().zoom) != std::bit_cast<u32>(before.zoom);
     if (const u64 change = core::ShownChange(drawn.sceneChange); change != m_cameraChange) {
         m_cameraChange = change;
         const bool follows = drawn.follow && drawn.camera != core::CameraKind::Pan;
@@ -981,16 +1001,39 @@ std::expected<void, Failure> App::LoadScene(core::SceneId wanted) {
     return {};
 }
 
+PacingInputs App::Pacing(const platform::WindowState& state, u64 nowNs) const {
+    PN_PROFILE_ZONE();
+    const core::Snapshot* drawn = m_display.Drawn();
+    // A notice or the quit prompt ends on wall time with no event: the frame after it must drop it.
+    const bool hudOver = m_hud.NoticeOver(nowNs) || QuitPromptControl(m_quitGuard, nowNs).has_value() != m_promptShown;
+    return {
+        .paused = drawn != nullptr && drawn->paused,
+        .focused = state.focused,
+        .visible = state.visible,
+        .inputArrived = m_inputSinceDraw,
+        .cameraMoving = m_cameraMoved || m_pathSeconds.has_value(),
+        .newSnapshot = drawn != nullptr && drawn->sequence != m_drawnSequence,
+        .fading = !m_renderer.TextsSettled() || hudOver,
+        .redraw = m_redrawSinceDraw,
+        .loading = m_loading.has_value() || (drawn != nullptr && drawn->scene != m_reported),
+        .nowNs = nowNs,
+        .lastDrawNs = m_lastDrawNs,
+    };
+}
+
 std::expected<void, Failure> App::Present(const platform::WindowState& state) {
     PN_PROFILE_ZONE();
     std::optional<Failure> sceneFailure = std::nullopt;
+    const u64 nowNs = platform::NowNs();
+    const bool draws = DrawDue(Pacing(state, nowNs), m_options.caps);
+    bool drew = false;
     // PresentFrame drains the events every iteration, drawing or not, so the queue never grows.
     const bool presented = core::PresentFrame(
         m_display,
         m_handover,
         m_delay,
         m_pending,
-        state.visible,
+        draws,
         [this] { m_renderer.Acquire(); },
         platform::NowNs,
         // A scene's upload step can hold the acquired image for LOAD_BUDGET_NS before the draw; that delays nothing that
@@ -1016,9 +1059,15 @@ std::expected<void, Failure> App::Present(const platform::WindowState& state) {
             m_numbers.Play(event);
             m_hud.Play(event, static_cast<f64>(event.tick));
         },
-        [this, &state](const core::Snapshot& drawn, f64 alpha) {
+        [this, &state, &drew, nowNs](const core::Snapshot& drawn, f64 alpha) {
+            drew = true;
+            m_lastDrawNs = nowNs;
+            m_drawnSequence = drawn.sequence;
+            m_inputSinceDraw = false;
+            m_redrawSinceDraw = false;
             MoveCamera(state, drawn, alpha);
-            // Only drawn frames send one: hidden, the logic keeps the last view, and the first frame back sends a fresh one.
+            // Only drawn frames send one: undrawn (hidden, or paused at rest), the logic keeps the last view, and the next
+            // drawn frame sends a fresh one.
             m_handover.SendView(
                 { .area = CullArea(m_camera.Camera(), state.width, state.height),
                   .change = core::ShownChange(drawn.sceneChange),
@@ -1052,7 +1101,9 @@ std::expected<void, Failure> App::Present(const platform::WindowState& state) {
             const u64 wallNs = platform::NowNs();
             const u32 targetWidth = static_cast<u32>(std::max(state.width, 0));
             const auto lineWidth = [this](std::string_view text) { return m_renderer.HudLineWidth(text); };
-            if (const std::optional<core::StringId> control = QuitPromptControl(m_quitGuard, wallNs)) {
+            const std::optional<core::StringId> control = QuitPromptControl(m_quitGuard, wallNs);
+            m_promptShown = control.has_value();
+            if (control) {
                 m_hud.BuildQuitPrompt(*control, targetWidth, lineWidth, m_hudLines);
             }
             else {
@@ -1082,6 +1133,12 @@ std::expected<void, Failure> App::Present(const platform::WindowState& state) {
     }
     // The frame stops only when the scene can't be loaded, which sets the failure.
     PN_ASSERT(presented, "a frame stopped without a failure");
+    if (!drew && !m_cameraMoved) {
+        m_cameraNs = platform::NowNs(); // a camera at rest between frames pans nothing for that time once moved again
+    }
+    if (const std::optional<u32> count = m_pausedDraws.Note(drawn != nullptr && drawn->paused, drew, nowNs)) {
+        PN_LOG_DEBUG("paused: {} frames drawn in the last second", *count);
+    }
     if (drawn == nullptr) {
         return {};
     }

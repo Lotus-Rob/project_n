@@ -581,15 +581,16 @@ using GameHandover = Handover<Snapshot, Event, Action, HeldInput, ViewReport>;
 /// The main thread's side of GameHandover's state channel.
 using GameDisplay = Display<Snapshot, Event, Action, HeldInput, ViewReport>;
 
-/// The main loop's frame. While `visible` and a snapshot is drawn, first `acquire()`s the swapchain texture, which may
+/// The main loop's frame. While `draws` and a snapshot is drawn, first `acquire()`s the swapchain texture, which may
 /// block. Then reads `now()` (ns) once, for all of the frame: D from `delay` (DisplayDelay::Advance()), the snapshot to
 /// draw (`display`'s Display::Update() from `handover`; each snapshot it takes tells `delay` its lateness), alpha and the
 /// render clock. After the takes it moves the events published so far to the end of `pending`, every frame, drawing or
 /// not. With nothing drawn yet, returns true having acquired nothing. Else calls `prepare(drawn)` and returns
 /// false if it fails; acquires now if it didn't before (the first snapshot), plays the `pending` events due by the
-/// render clock (PlayDue()) and, while `visible`, calls `draw(drawn, alpha)`; returns true. Hidden, D and the snapshot
-/// still advance and events still play. `prepare` is `bool(const Snapshot&)`, `draw` `void(const Snapshot&, f64)`.
-/// A false return can leave an acquire without its draw (a visible frame that already had a snapshot acquired before
+/// render clock (PlayDue()) and, when `draws`, calls `draw(drawn, alpha)`; returns true. A frame that doesn't draw (the
+/// window hidden, or a paused game with nothing new to show) acquires nothing, while D and the snapshot still advance and
+/// events still play. `prepare` is `bool(const Snapshot&)`, `draw` `void(const Snapshot&, f64)`.
+/// A false return can leave an acquire without its draw (a drawing frame that already had a snapshot acquired before
 /// `prepare` failed), so the caller treats it as fatal and never presents again.
 template<typename Acquire, typename Now, typename Prepare, typename Play, typename Draw>
 bool PresentFrame(
@@ -597,7 +598,7 @@ bool PresentFrame(
     GameHandover& handover,
     DisplayDelay& delay,
     std::vector<Event>& pending,
-    bool visible,
+    bool draws,
     Acquire acquire,
     Now now,
     Prepare prepare,
@@ -607,7 +608,7 @@ bool PresentFrame(
     PN_PROFILE_ZONE();
     // The acquire can wait most of a frame: the snapshot is chosen after it, so one that falls due meanwhile is drawn
     // now, not a frame later. Before the first snapshot there may be nothing to draw, and an acquire must be drawn.
-    const bool acquired = visible && display.Drawn() != nullptr;
+    const bool acquired = draws && display.Drawn() != nullptr;
     if (acquired) {
         acquire();
     }
@@ -627,12 +628,12 @@ bool PresentFrame(
     if (!prepare(*drawn)) {
         return false;
     }
-    if (visible && !acquired) {
+    if (draws && !acquired) {
         acquire();
     }
     const f64 alpha = Alpha(drawn->scheduledNs, nowNs, delayNs, drawn->advanced);
     PlayDue(pending, drawn->epoch, RenderTick(drawn->simulationTick, alpha), play);
-    if (visible) {
+    if (draws) {
         draw(*drawn, alpha);
     }
     return true;

@@ -1,5 +1,6 @@
 #include "app/accessibility.hpp"
 #include "app/app.hpp"
+#include "app/frame_pacing.hpp"
 #include "build_info.hpp"
 #include "core/command_line.hpp"
 #include "core/cxx23.hpp" // IWYU pragma: keep
@@ -213,8 +214,21 @@ int main(int argc, char** argv) {
         PN_LOG_ERROR("{}", monthStepAt.error().message);
         return 1;
     }
+    const std::expected<app::Caps, core::Error> caps = app::CapsOf(args);
+    if (!caps) {
+        PN_LOG_ERROR("{}", caps.error().message);
+        return 1;
+    }
     if (*workers != 0) {
         PN_LOG_INFO("the job system is pinned to {} workers", *workers);
+    }
+    if (caps->pausedNs != app::Caps{}.pausedNs || caps->unfocusedNs != app::Caps{}.unfocusedNs || caps->redrawHeld) {
+        PN_LOG_INFO(
+            "a paused game draws at most {} frames a second focused, {} unfocused{}",
+            core::NS_PER_SECOND / caps->pausedNs,
+            core::NS_PER_SECOND / caps->unfocusedNs,
+            caps->redrawHeld ? ", and its picture again at that rate when nothing changed" : ""
+        );
     }
     if (*zoom != 1.0F) {
         PN_LOG_INFO("every scene starts at zoom {}", *zoom);
@@ -237,6 +251,7 @@ int main(int argc, char** argv) {
                     .workers = *workers,
                     .unpaced = app::HasFlag(args, "--unpaced"),
                     .cameraPath = app::HasFlag(args, "--camera-path"),
+                    .caps = *caps,
                     .monthStepAt = *monthStepAt,
                     .saveSlot = userData ? *userData / "saves" / "quicksave.pns" : std::filesystem::path{},
                     .replaySlot = userData ? *userData / "saves" / "replay.pnr" : std::filesystem::path{},

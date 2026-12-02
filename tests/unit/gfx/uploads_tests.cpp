@@ -137,6 +137,40 @@ TEST_CASE("a frame repeats the texts it holds only when they were laid out from 
     }
 }
 
+TEST_CASE("texts are settled only once no label or caption is still on its way") {
+    struct Case {
+        const char* why;
+        gfx::TextHold laid;
+        bool settled;
+    };
+    const std::array cases{
+        Case{ .why = "at rest",
+              .laid = { .labelsSettled = true, .captionsSettled = true, .labelsWaiting = false },
+              .settled = true },
+        Case{ .why = "a label fading or gliding",
+              .laid = { .labelsSettled = false, .captionsSettled = true, .labelsWaiting = false },
+              .settled = false },
+        Case{ .why = "a caption fading in or held back for its glyphs",
+              .laid = { .labelsSettled = true, .captionsSettled = false, .labelsWaiting = false },
+              .settled = false },
+        Case{ .why = "a label waiting its turn",
+              .laid = { .labelsSettled = true, .captionsSettled = true, .labelsWaiting = true },
+              .settled = false },
+        Case{ .why = "nothing laid out yet", .laid = {}, .settled = false },
+        Case{ .why = "laid out from other inputs, at rest",
+              .laid = { .keyHeld = false,
+                        .standalone = false,
+                        .labelsSettled = true,
+                        .captionsSettled = true,
+                        .labelsWaiting = false },
+              .settled = true },
+    };
+    for (const Case& sample : cases) {
+        INFO(sample.why);
+        CHECK(gfx::TextsSettled(sample.laid) == sample.settled);
+    }
+}
+
 TEST_CASE("a capture whose upload failed is cancelled and fails with the upload's error") {
     bool cancelled = false;
     bool drawn = false;

@@ -332,6 +332,11 @@ void Hud::BuildNotice(
     AppendNoticeRows(m_notice, failure ? m_colours.Of(core::UiColour::HudWarning) : PlainColour(), lines);
 }
 
+bool Hud::NoticeOver(u64 nowNs) const {
+    return m_noticeLive && !m_promptDrawn &&
+           static_cast<f64>(nowNs - std::min(nowNs, m_noticeStartNs)) >= m_layout.noticeSeconds * NS_PER_SECOND;
+}
+
 void Hud::BuildQuitPrompt(core::StringId control, u32 width, const TextWidth& textWidth, std::vector<gfx::HudLine>& lines) {
     PN_PROFILE_ZONE();
     m_promptDrawn = true;
