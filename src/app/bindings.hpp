@@ -31,7 +31,7 @@ enum class Control : u8 {
     Ultimate,         ///< Key 5.
     Zoom,             ///< Zoom the camera by `value` notches.
     Quit,             ///< Leave the game.
-    PauseWorld,       ///< Pause or resume the game, in any scene: P and the gamepad's Back.
+    Pause,            ///< Pause or resume the game in every scene: P and the gamepad's Back.
     AdvanceCalendar,  ///< Let a month pass (a debug key).
     Save,             ///< Save the game (a debug key).
     Load,             ///< Load the save (a debug key).

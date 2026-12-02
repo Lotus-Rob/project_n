@@ -80,7 +80,7 @@ constexpr f32 BOTH_SIDES = 2.0F;
 
 } // namespace
 
-std::optional<core::Action> DateLineClick(
+std::optional<core::Action> PauseClick(
     Control control,
     platform::Device device,
     core::Vec2 position,
@@ -240,22 +240,43 @@ void Hud::BuildDate(
     core::FillDate(m_date, Text(core::StringId::DateLine), calendar->month + 1, calendar->day + 1);
     if (paused) {
         m_date += SEPARATOR;
-        m_date += Text(core::StringId::DatePaused);
+        m_date += Text(core::StringId::Paused);
     }
+    m_dateArea = AppendTopRight(m_date, width, textWidth, lines);
+}
+
+void Hud::BuildPauseMark(bool paused, u32 width, const TextWidth& textWidth, std::vector<gfx::HudLine>& lines) {
+    PN_PROFILE_ZONE();
+    if (!paused) {
+        m_markArea.reset();
+        return;
+    }
+    m_markArea = AppendTopRight(Text(core::StringId::Paused), width, textWidth, lines);
+}
+
+std::optional<core::Rect> Hud::PauseMarkArea() const {
+    return m_markArea;
+}
+
+core::Rect Hud::AppendTopRight(
+    const std::string& text,
+    u32 width,
+    const TextWidth& textWidth,
+    std::vector<gfx::HudLine>& lines
+) const {
     const f32 right = static_cast<f32>(width) - m_layout.dateInset;
-    const core::Vec2 size{ .x = std::max(m_layout.dateWidth * m_text.scale, textWidth(m_date)),
+    const core::Vec2 size{ .x = std::max(m_layout.dateWidth * m_text.scale, textWidth(text)),
                            .y = m_layout.lineHeight * m_text.scale };
-    m_dateArea = core::Rect{ .min = { .x = right - size.x, .y = m_layout.dateInset },
-                             .max = { .x = right, .y = m_layout.dateInset + size.y } };
     // Over the ground, as the slots' lines are: the ink when the text has neither outline nor shadow.
-    const u32 text = m_colours.Of(core::UiColour::HudText);
+    const u32 colour = m_colours.Of(core::UiColour::HudText);
     const bool inked = !m_text.outline && !m_text.shadow;
     lines.push_back(
-        { .text = m_date,
+        { .text = text,
           .topLeft = { .x = right, .y = m_layout.dateInset },
-          .colour = inked ? core::ScaledColour(m_colours.Of(core::UiColour::TextInk), core::OpacityOf(text)) : text,
+          .colour = inked ? core::ScaledColour(m_colours.Of(core::UiColour::TextInk), core::OpacityOf(colour)) : colour,
           .alignRight = true }
     );
+    return { .min = { .x = right - size.x, .y = m_layout.dateInset }, .max = { .x = right, .y = m_layout.dateInset + size.y } };
 }
 
 void Hud::BuildNotice(

@@ -12,6 +12,7 @@
 /// - click-to-select, the selected entity outlined in gold and the hovered one in pale white;
 /// - NPCs walking in the active tier and 5,000 in the world tier, whose months pass on request;
 /// - saves, loads and replays of all of it;
+/// - P, the gamepad's Back and a click on the pause mark pausing and resuming everything;
 /// - F2 cycling through the scenes, each loaded on demand while the ticks wait for it;
 /// - a portal in its top-left corner, a glowing ground seal with a "Portal" caption that the cultivator walks onto to go to
 ///   the next walkable scene (stress, then world, whose portals lead on and back here), recorded and replayed as any walk;

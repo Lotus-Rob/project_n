@@ -67,7 +67,7 @@ std::shared_ptr<const core::Strings> HudStrings() {
     set(core::StringId::Dash, "Dash", "疾步");
     set(core::StringId::FlyingSwords, "Flying Swords", "飞剑");
     set(core::StringId::DateLine, "Month {month}, day {day}", "{month}月{day}日");
-    set(core::StringId::DatePaused, "Paused", "暂停");
+    set(core::StringId::Paused, "Paused", "暂停");
     set(core::StringId::NoticeSaved, "Saved", "已保存");
     set(core::StringId::NoticeSaveFailed, "Couldn't save: {reason}", "无法保存：{reason}");
     set(core::StringId::NoticeLoadFailed, "Couldn't load: {reason}", "无法读取：{reason}");
@@ -434,6 +434,44 @@ TEST_CASE("the date line shows the month and day in each language") {
     CHECK(lines.front().text == "Month 14, day 30");
 }
 
+TEST_CASE("a scene without a date line shows Paused while paused, and nothing while running") {
+    std::vector<gfx::HudLine> lines;
+    app::Hud english = English();
+    english.BuildPauseMark(RUNNING, WIDTH, Narrow, lines);
+    CHECK(lines.empty());
+    CHECK_FALSE(english.PauseMarkArea().has_value());
+    english.BuildPauseMark(PAUSED, WIDTH, Narrow, lines);
+    REQUIRE(lines.size() == 1);
+    CHECK(lines.front().text == "Paused");
+    CHECK(english.PauseMarkArea().has_value());
+    lines.clear();
+    english.BuildPauseMark(RUNNING, WIDTH, Narrow, lines);
+    CHECK(lines.empty());
+    CHECK_FALSE(english.PauseMarkArea().has_value());
+    app::Hud chinese(HudStrings(), { .language = core::Language::Chinese }, core::UiColours{});
+    chinese.BuildPauseMark(PAUSED, WIDTH, Narrow, lines);
+    REQUIRE(lines.size() == 1);
+    CHECK(lines.front().text == "暂停");
+}
+
+TEST_CASE("the pause mark sits where the date line does and never on the notice's row") {
+    app::Hud hud = English();
+    std::vector<gfx::HudLine> dateLines;
+    hud.BuildDate(MARCH_TWELFTH, RUNNING, WIDTH, Narrow, dateLines);
+    std::vector<gfx::HudLine> markLines;
+    hud.BuildPauseMark(PAUSED, WIDTH, Narrow, markLines);
+    REQUIRE(markLines.size() == 1);
+    CHECK(markLines.front().topLeft.x == dateLines.front().topLeft.x);
+    CHECK(markLines.front().topLeft.y == dateLines.front().topLeft.y);
+    CHECK(markLines.front().colour == dateLines.front().colour);
+    CHECK(markLines.front().alignRight);
+    CHECK(hud.PauseMarkArea() == hud.DateLineArea());
+    std::vector<gfx::HudLine> notice;
+    hud.BuildNotice({ .serial = 1, .kind = core::NoticeKind::Saved }, 0, WIDTH, Narrow, notice);
+    REQUIRE_FALSE(notice.empty());
+    CHECK(notice.front().topLeft.y >= hud.PauseMarkArea().value_or(core::Rect{}).max.y);
+}
+
 TEST_CASE("the date line marks a paused game") {
     std::vector<gfx::HudLine> lines;
     app::Hud english = English();
@@ -763,25 +801,25 @@ constexpr core::Vec2 ABOVE{ .x = 1100.0F, .y = 15.0F };
 constexpr core::Vec2 RIGHT_EDGE{ .x = 1264.0F, .y = 20.0F };
 constexpr core::Vec2 BOTTOM_EDGE{ .x = 1100.0F, .y = 40.0F };
 
-TEST_CASE("a click in the date line pauses and does nothing else") {
-    const std::optional<core::Action> inside = app::DateLineClick(app::Control::Primary, platform::Device::Mouse, MIDDLE, AREA);
+TEST_CASE("a click on the pause mark resumes and does nothing else") {
+    const std::optional<core::Action> inside = app::PauseClick(app::Control::Primary, platform::Device::Mouse, MIDDLE, AREA);
     REQUIRE(inside.has_value());
     CHECK(inside.value_or(core::Action{}).kind == core::ActionKind::TogglePause);
-    CHECK(app::DateLineClick(app::Control::Primary, platform::Device::Mouse, AREA.min, AREA).has_value());
-    CHECK(app::DateLineClick(app::Control::Primary, platform::Device::Mouse, LAST_PIXEL, AREA).has_value());
+    CHECK(app::PauseClick(app::Control::Primary, platform::Device::Mouse, AREA.min, AREA).has_value());
+    CHECK(app::PauseClick(app::Control::Primary, platform::Device::Mouse, LAST_PIXEL, AREA).has_value());
 }
 
 TEST_CASE("a click outside it passes to the world") {
-    CHECK_FALSE(app::DateLineClick(app::Control::Primary, platform::Device::Mouse, LEFT_OF, AREA).has_value());
-    CHECK_FALSE(app::DateLineClick(app::Control::Primary, platform::Device::Mouse, ABOVE, AREA).has_value());
-    CHECK_FALSE(app::DateLineClick(app::Control::Primary, platform::Device::Mouse, RIGHT_EDGE, AREA).has_value());
-    CHECK_FALSE(app::DateLineClick(app::Control::Primary, platform::Device::Mouse, BOTTOM_EDGE, AREA).has_value());
+    CHECK_FALSE(app::PauseClick(app::Control::Primary, platform::Device::Mouse, LEFT_OF, AREA).has_value());
+    CHECK_FALSE(app::PauseClick(app::Control::Primary, platform::Device::Mouse, ABOVE, AREA).has_value());
+    CHECK_FALSE(app::PauseClick(app::Control::Primary, platform::Device::Mouse, RIGHT_EDGE, AREA).has_value());
+    CHECK_FALSE(app::PauseClick(app::Control::Primary, platform::Device::Mouse, BOTTOM_EDGE, AREA).has_value());
     // Another button over it, or no line showing, is the world's.
-    CHECK_FALSE(app::DateLineClick(app::Control::Secondary, platform::Device::Mouse, MIDDLE, AREA).has_value());
-    CHECK_FALSE(app::DateLineClick(app::Control::Primary, platform::Device::Mouse, MIDDLE, std::nullopt).has_value());
+    CHECK_FALSE(app::PauseClick(app::Control::Secondary, platform::Device::Mouse, MIDDLE, AREA).has_value());
+    CHECK_FALSE(app::PauseClick(app::Control::Primary, platform::Device::Mouse, MIDDLE, std::nullopt).has_value());
     // A press from the keyboard or a gamepad has no pointer: it is the world's, wherever its position says.
-    CHECK_FALSE(app::DateLineClick(app::Control::Primary, platform::Device::Keyboard, MIDDLE, AREA).has_value());
-    CHECK_FALSE(app::DateLineClick(app::Control::Primary, platform::Device::Gamepad, MIDDLE, AREA).has_value());
+    CHECK_FALSE(app::PauseClick(app::Control::Primary, platform::Device::Keyboard, MIDDLE, AREA).has_value());
+    CHECK_FALSE(app::PauseClick(app::Control::Primary, platform::Device::Gamepad, MIDDLE, AREA).has_value());
 }
 
 } // namespace
