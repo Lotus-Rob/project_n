@@ -152,8 +152,17 @@ struct Renderer::Impl {
         bool standalone = false; // a capture: its labels and captions start at their targets, with no frame before it
     };
 
+    // Each is named and sized before anything returns one: MSVC warns (C4686) at the first call of a function returning a
+    // `std::array` nothing has instantiated yet.
+    /// The bits of a camera's centre and zoom.
+    using CameraBitsOf = std::array<u32, 3>;
+    static_assert(sizeof(CameraBitsOf) == 3 * sizeof(u32));
+    /// The bits of a point's x and y.
+    using PointBits = std::array<u32, 2>;
+    static_assert(sizeof(PointBits) == 2 * sizeof(u32));
+
     /// The bits of `camera`'s centre and zoom: equal for the same camera, and never for another.
-    [[nodiscard]] static std::array<u32, 3> CameraBits(const Camera& camera) {
+    [[nodiscard]] static CameraBitsOf CameraBits(const Camera& camera) {
         return {
             { std::bit_cast<u32>(camera.centre.x), std::bit_cast<u32>(camera.centre.y), std::bit_cast<u32>(camera.zoom) }
         };
@@ -165,7 +174,7 @@ struct Renderer::Impl {
     struct TextKey {
         u64 sequence = 0;
         u64 alpha = 0;
-        std::array<u32, 3> camera{};
+        CameraBitsOf camera{};
         u32 width = 0;
         u32 height = 0;
         std::optional<std::size_t> outlined = std::nullopt;
@@ -208,7 +217,7 @@ struct Renderer::Impl {
     };
     /// What the cursor's tile is built from: its centre's bits, if it shows, and the map and look.
     struct CursorKey {
-        std::optional<std::array<u32, 2>> centre = std::nullopt;
+        std::optional<PointBits> centre = std::nullopt;
         u64 world = 0;
         [[nodiscard]] bool operator==(const CursorKey& other) const = default;
     };
@@ -219,7 +228,7 @@ struct Renderer::Impl {
         u32 fogColumns = 0;
         u32 fogRows = 0;
         u64 seconds = 0;
-        std::array<u32, 3> camera{};
+        CameraBitsOf camera{};
         u32 width = 0;
         u32 height = 0;
         u64 world = 0;
