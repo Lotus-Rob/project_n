@@ -3,9 +3,11 @@
 #include "core/instances.hpp"
 #include "core/manifest.hpp"
 #include "core/rect.hpp"
+#include "core/tick_clock.hpp"
 #include "core/view_limits.hpp"
 #include "core/world_look.hpp"
 #include "core/world_map.hpp"
+#include "gfx/camera.hpp"
 #include "gfx/cloud_draw.hpp"
 #include "gfx/fog.hpp"
 #include "support/manifest.hpp"
@@ -235,6 +237,28 @@ TEST_CASE("the same view gives the same clouds") {
     const gfx::CloudDrawing second = Drawn(field, look, WindowAt(MIDDLE, 0.71F), 0.71F, 1.5);
     CHECK_FALSE(first.instances.empty());
     CHECK(SameAll(first, second));
+}
+
+TEST_CASE("clouds hold their bob while the render clock holds") {
+    const Field field = Explored();
+    core::FogLook look;
+    look.clouds = StillLook().clouds;
+    const f64 seconds = core::RenderSeconds(300, 1.0);
+    const gfx::CloudDrawing first = Drawn(field, look, WindowAt(MIDDLE, 0.71F), 0.71F, seconds);
+    const gfx::CloudDrawing second = Drawn(field, look, WindowAt(MIDDLE, 0.71F), 0.71F, seconds);
+    CHECK_FALSE(first.instances.empty());
+    CHECK(SameAll(first, second));
+}
+
+TEST_CASE("the clouds' seconds follow the render clock, not the frame clock") {
+    gfx::View held;
+    held.alpha = 1.0;
+    held.frameClock = 10.0;
+    gfx::View later = held;
+    later.frameClock = 25.0; // wall time ran on while the game was paused
+    constexpr u64 TICK = 300;
+    CHECK(gfx::CloudSeconds(TICK, held) == gfx::CloudSeconds(TICK, later));
+    CHECK(gfx::CloudSeconds(TICK, held) == core::RenderSeconds(TICK, held.alpha));
 }
 
 TEST_CASE("panning away and back gives the same clouds") {

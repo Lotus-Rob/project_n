@@ -145,7 +145,15 @@ std::expected<std::size_t, core::Error> Renderer::Impl::UploadClouds(SDL_GPUCopy
         return std::size_t{ 0 };
     }
     const core::Rect view = ViewRect(shown);
-    DrawClouds(shown.view->fog, worldLook.fog, *manifest, view, shown.view->camera.zoom, shown.view->frameClock, cloudDrawing);
+    DrawClouds(
+        shown.view->fog,
+        worldLook.fog,
+        *manifest,
+        view,
+        shown.view->camera.zoom,
+        CloudSeconds(shown.snapshot->simulationTick, *shown.view),
+        cloudDrawing
+    );
     if (cloudDrawing.instances.empty()) {
         return std::size_t{ 0 };
     }

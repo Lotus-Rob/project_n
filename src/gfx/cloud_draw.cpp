@@ -6,6 +6,7 @@
 #include "core/math.hpp"
 #include "core/profile.hpp"
 #include "core/random.hpp"
+#include "core/tick_clock.hpp"
 #include "core/vec2.hpp"
 
 namespace gfx {
@@ -384,6 +385,10 @@ void Lay(const Pass& pass, core::Rect view, u32 level, f32 opacity) {
 
 f32 CloudLevel(f32 zoom) {
     return std::max(0.0F, std::log2(1.0F / zoom));
+}
+
+f64 CloudSeconds(u64 simulationTick, const View& view) {
+    return core::RenderSeconds(simulationTick, view.alpha);
 }
 
 void DrawClouds(

@@ -54,6 +54,19 @@ TEST_CASE("a newly explored tile eases to explored over the fade time and holds"
     CHECK(Value(fade, CENTRE_TILE, 0) == 255);
 }
 
+TEST_CASE("a fog fade under way stops on a zero step and finishes after") {
+    const core::WorldMap map = SmallMap();
+    app::FogFade fade;
+    fade.Update(Shows(1, std::nullopt, FIRST_TILE), map, 0.0F, FADE);
+    const core::Snapshot next = Shows(2, std::nullopt, CENTRE_TILE);
+    fade.Update(next, map, QUARTER, FADE);
+    CHECK(Value(fade, CENTRE_TILE, 0) == 128);
+    fade.Update(next, map, 0.0F, FADE);
+    CHECK(Value(fade, CENTRE_TILE, 0) == 128);
+    fade.Update(next, map, QUARTER, FADE);
+    CHECK(Value(fade, CENTRE_TILE, 0) == 255);
+}
+
 TEST_CASE("the first fog, a new epoch, a scene change and a debug sight switch snap the values") {
     const core::WorldMap map = SmallMap();
     app::FogFade fade;
