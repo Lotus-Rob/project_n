@@ -31,22 +31,27 @@ TEST_CASE("a paused game at rest draws nothing") {
 }
 
 TEST_CASE("a paused game draws for each thing that changes the picture") {
+    // Each sample is IDLE with one reason set (a member pointer here trips MSVC's C4371 on the struct's layout).
+    const auto with = [](void (*set)(app::PacingInputs&)) {
+        app::PacingInputs in = IDLE;
+        set(in);
+        return in;
+    };
     struct Case {
         const char* why;
-        bool app::PacingInputs::* change;
+        app::PacingInputs in;
     };
     const std::array cases{
-        Case{ .why = "an input event", .change = &app::PacingInputs::inputArrived },
-        Case{ .why = "a camera move", .change = &app::PacingInputs::cameraMoving },
-        Case{ .why = "a new snapshot", .change = &app::PacingInputs::newSnapshot },
-        Case{ .why = "a fade under way", .change = &app::PacingInputs::fading },
-        Case{ .why = "a resize or an expose", .change = &app::PacingInputs::redraw },
-        Case{ .why = "a scene loading", .change = &app::PacingInputs::loading },
+        Case{ .why = "an input event", .in = with([](app::PacingInputs& in) { in.inputArrived = true; }) },
+        Case{ .why = "a camera move", .in = with([](app::PacingInputs& in) { in.cameraMoving = true; }) },
+        Case{ .why = "a new snapshot", .in = with([](app::PacingInputs& in) { in.newSnapshot = true; }) },
+        Case{ .why = "a fade under way", .in = with([](app::PacingInputs& in) { in.fading = true; }) },
+        Case{ .why = "a resize or an expose", .in = with([](app::PacingInputs& in) { in.redraw = true; }) },
+        Case{ .why = "a scene loading", .in = with([](app::PacingInputs& in) { in.loading = true; }) },
     };
     for (const Case& sample : cases) {
         INFO(sample.why);
-        app::PacingInputs in = IDLE;
-        in.*sample.change = true;
+        const app::PacingInputs& in = sample.in;
         CHECK(app::DrawDue(in, CAPS));
     }
 }
