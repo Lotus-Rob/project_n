@@ -1439,6 +1439,9 @@ void TickWith(game::Host& host, u64 tick, core::ActionKind kind, core::HeldInput
     host.Tick(At(tick), { .actions = actions, .held = held }, events);
 }
 
+// How long a case below holds the pause.
+constexpr u64 PAUSED_TICKS = 10;
+
 /// The folder of this suite's case `name`.
 struct Folder : test::TempFolder {
     explicit Folder(std::string_view name)
@@ -1618,7 +1621,7 @@ TEST_CASE("M while the game is paused is dropped: the clock, the months and the 
     session.Burst(BURST); // the month step
     CHECK_FALSE(session.paused);
     CHECK(session.host.Months() == 1);
-    CHECK(session.host.WorldTicks() >= MONTH);
+    CHECK(session.host.WorldTicks() == MONTH); // an early step moves the clock to the next month's first tick
 }
 
 TEST_CASE("the calendar view shows the month and the day") {
@@ -1749,24 +1752,26 @@ core::StableId AddCultivator(core::State& state, const core::GameData& data, cor
     return stableId;
 }
 
-/// A press a paused tick hands the host to decide (Host::Decide()) that changes nothing: a Select of nothing, with
-/// nothing selected.
-std::array<core::Action, 1> SelectNothing() {
-    return { { { .kind = core::ActionKind::Select } } };
-}
+/// A world save as TravelSaveOf() writes it, with the game data it is for and what it holds.
+struct TravelSave {
+    std::vector<std::byte> bytes;
+    core::GameData data;
+    std::vector<core::Journey> journeys;
+    std::shared_ptr<const core::WorldMap> map;
+    core::StableId player{};
+};
 
-/// A host that has loaded and entered a world save at `clock`, with the months it has passed, holding one visit along
-/// FirstRoad() per departure, its members world NPCs at home in the road's first city, and, with `player`, the player's
-/// cultivator on that city's tile centre: nothing else lives there. Without a player the debug sight is on, as no one
-/// else sees the travellers. A `walkSpeed` replaces the cultivator's in the game data, and a `map` the small map.
-TravelWorld TravelWorldOf(
+/// A world save at `clock`, with the months it has passed, holding one visit along FirstRoad() per departure, its members
+/// world NPCs at home in the road's first city, and, with `player`, the player's cultivator on that city's tile centre:
+/// nothing else lives there. A `walkSpeed` replaces the cultivator's in the game data, and a `map` the small map.
+TravelSave TravelSaveOf(
     std::span<const Departure> departures,
     bool player = false,
     u64 clock = TRAVEL_CLOCK,
     std::optional<f32> walkSpeed = std::nullopt,
     std::shared_ptr<const core::WorldMap> map = nullptr
 ) {
-    TravelWorld world;
+    TravelSave world;
     // The shipped names, so a party's two members are named apart.
     core::GameData data = test::SmallData();
     if (walkSpeed) {
@@ -1805,7 +1810,7 @@ TravelWorld TravelWorldOf(
         travel.Start(journey);
         world.journeys.push_back(std::move(journey));
     }
-    const std::vector<std::byte> bytes = test::ArenaSave(
+    world.bytes = test::ArenaSave(
         state,
         world.player,
         std::nullopt,
@@ -1821,8 +1826,25 @@ TravelWorld TravelWorldOf(
         {},
         &data
     );
-    world.host = std::make_unique<game::Host>(test::TestManifest(), game::ARENA_SCENE, data);
-    core::Reader reader{ bytes };
+    world.data = std::move(data);
+    return world;
+}
+
+/// A host that has loaded and entered TravelSaveOf()'s save for the same arguments. Without a player the debug sight is
+/// on, as no one else sees the travellers.
+TravelWorld TravelWorldOf(
+    std::span<const Departure> departures,
+    bool player = false,
+    u64 clock = TRAVEL_CLOCK,
+    std::optional<f32> walkSpeed = std::nullopt,
+    std::shared_ptr<const core::WorldMap> map = nullptr
+) {
+    TravelSave save = TravelSaveOf(departures, player, clock, walkSpeed, std::move(map));
+    TravelWorld world{ .host = std::make_unique<game::Host>(test::TestManifest(), game::ARENA_SCENE, save.data),
+                       .journeys = std::move(save.journeys),
+                       .map = save.map,
+                       .player = save.player };
+    core::Reader reader{ save.bytes };
     REQUIRE(world.host->Load(reader, 0));
     world.host->EnterScene();
     world.host->SetDebugSight(!player);
@@ -1972,15 +1994,19 @@ TEST_CASE("the cultivator draws over a traveller standing where it stands") {
 
 TEST_CASE("travellers stand still while the game is paused") {
     const std::array<Departure, 1> departures{ { { .tick = static_cast<i64>(TRAVEL_CLOCK) - JUST_LEFT } } };
-    const TravelWorld world = TravelWorldOf(departures);
-    const core::StableId traveller = world.journeys.front().members.front();
-    const core::Rect view = NearHome(*world.map);
+    const TravelSave save = TravelSaveOf(departures);
+    const core::StableId traveller = save.journeys.front().members.front();
+    const Folder folder{ "travellers_paused" };
+    test::Session session(folder.Path(), save.bytes, save.data);
+    REQUIRE(session.started);
+    session.keepSnapshot = true;
+    session.ShowView(NearHome(*save.map), nullptr, true); // the debug sight: no one else sees the travellers
 
     // Running, a tick takes it from where the clock was to where it is.
-    TickRange(*world.host, 1, 1);
-    const core::Snapshot running = PublishedSnapshot(*world.host, view);
-    const core::Vec2 from = core::Where(*world.map, world.journeys.front(), static_cast<i64>(TRAVEL_CLOCK));
-    const core::Vec2 onward = core::Where(*world.map, world.journeys.front(), static_cast<i64>(TRAVEL_CLOCK) + 1);
+    session.Burst(1);
+    const core::Snapshot running = session.snapshot;
+    const core::Vec2 from = core::Where(*save.map, save.journeys.front(), static_cast<i64>(TRAVEL_CLOCK));
+    const core::Vec2 onward = core::Where(*save.map, save.journeys.front(), static_cast<i64>(TRAVEL_CLOCK) + 1);
     REQUIRE_FALSE(SamePoint(from, onward));
     const std::shared_ptr<const core::Manifest> manifest = test::TestManifest();
     CHECK(SameInstance(
@@ -1990,12 +2016,12 @@ TEST_CASE("travellers stand still while the game is paused") {
         )
     ));
 
-    // Paused, the logic ticks nothing, handing the host only the Select and WalkTo presses of its paused ticks to decide.
-    CHECK_FALSE(world.host->Decide(At(2), SelectNothing()));
-    CHECK_FALSE(world.host->Decide(At(3), SelectNothing()));
-    const core::Snapshot paused = PublishedSnapshot(*world.host, view);
-    CHECK(SameInstance(InstanceOf(paused, traveller), InstanceOf(running, traveller)));
-    const core::TextItem label = LabelOf(paused, traveller);
+    // Paused, the paused ticks move it nowhere.
+    session.Send(core::ActionKind::TogglePause);
+    session.Burst(PAUSED_TICKS);
+    REQUIRE(session.paused);
+    CHECK(SameInstance(InstanceOf(session.snapshot, traveller), InstanceOf(running, traveller)));
+    const core::TextItem label = LabelOf(session.snapshot, traveller);
     const core::TextItem ran = LabelOf(running, traveller);
     CHECK(SamePoint(label.previous, ran.previous));
     CHECK(SamePoint(label.current, ran.current));
@@ -2254,21 +2280,26 @@ TEST_CASE("walking changes no hash") {
 }
 
 TEST_CASE("a paused game draws the same frames") {
-    constexpr u64 PAUSED_TICKS = 10;
     const std::array<Departure, 1> out{ { { .tick = static_cast<i64>(TRAVEL_CLOCK) - JUST_LEFT, .members = 2 } } };
-    const TravelWorld world = TravelWorldOf(out);
-    world.host->SetAnimations(VillagerWalks());
-    const core::Rect view = NearHome(*world.map);
-    TickRange(*world.host, 1, 1);
-    const core::Snapshot running = PublishedSnapshot(*world.host, view);
+    const TravelSave save = TravelSaveOf(out);
+    const Folder folder{ "frames_paused" };
+    test::Session session(folder.Path(), save.bytes, save.data);
+    REQUIRE(session.started);
+    session.keepSnapshot = true;
+    session.ShowView(NearHome(*save.map), VillagerWalks(), true);
+    session.Burst(1);
+    const core::Snapshot running = session.snapshot;
     REQUIRE(WalkFrames(running).first == 2);
 
-    // Paused, the logic ticks nothing, handing the host only the Select and WalkTo presses of its paused ticks to decide.
-    for (u64 tick = 2; tick < 2 + PAUSED_TICKS; ++tick) {
-        CHECK_FALSE(world.host->Decide(At(tick), SelectNothing()));
-    }
-    const core::Snapshot paused = PublishedSnapshot(*world.host, view);
-    CHECK(std::ranges::equal(std::as_bytes(std::span{ running.instances }), std::as_bytes(std::span{ paused.instances })));
+    session.Send(core::ActionKind::TogglePause);
+    session.Burst(PAUSED_TICKS);
+    REQUIRE(session.paused);
+    REQUIRE(WalkFrames(session.snapshot).first == 2);
+    CHECK(
+        std::ranges::equal(
+            std::as_bytes(std::span{ running.instances }), std::as_bytes(std::span{ session.snapshot.instances })
+        )
+    );
 }
 
 /// FirstRoad()'s tiles with one between its ends swapped for another tile next to both its neighbours that walking can enter:
@@ -3236,18 +3267,18 @@ u64 IntoStepArea(game::Host& host, const core::WorldMap& map, core::Vec2 portal)
     return tick;
 }
 
-// How long a case below holds the pause.
-constexpr u64 PAUSED_TICKS = 10;
-
-/// A game on `data` through the logic, its saves and replays in `folder`, started from a save of a host on `data` whose
-/// cultivator a route has stood in the world portal's step area (IntoStepArea()), paused there; REQUIREs it.
+/// A game on `data` through the logic, its saves and replays in `folder`, whose host, before the logic took it, a route
+/// stood the cultivator of in the world portal's step area (IntoStepArea()), paused there; REQUIREs it.
 std::unique_ptr<test::Session> PausedInStepArea(const std::filesystem::path& folder, const core::GameData& data) {
-    game::Host host(test::TestManifest(), game::WORLD_SCENE, data);
-    const std::optional<core::Vec2> portal = host.Portal();
-    REQUIRE(portal.has_value());
-    static_cast<void>(IntoStepArea(host, *data.world, portal.value_or(core::Vec2{})));
-    auto session = std::make_unique<test::Session>(folder, test::Saved(host), data);
+    auto session = std::make_unique<test::Session>(folder, game::WORLD_SCENE, data, [&data](game::Host& host) {
+        const std::optional<core::Vec2> portal = host.Portal();
+        REQUIRE(portal.has_value());
+        static_cast<void>(IntoStepArea(host, *data.world, portal.value_or(core::Vec2{})));
+        return true;
+    });
     REQUIRE(session->started);
+    const std::optional<core::Vec2> portal = session->host.Portal();
+    REQUIRE(portal.has_value());
     REQUIRE(game::InStepArea(FootOf(session->host, session->host.Player()), portal.value_or(core::Vec2{})));
     session->Send(core::ActionKind::TogglePause);
     session->Burst(1);
@@ -4112,33 +4143,45 @@ TravelWorld WalkingWest() {
 
 TEST_CASE("on the world map it walks a route, and holds its frame while the game is paused") {
     constexpr u64 ROUTE_WALK = 10; // ticks: 40 units, about three frames on
-    const TravelWorld world = WalkingWest();
-    game::Host& host = *world.host;
+    const TravelSave save = TravelSaveOf({}, true, TRAVEL_CLOCK, CULTIVATOR_SPEED);
+    const core::WorldMap& map = *save.map;
+    const Folder folder{ "walk_frame" };
+    test::Session session(folder.Path(), save.bytes, save.data);
+    REQUIRE(session.started);
     const std::shared_ptr<const core::Animations> walks = CultivatorWalks();
     const core::WalkClip* const clip = walks->WalkOf(SpriteId::Cultivator);
     REQUIRE(clip != nullptr);
-    u64 tick = EAST_TICKS + 1;
-    CHECK(Mirrored(PlayerDrawn(host)));
-    const core::Walked setOut = host.PlayerWalk();
-    const core::Vec2 from = FootOf(host, world.player);
-    TickRange(host, tick + 1, tick + ROUTE_WALK);
-    tick += ROUTE_WALK;
-    REQUIRE(host.PlayerRoute().has_value());
-    const core::Walked walked = host.PlayerWalk();
+    session.keepSnapshot = true;
+    session.ShowView(test::MapArea(map), walks);
+    // As WalkingWest(): east onto the next tile's centre, held, then a walk-to back west.
+    session.Hold(HELD_RIGHT.move);
+    session.Burst(EAST_TICKS);
+    REQUIRE(SamePoint(FootOf(session.host, save.player), map.TileCentre(1)));
+    session.Hold({});
+    session.WalkTo(map.TileCentre(0));
+    session.Burst(1);
+    REQUIRE(session.host.PlayerRoute().has_value());
+    CHECK(Mirrored(InstanceOf(session.snapshot, save.player)));
+    const core::Walked setOut = session.host.PlayerWalk();
+    const core::Vec2 from = FootOf(session.host, save.player);
+    session.Burst(ROUTE_WALK);
+    REQUIRE(session.host.PlayerRoute().has_value());
+    const core::Walked walked = session.host.PlayerWalk();
     CHECK(walked.moving);
     // Straight along the row, so the way its foot went is how far it walked.
-    CHECK(walked.distance - setOut.distance == doctest::Approx(from.x - FootOf(host, world.player).x));
+    CHECK(walked.distance - setOut.distance == doctest::Approx(from.x - FootOf(session.host, save.player).x));
     const SpriteId frame = core::PoseSprite(clip, SpriteId::Cultivator, walked.distance, true);
     CHECK(frame != core::PoseSprite(clip, SpriteId::Cultivator, setOut.distance, true));
-    const core::Instance drawn = PlayerDrawn(host);
+    const core::Instance drawn = InstanceOf(session.snapshot, save.player);
     CHECK(Draws(drawn, frame));
     CHECK(Mirrored(drawn));
 
-    // Paused, the logic ticks nothing, handing the host only the Select and WalkTo presses of its paused ticks to decide.
-    CHECK_FALSE(host.Decide(At(tick + 1), SelectNothing()));
-    CHECK_FALSE(host.Decide(At(tick + 2), SelectNothing()));
-    CHECK(SameInstance(PlayerDrawn(host), drawn));
-    CHECK(host.PlayerWalk().moving);
+    // Paused, the paused ticks walk it no further: the same frame, facing and place.
+    session.Send(core::ActionKind::TogglePause);
+    session.Burst(PAUSED_TICKS);
+    REQUIRE(session.paused);
+    CHECK(SameInstance(InstanceOf(session.snapshot, save.player), drawn));
+    CHECK(session.host.PlayerWalk().distance == walked.distance);
 }
 
 TEST_CASE("M's jump stands the cultivator, keeping its walk and facing") {

@@ -5,6 +5,7 @@
 /// drive the logic (replays, the pause): the session, the clean build its replays are recorded by and a temp folder for
 /// its saves and replays. Its target copies assets/ next to it, as support/manifest.hpp's does.
 
+#include "core/animations.hpp"
 #include "core/archive.hpp"
 #include "core/ecs.hpp"
 #include "core/frame.hpp"
@@ -12,6 +13,7 @@
 #include "core/handover.hpp"
 #include "core/jobs.hpp"
 #include "core/logic.hpp"
+#include "core/rect.hpp"
 #include "core/replay.hpp"
 #include "core/saves.hpp"
 #include "core/scene_reports.hpp"
@@ -29,7 +31,9 @@
 #include <cstddef>
 #include <filesystem>
 #include <format>
+#include <functional>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -122,6 +126,22 @@ struct Session {
         Start();
     }
 
+    /// A game whose host, built as `scene` on `data`, `prepare` readies itself before the logic is built (ticking the host
+    /// alone, say) into a start state no run through the logic reaches cheaply; `started` is what `prepare` returns. The
+    /// logic's counters start at 0 whatever ticks `prepare` ran.
+    Session(
+        const std::filesystem::path& folder,
+        core::SceneKey scene,
+        const core::GameData& data,
+        const std::function<bool(game::Host&)>& prepare
+    )
+      : saves(folder / "slot.pns", jobs)
+      , replays(folder / "replay.pnr", jobs)
+      , host(TestManifest(), scene, data) // parentheses: MSVC C4868
+      , started(prepare(host)) {
+        Start();
+    }
+
     /// Runs the game's start: its scene loaded, entered and running.
     void Start() {
         Burst(1); // loading: reports the scene resident
@@ -141,6 +161,9 @@ struct Session {
             paused = published->paused;
             route = published->route;
             seals = RaisedSeals(*published);
+            if (keepSnapshot) {
+                snapshot = *published;
+            }
             const core::SceneChange& change = published->sceneChange;
             waited = change.change == shown.change && change.stage == shown.stage ? waited + 1 : 0;
             shown = change;
@@ -163,7 +186,7 @@ struct Session {
 
     /// Runs one-tick bursts until the last snapshot shows the scene running, through any scene change under way, at most
     /// `most` of them; returns whether the scene runs.
-    bool Settle(u32 most = SETTLE_BURSTS) {
+    [[nodiscard]] bool Settle(u32 most = SETTLE_BURSTS) {
         for (u32 burst = 0; burst < most && shown.stage != core::SceneStage::Running; ++burst) {
             Burst(1);
         }
@@ -183,6 +206,14 @@ struct Session {
     /// Sends a cast of `slot` at `point`.
     void Cast(core::Slot slot, core::Vec2 point) {
         handover.SendInput({ .kind = core::ActionKind::Cast, .slot = slot, .point = point });
+    }
+
+    /// Has the window show `area` of the scene shown now, with the debug sight `debugSight` and the walk clips
+    /// `animations`, as App reports its view: the logic culls, sees and picks walk frames by it from the next burst on.
+    void ShowView(core::Rect area, std::shared_ptr<const core::Animations> animations, bool debugSight = false) {
+        handover.SendView(
+            { .area = area, .change = core::ShownChange(shown), .debugSight = debugSight, .animations = std::move(animations) }
+        );
     }
 
     /// Sends a walk-to `point`.
@@ -249,6 +280,10 @@ struct Session {
     std::vector<core::Vec2> route;
     /// The seals raised in play in the last snapshot published.
     std::vector<core::Seal> seals;
+    /// Whether Burst() keeps a copy of each snapshot published (`snapshot`), for cases that compare what was drawn.
+    bool keepSnapshot = false;
+    /// The last snapshot published while `keepSnapshot` was on.
+    core::Snapshot snapshot;
 };
 
 } // namespace test
