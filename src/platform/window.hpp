@@ -59,7 +59,9 @@ struct WindowState {
     /// The last Poll saw the window resized, exposed, shown or restored, or put on another display or mode: what it
     /// showed may be gone, so the next frame draws it again.
     bool redraw = false;
-    /// How many events the last Poll took, of every kind (the pointer's moves too).
+    /// How many of the last Poll's events were the pointer's moves or the window's and the displays' events: those that may
+    /// change the picture without being one of the player's inputs (which `inputs` holds). A gamepad's or joystick's own
+    /// events never count, so a resting stick's noise is no event.
     u32 events = 0;
     /// The window's width in window coordinates, the ones InputEvent::position uses.
     i32 width = 0;
