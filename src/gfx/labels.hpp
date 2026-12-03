@@ -153,6 +153,11 @@ public:
     /// it wasn't given, fading out or not.
     [[nodiscard]] std::optional<core::Vec2> Anchor(core::StableId entity) const;
 
+    /// Moves the pass's clock to `clock` without placing anything, for a frame that draws the last Place()'s labels
+    /// again: the next Place() steps the fades by the time since this frame, not since the last Place(). No effect
+    /// before the first Place().
+    void Hold(f64 clock);
+
     /// Whether the last Place() left every label as it found it, so another Place() of the same labels on the same screen
     /// gives the same frame whatever the clock: no label new or gone, none fading, cross-fading or gliding, none changing
     /// its stack or what it is drawn over. False before the first Place().
@@ -339,6 +344,10 @@ class CaptionFades {
 public:
     /// Starts a frame at frame-clock time `clock` in seconds (View::frameClock).
     void Begin(f64 clock);
+
+    /// Moves the clock to `clock` without a frame, for one that draws the last frame's captions again: the next Begin()
+    /// steps the fades by the time since this one. No effect before the first Begin().
+    void Hold(f64 clock);
 
     /// How much of a caption saying `string` shows this frame, from 0 to 1: none while its layout is incomplete
     /// (`complete` false, Layout::complete), then rising to all over LABEL_FADE_SECONDS; all at once for one whose
