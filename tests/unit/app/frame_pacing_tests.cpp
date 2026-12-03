@@ -224,6 +224,18 @@ TEST_CASE("the paused frames drawn are counted a second at a time, each count on
     CHECK(counted.Note(true, false, START + (6 * core::NS_PER_SECOND)) == 0U);
 }
 
+TEST_CASE("a frame drawn without reaching the screen asks for a retry, with no reason of its own") {
+    app::DrawLatch latch;
+    latch.Drawn({ .nowNs = LAST_DRAW_NS, .sequence = 3, .presented = false });
+    app::PacingInputs in = IDLE;
+    latch.Fill(in, 3, false);
+    CHECK(in.redraw);
+    latch.Drawn({ .nowNs = LAST_DRAW_NS + CAPS.pausedNs, .sequence = 3, .presented = true });
+    in = IDLE;
+    latch.Fill(in, 3, false);
+    CHECK_FALSE(in.redraw);
+}
+
 TEST_CASE("an input or a redraw stays wanted over passes that draw nothing and frames that never show, until one shows") {
     app::DrawLatch latch;
     latch.Input();

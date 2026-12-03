@@ -87,6 +87,10 @@ void DrawLatch::Drawn(const DrawnFrame& frame) {
         m_redraw = false;
         m_shownSequence = frame.sequence;
     }
+    else {
+        // What it drew was never seen, and a fade or notice it ended reports done now: the cap retries it.
+        m_redraw = true;
+    }
 }
 
 void DrawLatch::Fill(PacingInputs& inputs, std::optional<u64> drawnSequence, bool cameraWantsToMove) const {
