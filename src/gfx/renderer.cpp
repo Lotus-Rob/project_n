@@ -1097,7 +1097,9 @@ void Renderer::Impl::GlowsChanged() {
 std::expected<void, core::Error> Renderer::Impl::Frame(const internal::Frame& acquired, const Shown& shown, core::Jobs& jobs) {
     PN_PROFILE_ZONE();
     // A failed upload draws without what it held, but the frame is still submitted, as SDL requires.
+    uploadsCopied = true;
     if (const std::expected<void, core::Error> copied = Upload(acquired.commands, shown, jobs); !copied) {
+        uploadsCopied = false;
         if (uploadFailures.Fail()) {
             PN_LOG_ERROR("{}; what it held isn't drawn until an upload succeeds", copied.error().message);
         }
@@ -1442,7 +1444,7 @@ void Renderer::Draw(
     );
     // Without a swapchain texture (the window can't be shown, or its swapchain is out of date after a resize or a
     // restore) nothing is drawn, so the frame says nothing about the card.
-    m_impl->presented = drawn.has_value() && acquired.swapchain != nullptr;
+    m_impl->presented = gfx::Presented(m_impl->uploadsCopied, drawn.has_value(), acquired.swapchain != nullptr);
     m_impl->Report(drawn, acquired.swapchain != nullptr);
 }
 
