@@ -5,6 +5,7 @@
 /// What the GPU holds of the renderer's uploads, so an upload already held isn't made again.
 
 #include "core/error.hpp"
+#include "core/types.hpp"
 
 #include <concepts>
 #include <expected>
@@ -56,6 +57,20 @@ public:
 private:
     std::optional<Key> m_held = std::nullopt;
     std::optional<Key> m_recorded = std::nullopt;
+};
+
+/// Numbers for the keys of uploads whose hashed fields are made only for frames that can repeat. Every key is built once
+/// per Upload, so a fresh number per key keeps a frame that can't repeat unequal to every other key, held or built after.
+class UnhashedKeys {
+public:
+    /// The number for a key built now: 0 for a frame that `canRepeat` (its key is hashed and compares by content), else
+    /// one no earlier number was, so the key equals none.
+    [[nodiscard]] u64 Next(bool canRepeat) {
+        return canRepeat ? 0 : ++m_last;
+    }
+
+private:
+    u64 m_last = 0;
 };
 
 /// What decides whether a frame draws the texts the GPU holds again instead of laying them out anew.
