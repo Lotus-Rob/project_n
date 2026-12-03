@@ -158,6 +158,7 @@ it also closes backlog audit item 12. The world's pause stops the simulation tic
 not only the world clock, and works in every scene, combat included; UI and map actions still go through, as frozen ticks
 already take UI decisions. Paused or unfocused, frames are throttled. The spec settles which clock each animation reads.
 After R6 (both touch `core/logic.cpp`).
+**Implemented** (Outcome: the pause design, 2026-12-01-pause-design.md).
 
 **R8. Input and settings** (full; plan only). X-ACCESSIBILITY-01: bindings release every held input and zero the sticks
 on pad removal and on focus loss. X-ACCESSIBILITY-05 (+ DATA-YAML-CORE-01): `SaveSettings` writes every field, with a
@@ -245,7 +246,7 @@ waits for D1 and D2 per decision 4) and this work. Within this work:
 | 3 | R3 | R2 (`main.cpp`, `app.cpp`) | the silent-failure class | done |
 | 4 | R4 | R3 (the save job's error path) | before shared-routes stage 2 changes the save layout | done |
 | 5 | R5, R6 (parallel) | R4 for R5 (`host.cpp`) | concrete bugs | done |
-| 6 | R5b, R7 (spec first), R8 (parallel) | R5 for R5b; R6 for R7 (`core/logic.cpp`); R5b and R7 both touch the tick, so R7 rebases on R5b | R7's spec can be written during step 5 |  |
+| 6 | R5b, R7 (spec first), R8 (parallel) | R5 for R5b; R6 for R7 (`core/logic.cpp`); R5b and R7 both touch the tick, so R7 rebases on R5b | R7's spec can be written during step 5 | done |
 | 7 | R9, R13 (parallel) | R8 for R9; R5 for R13 | |  |
 | 8 | R10 (spec first) | R8 | its spec can be written during step 7 |  |
 | 9 | Backlog sweep | R1-R11 (R5b included), R13 merged | walked with the user: each backlog item left after the fold-in below is fixed, parked with its trigger, or dropped; the fixes are grouped into branches by the files they share |  |
@@ -871,8 +872,8 @@ Every medium finding, with the area that closes it. Each area's pull request upd
 | DESIGN-DOCS-06 | R3 | fixed |
 | GAME-COMBAT-01 | R5 | fixed (a lance's use ends on the portal tick; Outcome: R5) |
 | GAME-HOST-A-01 | R5 | fixed (walking clamped to the map, a load refuses an off-map place; Outcome: R5) |
-| GAP1-CLOCK-DISCIPLINE-PAUSE-01 | R7 | |
-| GAP1-CLOCK-DISCIPLINE-PAUSE-02 | R7 | |
+| GAP1-CLOCK-DISCIPLINE-PAUSE-01 | R7 | fixed (the logic's pause stops the whole simulation; Outcome: the pause design) |
+| GAP1-CLOCK-DISCIPLINE-PAUSE-02 | R7 | fixed (a paused game draws and uploads only on change; Outcome: the pause design) |
 | GAP1-LOGGING-AND-COMMENT-RULE-CONFORMANCE-01 | R4 | fixed (one WARNING naming the check) |
 | GAP1-LOGGING-AND-COMMENT-RULE-CONFORMANCE-02 | R3 | fixed (the start-up banner) |
 | GAP1-SCENE-TRANSITION-FLOW-01 | R6 | fixed (a publish sequence keys the upload; Outcome: R6) |
@@ -934,7 +935,7 @@ Every medium finding, with the area that closes it. Each area's pull request upd
 | X-ACCESSIBILITY-01 | R8 | fixed (held input released on a pad's removal and on focus loss; Outcome: R8) |
 | X-ACCESSIBILITY-02 | R10 | |
 | X-ACCESSIBILITY-03 | R8 | fixed (a second Escape or Start within 3 seconds quits; Outcome: R8) |
-| X-ACCESSIBILITY-04 | R7 | |
+| X-ACCESSIBILITY-04 | R7 | fixed (the pause works in the arena, by P, Back or a click; Outcome: the pause design) |
 | X-ACCESSIBILITY-05 | R8 | fixed (every setting written and read back; Outcome: R8) |
 | X-ARCHITECTURE-01 | D3 | |
 | X-ARCHITECTURE-02 | D2 | |
@@ -1000,7 +1001,7 @@ closes anyway.
 | Audit 7: scene loading creates a transfer buffer and submit per sprite | R13 |
 | Audit 9: `reference` flags committed pictures with no case only under `--update` | R11 |
 | Audit 11: the travel journal's upper day clamp has no test | R5b, done (Outcome: R5b) |
-| Audit 12: paused frames still animate and re-upload | R7, already |
+| Audit 12: paused frames still animate and re-upload | R7, already; done (Outcome: the pause design) |
 | Audit 13: a leg's arrive ticks only asserted to fit u32 | R5b, already (X-CPP-SAFETY-03), done (Outcome: R5b) |
 | Audit 15: the sight radius doesn't follow a `creatures.yaml` reload | R5 |
 | Cast queued behind the dash | R10, with decision 3's cast buffer |
