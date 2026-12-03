@@ -125,7 +125,8 @@ public:
     }
 
     /// Notes a frame drawn as `frame` says: every frame drawn spaces the next by the cap and says whether the camera moved;
-    /// one that reached the screen also clears the input and redraw reasons and shows its snapshot.
+    /// one that reached the screen also clears the input and redraw reasons and shows its snapshot, and one that didn't
+    /// asks for a redraw.
     void Drawn(const DrawnFrame& frame);
 
     /// Sets `inputs`' inputArrived, redraw, cameraMoving (the last frame moved the camera, or `cameraWantsToMove`),
