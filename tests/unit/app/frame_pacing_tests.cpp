@@ -155,14 +155,18 @@ TEST_CASE("the loop waits no longer than the cap") {
     }
 }
 
-TEST_CASE("the placeholder caps are 60 Hz paused, 10 Hz unfocused, and no redraw of a held snapshot") {
-    constexpr app::Caps PLACEHOLDER{};
-    CHECK(PLACEHOLDER.pausedNs == core::NS_PER_SECOND / 60);
-    CHECK(PLACEHOLDER.unfocusedNs == core::NS_PER_SECOND / 10);
-    CHECK_FALSE(PLACEHOLDER.redrawHeld);
+TEST_CASE("the caps are 60 Hz paused, 10 Hz unfocused, and a held snapshot is redrawn only on macOS") {
+    constexpr app::Caps DEFAULTS{};
+    CHECK(DEFAULTS.pausedNs == core::NS_PER_SECOND / 60);
+    CHECK(DEFAULTS.unfocusedNs == core::NS_PER_SECOND / 10);
+#ifdef __APPLE__
+    CHECK(DEFAULTS.redrawHeld);
+#else
+    CHECK_FALSE(DEFAULTS.redrawHeld);
+#endif
 }
 
-TEST_CASE("the cap flags set the caps; without them the caps are the placeholders") {
+TEST_CASE("the cap flags set the caps; without them the caps are the defaults") {
     constexpr std::array<const char*, 6> BOTH{ { "project_n", "--paused-cap-hz", "30", "--unfocused-cap-hz", "5", "--world" } };
     constexpr std::array<const char*, 3> REDRAW{ { "project_n", "--world", "--paused-redraw" } };
     constexpr std::array<const char*, 2> WITHOUT{ { "project_n", "--world" } };
@@ -172,14 +176,14 @@ TEST_CASE("the cap flags set the caps; without them the caps are the placeholder
     REQUIRE(both);
     CHECK(both->pausedNs == core::NS_PER_SECOND / 30);
     CHECK(both->unfocusedNs == core::NS_PER_SECOND / 5);
-    CHECK_FALSE(both->redrawHeld);
+    CHECK(both->redrawHeld == app::REDRAW_HELD);
     REQUIRE(redraw);
     CHECK(redraw->redrawHeld);
     CHECK(redraw->pausedNs == app::Caps{}.pausedNs);
     REQUIRE(without);
     CHECK(without->pausedNs == app::Caps{}.pausedNs);
     CHECK(without->unfocusedNs == app::Caps{}.unfocusedNs);
-    CHECK_FALSE(without->redrawHeld);
+    CHECK(without->redrawHeld == app::REDRAW_HELD);
 }
 
 TEST_CASE("a cap flag without a rate from 1 to the most is refused, naming the flag") {

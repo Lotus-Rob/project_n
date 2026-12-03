@@ -19,6 +19,14 @@ namespace app {
 inline constexpr u64 PAUSED_CAP_HZ = 60;
 /// The most frames a second a paused game draws with the window unfocused, unless `--unfocused-cap-hz` says otherwise.
 inline constexpr u64 UNFOCUSED_CAP_HZ = 10;
+/// Whether a paused game draws its held snapshot again once a cap period without `--paused-redraw`: only on macOS, where
+/// nobody has checked that a window that presents nothing for seconds keeps its picture. Wayland and X11 were seen to
+/// keep it, and Windows' compositor holds the last frame presented.
+#ifdef __APPLE__
+inline constexpr bool REDRAW_HELD = true;
+#else
+inline constexpr bool REDRAW_HELD = false;
+#endif
 /// The highest cap the flags accept, in hertz.
 inline constexpr u64 MOST_CAP_HZ = 1'000;
 /// How long the loop waits for an event while the window can't be seen: about a tick, so it still adopts snapshots and
@@ -32,8 +40,8 @@ struct Caps {
     /// The same with the window unfocused.
     u64 unfocusedNs = core::NS_PER_SECOND / UNFOCUSED_CAP_HZ;
     /// Whether a paused game draws its held snapshot again once a cap period even when nothing changed
-    /// (`--paused-redraw`): for a platform that loses a window's picture while nothing is presented.
-    bool redrawHeld = false;
+    /// (`--paused-redraw`, or REDRAW_HELD): for a platform that loses a window's picture while nothing is presented.
+    bool redrawHeld = REDRAW_HELD;
 };
 
 /// What the main loop knows when it decides whether to draw: the game's and the window's state, and each thing that
@@ -75,7 +83,8 @@ struct PacingInputs {
 [[nodiscard]] u64 WaitFor(const PacingInputs& inputs, const Caps& caps);
 
 /// The caps the command line `args` asks for: `--paused-cap-hz N` and `--unfocused-cap-hz N` (whole frames a second, 1
-/// to MOST_CAP_HZ) and `--paused-redraw`; the defaults for those it lacks. An error naming the flag ("--paused-cap-hz:
+/// to MOST_CAP_HZ) and `--paused-redraw` (on top of REDRAW_HELD); the defaults for those it lacks. An error naming the flag
+/// ("--paused-cap-hz:
 /// ...") for a missing value or one that isn't such a rate.
 [[nodiscard]] std::expected<Caps, core::Error> CapsOf(std::span<const char* const> args);
 

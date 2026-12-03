@@ -222,7 +222,8 @@ int main(int argc, char** argv) {
     if (*workers != 0) {
         PN_LOG_INFO("the job system is pinned to {} workers", *workers);
     }
-    if (caps->pausedNs != app::Caps{}.pausedNs || caps->unfocusedNs != app::Caps{}.unfocusedNs || caps->redrawHeld) {
+    if (caps->pausedNs != app::Caps{}.pausedNs || caps->unfocusedNs != app::Caps{}.unfocusedNs ||
+        caps->redrawHeld != app::Caps{}.redrawHeld) {
         PN_LOG_INFO(
             "a paused game draws at most {} frames a second focused, {} unfocused{}",
             core::NS_PER_SECOND / caps->pausedNs,
