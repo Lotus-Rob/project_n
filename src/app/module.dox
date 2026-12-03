@@ -36,7 +36,7 @@
 ///   `app::MonthStepAtOf`), for `measure`'s world run.
 /// - `--paused-cap-hz N`, `--unfocused-cap-hz N` (whole frames a second, 1 to 1,000): the most a paused game draws a
 ///   second with the window focused (60 without the flag) and unfocused (10); `--paused-redraw`: a paused game draws its
-///   picture again once a cap period even when nothing changed (`app::CapsOf`). A paused game otherwise draws only when
+///   picture again once a cap period even when nothing changed (`app::CapsOf`; always on macOS, `app::REDRAW_HELD`). A paused game otherwise draws only when
 ///   an input arrives, the camera moves, a snapshot, fade or notice changes the picture, the window is resized or
 ///   exposed, or a scene loads, and the log file says at debug level how many frames it drew in each second that
 ///   differs from the last (`paused: N frames drawn in the last second`).

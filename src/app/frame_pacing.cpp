@@ -74,7 +74,7 @@ std::expected<Caps, core::Error> CapsOf(std::span<const char* const> args) {
     }
     caps.pausedNs = paused->value_or(caps.pausedNs);
     caps.unfocusedNs = unfocused->value_or(caps.unfocusedNs);
-    caps.redrawHeld = std::ranges::contains(args, std::string_view{ "--paused-redraw" });
+    caps.redrawHeld = caps.redrawHeld || std::ranges::contains(args, std::string_view{ "--paused-redraw" });
     return caps;
 }
 
