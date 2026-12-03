@@ -268,8 +268,9 @@ Implemented 2026-12-03 from `docs/superpowers/plans/2026-12-02-review-r7-pause.m
   `Snapshot::paused` replaces the calendar view's flag; `REPLAY_FORMAT` rose. `fix(game)!: drop the world's own pause;
   the game's pause holds it` removed `WorldState::paused` and its save field (a breaking change to the save layout,
   allowed before 1.0). Paused ticks take UI decisions through `Simulation::Decide`, so walk-to and selecting work while
-  a gameplay press is dropped (`fix(game): plan walks and select while the game is paused`). `app::WindowPause` holds
-  the window's pause and what a replay's playback hands back on stop.
+  a gameplay press is dropped (`fix(game): plan walks and select while the game is paused`). The logic's pause
+  (`m_windowPaused`) is what a replay's playback hands back on stop; `app::WindowPause` only follows the actions the
+  app itself sent, for an unattended run's regain.
 - **Publish and upload on change.** `perf(core): publish a paused burst only when something changed` (a data reload
   counts as a reason: `fix(core): track a data reload as a reason to publish while paused`); `perf(gfx): upload only
   the parts of a frame that changed` keys every upload on what it is built from (the clouds' key holds the fog frame
@@ -306,8 +307,8 @@ paused game's held picture on macOS`, `app::REDRAW_HELD`).
 
 **This plan's calls, as built:** `Resume` removed and `ToggleWorldPause` renamed `TogglePause`; one `Paused` string for
 both marks; the spikes ran after the pause and the pacing code (the caps are flags, so only constants changed); the
-caps stay dev flags; an unattended run sends `TogglePause` back on focus regain only when the drawn snapshot was
-running when the focus went.
+caps stay dev flags; an unattended run sends `TogglePause` back on focus regain only when the actions the app sent
+left the game running when the focus went (`WindowPause` decides from those, not from the drawn snapshot).
 
 **Rulings and deviations while building**
 
