@@ -104,6 +104,13 @@ struct TextHold {
     return hold.keyHeld && (hold.standalone || (!hold.pagesMissing && TextsSettled(hold)));
 }
 
+/// Whether a frame put a picture on the screen: it was drawn (`drawn`) onto a swapchain texture (`swapchain`), and
+/// every upload it needed was copied (`uploaded`); a picture lacking what an upload failed to copy isn't the one the
+/// frame's inputs ask for, so a paused game draws again to retry.
+[[nodiscard]] constexpr bool Presented(bool uploaded, bool drawn, bool swapchain) {
+    return uploaded && drawn && swapchain;
+}
+
 /// A capture's steps after recording its upload: `rest()` only if the upload was `copied`; otherwise `cancel()`s the
 /// capture's command buffer and returns the upload's error, not a picture of the backdrop alone.
 template<typename Cancel, typename Rest>

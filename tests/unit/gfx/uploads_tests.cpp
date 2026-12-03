@@ -46,6 +46,14 @@ TEST_CASE("the first paused frame after running uploads, and the first running f
     CHECK_FALSE(held.Holds(KeyOf(numbers, false, SNAPSHOT)));
 }
 
+TEST_CASE("a frame is presented only when it was drawn onto a swapchain texture with every upload copied") {
+    CHECK(gfx::Presented(true, true, true));
+    CHECK_FALSE(gfx::Presented(false, true, true)); // an upload failed: the picture lacks what changed
+    CHECK_FALSE(gfx::Presented(true, false, true)); // a draw or submit failed
+    CHECK_FALSE(gfx::Presented(true, true, false)); // no swapchain texture
+    CHECK_FALSE(gfx::Presented(false, false, false));
+}
+
 TEST_CASE("an upload whose commands weren't submitted is uploaded again") {
     gfx::HeldUpload<u64> uploaded;
     uploaded.Recorded(SNAPSHOT);

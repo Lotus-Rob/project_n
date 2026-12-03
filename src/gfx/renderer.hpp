@@ -194,8 +194,8 @@ public:
     void CancelNextCapture();
 
     /// Whether the last Draw() put a picture on the screen: false when its acquire failed, the window gave no swapchain
-    /// texture (hidden, or a swapchain out of date after a resize or a restore) or the frame failed; then nothing new
-    /// shows, so a paused game must draw again.
+    /// texture (hidden, or a swapchain out of date after a resize or a restore), an upload failed or the frame failed; then
+    /// nothing new shows, so a paused game must draw again.
     [[nodiscard]] bool Presented() const;
 
     /// Whether the texts the last frame laid out stood still (TextsSettled()): no label fading, gliding or waiting its
