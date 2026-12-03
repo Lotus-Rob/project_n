@@ -293,6 +293,11 @@ std::expected<void, core::Error> Renderer::Impl::Upload(SDL_GPUCommandBuffer* co
     if (newTexts) {
         LayTexts(shown, jobs, glyphs.has_value());
     }
+    else {
+        // The next layout steps its fades by the time since this frame, not since the last layout.
+        labels.Hold(shown.view->frameClock);
+        captionFades.Hold(shown.view->frameClock);
+    }
     const EffectKey effectKey{ .sequence = snapshot.sequence,
                                .alpha = std::bit_cast<u64>(shown.view->alpha),
                                .look = lookVersion,

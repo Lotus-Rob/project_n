@@ -919,6 +919,33 @@ TEST_CASE("a caption whose glyphs aren't all rasterised shows nothing until they
     CHECK(fades.Opacity(TABLET, true) == 1.0F);
 }
 
+TEST_CASE("a label new after frames that held the last layout fades in from the held clock") {
+    const std::array<gfx::LabelInput, 1> one{ { Fox(1, AT_100) } };
+    const std::array<gfx::LabelInput, 2> two{ { Fox(1, AT_100), Fox(2, ELSEWHERE) } };
+    gfx::LabelPass pass;
+    static_cast<void>(Place(pass, {}, 0.0));
+    static_cast<void>(Place(pass, one, FRAME_SECONDS));
+    static_cast<void>(Place(pass, one, FRAME_SECONDS + WHOLE_FADE));
+    REQUIRE(pass.Settled());
+    constexpr f64 LATER = 5.0;
+    pass.Hold(LATER);
+    const std::span<const gfx::PlacedLabel> placed = Place(pass, two, LATER + FRAME_SECONDS);
+    CHECK(OpacityOf(placed, 1) == doctest::Approx(FRAME_STEP));
+}
+
+TEST_CASE("a caption back after frames that held the last layout fades in from the held clock") {
+    constexpr core::StringId TABLET = core::StringId::TabletCaption;
+    gfx::CaptionFades fades;
+    fades.Begin(0.0);
+    CHECK(fades.Opacity(TABLET, false) == 0.0F);
+    fades.Begin(FRAME_SECONDS);
+    REQUIRE(fades.Settled());
+    constexpr f64 LATER = 5.0;
+    fades.Hold(LATER);
+    fades.Begin(LATER + FRAME_SECONDS);
+    CHECK(fades.Opacity(TABLET, true) == doctest::Approx(FRAME_STEP));
+}
+
 TEST_CASE("a caption whose glyphs are all there shows at once") {
     gfx::CaptionFades fades;
     fades.Begin(0.0);

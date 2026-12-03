@@ -598,6 +598,18 @@ u32 WidestCount(u32 count) {
     return widest;
 }
 
+void LabelPass::Hold(f64 clock) {
+    if (m_clock) {
+        m_clock = std::max(clock, *m_clock);
+    }
+}
+
+void CaptionFades::Hold(f64 clock) {
+    if (m_clock) {
+        m_clock = std::max(clock, *m_clock);
+    }
+}
+
 void CaptionFades::Begin(f64 clock) {
     ++m_frame;
     m_settled = true;
