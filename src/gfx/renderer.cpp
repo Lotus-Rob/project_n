@@ -298,12 +298,7 @@ std::expected<void, core::Error> Renderer::Impl::Upload(SDL_GPUCommandBuffer* co
         labels.Hold(shown.view->frameClock);
         captionFades.Hold(shown.view->frameClock);
     }
-    const EffectKey effectKey{ .sequence = snapshot.sequence,
-                               .alpha = std::bit_cast<u64>(shown.view->alpha),
-                               .look = lookVersion,
-                               .hudBars = HashOf(shown.hud.bars),
-                               .barsShown = HashOf(barsShown),
-                               .held = held };
+    const EffectKey effectKey = EffectKeyOf(shown, held);
     const bool newEffects = !overlayUploaded.Holds(effectKey) || !ribbonsUploaded.Holds(effectKey);
     const SealKey sealKey{ .sequence = snapshot.sequence,
                            .alpha = std::bit_cast<u64>(shown.view->alpha),
@@ -398,9 +393,25 @@ std::expected<void, core::Error> Renderer::Impl::Upload(SDL_GPUCommandBuffer* co
     );
 }
 
-Renderer::Impl::TextKey Renderer::Impl::TextKeyOf(const Shown& shown) const {
+Renderer::Impl::EffectKey Renderer::Impl::EffectKeyOf(const Shown& shown, bool held) {
+    const bool repeats = CanRepeat(shown);
+    return { .sequence = shown.snapshot->sequence,
+             .alpha = std::bit_cast<u64>(shown.view->alpha),
+             .look = lookVersion,
+             .hudBars = repeats ? HashOf(shown.hud.bars) : 0,
+             .barsShown = repeats ? HashOf(barsShown) : 0,
+             .unhashed = unhashedKeys.Next(repeats),
+             .held = held };
+}
+
+bool Renderer::Impl::CanRepeat(const Shown& shown) {
+    return shown.standalone || shown.snapshot->paused;
+}
+
+Renderer::Impl::TextKey Renderer::Impl::TextKeyOf(const Shown& shown) {
     PN_PROFILE_ZONE();
     const View& view = *shown.view;
+    const bool repeats = CanRepeat(shown);
     return { .sequence = shown.snapshot->sequence,
              .alpha = std::bit_cast<u64>(view.alpha),
              .camera = CameraBits(view.camera),
@@ -410,8 +421,9 @@ Renderer::Impl::TextKey Renderer::Impl::TextKeyOf(const Shown& shown) const {
              .fog = view.fog.revision,
              .fogColumns = view.fog.columns,
              .fogRows = view.fog.rows,
-             .hudLines = HashOf(shown.hud.lines),
-             .extra = HashOf(shown.extra),
+             .hudLines = repeats ? HashOf(shown.hud.lines) : 0,
+             .extra = repeats ? HashOf(shown.extra) : 0,
+             .unhashed = unhashedKeys.Next(repeats),
              .look = lookVersion,
              .landings = text->Landings(),
              .standalone = shown.standalone };

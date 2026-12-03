@@ -7,6 +7,45 @@ namespace {
 
 constexpr u64 SNAPSHOT = 7;
 
+/// A key as the renderer builds it: the hash of the frame's content, made only when the frame can repeat.
+struct HashedKey {
+    u64 content = 0;
+    u64 unhashed = 0;
+    [[nodiscard]] bool operator==(const HashedKey& other) const = default;
+};
+
+HashedKey KeyOf(gfx::UnhashedKeys& numbers, bool canRepeat, u64 content) {
+    return { .content = canRepeat ? content : 0, .unhashed = numbers.Next(canRepeat) };
+}
+
+TEST_CASE("a running frame's key never equals the held one, even with the same inputs") {
+    gfx::UnhashedKeys numbers;
+    gfx::HeldUpload<HashedKey> held;
+    held.Recorded(KeyOf(numbers, false, SNAPSHOT));
+    held.Submitted(true);
+    CHECK_FALSE(held.Holds(KeyOf(numbers, false, SNAPSHOT)));
+}
+
+TEST_CASE("a paused frame's key equals the held one of the same inputs, not of other inputs") {
+    gfx::UnhashedKeys numbers;
+    gfx::HeldUpload<HashedKey> held;
+    held.Recorded(KeyOf(numbers, true, SNAPSHOT));
+    held.Submitted(true);
+    CHECK(held.Holds(KeyOf(numbers, true, SNAPSHOT)));
+    CHECK_FALSE(held.Holds(KeyOf(numbers, true, SNAPSHOT + 1)));
+}
+
+TEST_CASE("the first paused frame after running uploads, and the first running frame after a pause does too") {
+    gfx::UnhashedKeys numbers;
+    gfx::HeldUpload<HashedKey> held;
+    held.Recorded(KeyOf(numbers, false, SNAPSHOT));
+    held.Submitted(true);
+    CHECK_FALSE(held.Holds(KeyOf(numbers, true, SNAPSHOT)));
+    held.Recorded(KeyOf(numbers, true, SNAPSHOT));
+    held.Submitted(true);
+    CHECK_FALSE(held.Holds(KeyOf(numbers, false, SNAPSHOT)));
+}
+
 TEST_CASE("an upload whose commands weren't submitted is uploaded again") {
     gfx::HeldUpload<u64> uploaded;
     uploaded.Recorded(SNAPSHOT);

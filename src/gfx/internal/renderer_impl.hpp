@@ -181,8 +181,9 @@ struct Renderer::Impl {
         u64 fog = 0;
         u32 fogColumns = 0;
         u32 fogRows = 0;
-        u64 hudLines = 0; // a hash
-        u64 extra = 0;    // a hash
+        u64 hudLines = 0; // a hash, 0 while `unhashed`
+        u64 extra = 0;    // a hash, 0 while `unhashed`
+        u64 unhashed = 0; // UnhashedKeys::Next(): 0 for a hashed key, else a number no other key has
         u64 look = 0;
         u64 landings = 0;
         bool standalone = false;
@@ -194,8 +195,9 @@ struct Renderer::Impl {
         u64 sequence = 0;
         u64 alpha = 0;
         u64 look = 0;
-        u64 hudBars = 0;   // a hash
-        u64 barsShown = 0; // a hash
+        u64 hudBars = 0;   // a hash, 0 while `unhashed`
+        u64 barsShown = 0; // a hash, 0 while `unhashed`
+        u64 unhashed = 0;  // UnhashedKeys::Next(): 0 for a hashed key, else a number no other key has
         bool held = false;
         [[nodiscard]] bool operator==(const EffectKey& other) const = default;
     };
@@ -244,8 +246,13 @@ struct Renderer::Impl {
     /// and the glyph fields landed. Then ends the glyph cache's frame, and counts the copies (lastUploads). A recorded copy
     /// counts as uploaded only once its commands are submitted (Submitted()): a dropped buffer must upload again.
     std::expected<void, core::Error> Upload(SDL_GPUCommandBuffer* commands, const Shown& shown, core::Jobs& jobs);
-    /// The text meshes' key for `shown`.
-    [[nodiscard]] TextKey TextKeyOf(const Shown& shown) const;
+    /// The text meshes' key for `shown`. Its hashes are made only for a frame that can repeat (a paused game or a
+    /// capture); a running game's key, which its changing clock never lets match, carries none and equals no other.
+    [[nodiscard]] TextKey TextKeyOf(const Shown& shown);
+    /// The effects' key for `shown`, hashed as TextKeyOf() is; `held` is whether the scene's sprites are in.
+    [[nodiscard]] EffectKey EffectKeyOf(const Shown& shown, bool held);
+    /// Whether a frame can draw the same inputs as the one before, so its keys are worth their hashes.
+    [[nodiscard]] static bool CanRepeat(const Shown& shown);
     /// Lays out the HUD's lines and the texts into meshVertices and meshRuns, and the health bars' opacities into
     /// barsShown, from nothing for a capture; nothing unless the glyph pages were made (`pagesMade`). Sets textLaid.
     void LayTexts(const Shown& shown, core::Jobs& jobs, bool pagesMade);
@@ -423,6 +430,7 @@ struct Renderer::Impl {
     /// Counts each change to a setting the frame's uploads are built from (SetTextOptions(), SetUiColours(), SetEffects(),
     /// SetSeals(), SetNames(), SetWorld(), SetReduceFlashing()), so a change lays them out again.
     u64 lookVersion = 0;
+    UnhashedKeys unhashedKeys; // numbers for the keys made without their hashes
     HeldUpload<TextKey> textUploaded{};
     HeldUpload<EffectKey> overlayUploaded{};
     HeldUpload<EffectKey> ribbonsUploaded{};
