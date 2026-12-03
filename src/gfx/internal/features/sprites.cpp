@@ -326,7 +326,8 @@ std::expected<void, core::Error> FogTexture::Update(CopyPass& copy, const FogFra
     }
     if (!CopyFog(m_device, copy, m_transfer.get(), m_field.get(), fog.values.first(bytes), m_columns, m_rows)) {
         // The last submitted values are only a little stale, and dropping the fog would show the whole map for a frame;
-        // with none held yet the texture is undefined, so the frame draws without the fog.
+        // with none held (none uploaded yet, or the copy that was recorded was lost, whose cycled texture is new,
+        // undefined storage) the frame draws without the fog.
         if (!m_uploaded.HoldsAny()) {
             m_uniforms.on = 0;
         }
