@@ -1,7 +1,8 @@
 # R7: one pause that stops the whole game
 
-Date: 2026-12-01 · Status: **approved by the user 2026-12-01** · Parent: `2026-11-25-review-mediums-design.md` (area R7,
-Order step 6) · Needs R6 merged (`core/logic.cpp`, the snapshot's `sequence`) and rebases on R5b (both touch the tick)
+Date: 2026-12-01 · Status: **implemented 2026-12-03** (see Outcome); approved by the user 2026-12-01 · Parent:
+`2026-11-25-review-mediums-design.md` (area R7, Order step 6) · Needs R6 merged (`core/logic.cpp`, the snapshot's
+`sequence`) and rebases on R5b (both touch the tick)
 
 ## In short
 
@@ -256,3 +257,73 @@ Test-first for the bugs (each test fails today):
 
 Test names and the task split; the exact keys of each upload; the pause mark's place and look within the HUD's existing
 style; the caps' values from S1.
+
+## Outcome
+
+Implemented 2026-12-03 from `docs/superpowers/plans/2026-12-02-review-r7-pause.md` (ten tasks in seven waves).
+
+**What was built**
+
+- **The logic owns the pause.** `ActionKind::TogglePause` replaces `ToggleWorldPause`, `Resume` is gone and
+  `Snapshot::paused` replaces the calendar view's flag; `REPLAY_FORMAT` rose. `fix(game)!: drop the world's own pause;
+  the game's pause holds it` removed `WorldState::paused` and its save field (a breaking change to the save layout,
+  allowed before 1.0). Paused ticks take UI decisions through `Simulation::Decide`, so walk-to and selecting work while
+  a gameplay press is dropped (`fix(game): plan walks and select while the game is paused`). `app::WindowPause` holds
+  the window's pause and what a replay's playback hands back on stop.
+- **Publish and upload on change.** `perf(core): publish a paused burst only when something changed` (a data reload
+  counts as a reason: `fix(core): track a data reload as a reason to publish while paused`); `perf(gfx): upload only
+  the parts of a frame that changed` keys every upload on what it is built from (the clouds' key holds the fog frame
+  too, because eased fog values pull them in); text and HUD keys are 64-bit hashes that `HashOf` forces to track new
+  fields. A failed glyph upload draws its texts again (`fix(gfx): draw the texts again after their glyphs failed to
+  upload`). Clouds and fog read the render clock (`app::FogFade`'s step is a pure function with its own samples).
+- **The mark and the clicks.** `feat(app): show and click a pause mark in every scene`: one string, `paused`
+  (`DatePaused` renamed), the mark after the date and alone where there is no date line; a click on either resumes;
+  `Hud::PauseArea` picks the area, and the mark's layout is cached until the scale or the language changes.
+- **Draw-on-change pacing.** `fix(app): draw a paused or unfocused game only when something changed`: a pure draw
+  decision (`app::PacingInputs`, with `app::DrawLatch` holding a redraw until a frame reached the screen: `fix(app):
+  keep a paused game drawing until its change is on screen`), `Window::Poll` with a timeout (`fix(platform): count only
+  the window's and the pointer's events`, so a stray device event does not wake a paused game),
+  `Renderer::TextsSettled` and `Hud::NoticeOver` feeding the running fades, and `CameraControl::WantsToMove` for the
+  camera's movement. The app warns when the drawn snapshot turns paused during the camera path (`measure` and `profile`
+  treat it as invalid).
+- **The flags.** `--paused-cap-hz`, `--unfocused-cap-hz` and `--paused-redraw` stay as dev flags, documented in
+  `src/app/module.dox`, so a later run can measure the caps again.
+
+**S1: the caps** (the dev PC, 165 Hz on DP-3, Wayland, releasedbg under Tracy; the CPU from `/proc` samples, as
+`pidstat` is missing). A paused drag drew 120-148 frames a second at 17-28% of one core at the display's rate (no
+judder), 54-59 at 7-19% at cap 60 (the user: "not really" juddery), and 29-30 at 4-9% at cap 30 ("very juddery"); the
+running game used about 65-95%. Idle and paused, the game drew 0 frames and used 2-4% of a core under Tracy (its own
+zones came to under 1 ms a second: the loop wakes once a cap period and the logic runs 60 empty ticks) and 0-1% in a
+plain release run, inside the 2% rule. **Decision: the paused cap is 60 Hz** (the lowest without judder), **the
+unfocused cap 10 Hz** (nothing drawn unfocused stuttered). Only the 10 Hz cap was not measured separately, as the rule
+fixes it unless something stutters.
+
+**S2: skipping draws keeps the picture.** On Wayland and X11 the picture survived covering, alt-tab, a resize and moves
+between monitors, with zoom, hover, pan keys, the target cursor and the quit prompt all drawing, and a focus regain
+stayed paused each time. The user ruled Windows off without a test (its compositor holds the last frame), so it skips
+draws untested; macOS, which the dev PC can't test, redraws the held picture once a cap period (`fix(app): redraw a
+paused game's held picture on macOS`, `app::REDRAW_HELD`).
+
+**This plan's calls, as built:** `Resume` removed and `ToggleWorldPause` renamed `TogglePause`; one `Paused` string for
+both marks; the spikes ran after the pause and the pacing code (the caps are flags, so only constants changed); the
+caps stay dev flags; an unattended run sends `TogglePause` back on focus regain only when the drawn snapshot was
+running when the focus went.
+
+**Rulings and deviations while building**
+
+- During a replay's playback a live `TogglePause` is dropped; only a live `Pause` sets the pause handed back on stop.
+- A cloud and fog test needed a clock seam: the renderer's choice of clock is a pure helper with its own samples. The
+  `fog_start_*`, `fog_explored_path`, `fog_uncovering` and `fog_debug_sight` reference pictures changed in their clouds
+  only (the cloud bob phase moved from frame time to render time, at the captures' tick of 120, not 0); `reference`
+  also shows the `world_*` pictures drifting within tolerance at the base commit, which this work did not cause.
+- `renderer_world_map.cpp` is at `src/gfx/renderer_world_map.cpp`, not under `internal/`.
+- The shared test rig moved to `tests/support/session.hpp`; `Vec2` gained a bitwise `operator==` and `Rect` a defaulted
+  one in `core`.
+- `Hud` gained `PauseArea()` beside `PauseMarkArea()` so the app's choice of area is testable.
+- A running game that is unfocused draws every frame; the unfocused cap applies only while `Snapshot::paused` (the
+  spec's own line on replays and running games, kept). `PresentFrame`'s parameter is named `draws`.
+- The headless by-eye checks were done by debug log of drawn frames; the visual checks were done with the user in S1
+  and S2.
+- MSVC's `-Wconversion` family caught a signed wait limit in `Window::Poll` (`fix(platform): clamp a poll's wait
+  without a signed limit`) and member pointers in a test table (`test(app): build the pacing reasons' samples without
+  member pointers`).
